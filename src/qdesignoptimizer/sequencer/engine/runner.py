@@ -91,9 +91,13 @@ class Runner:
 
     Args:
         target: A project, or a workspace of several.
+        keep: When the queue is empty (or nothing in it may start), wait
+            for more instead of finishing (``run --keep``); a stop
+            request still ends it.
     """
 
-    def __init__(self, target: Project | Workspace):
+    def __init__(self, target: Project | Workspace, keep: bool = False):
+        self.keep = keep
         self.workspace = (
             target if isinstance(target, Workspace) else Workspace.of(target)
         )
@@ -477,6 +481,15 @@ class Runner:
             self._passed.add((key, text))
             log.info("%s: running the next study first", text)
 
+    def _idle(self, message: str) -> None:
+        """Wait a moment for more to run (``keep``), saying why once."""
+        if self.state.message != message:
+            self.state.message = message
+            self._waiting = message
+            log.info(message)
+            self.state.save(self.workspace.state_dir)
+        time.sleep(WAIT_S)
+
     def _loop(self) -> None:
         out = self.workspace.state_dir
         self._passed = set()
@@ -493,8 +506,14 @@ class Runner:
                 return
             keys = self.workspace.ids()
             if not keys:
+                if self.keep:
+                    self._idle("the queue is empty: waiting for more (run --keep)")
+                    continue
                 return
             key, wait = self._next(keys)
+            if key is None and not wait and self.keep:
+                self._idle(self.state.message + " (run --keep: waiting)")
+                continue
             if key is None and not wait:
                 # Every study left needs one that will not run here (on
                 # hold, failed, gone): done, saying which wait for what.

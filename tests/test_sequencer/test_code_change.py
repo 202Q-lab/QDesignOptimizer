@@ -174,7 +174,7 @@ def test_a_running_study_is_waited_for_and_not_failed(project, capsys):
     assert (
         cli.main([adapter, "wait", job_id, "--timeout", "0.05", "--every", "0.01"]) == 3
     )
-    assert f"still queued: {job_id}" in capsys.readouterr().out
+    assert f"still running: {job_id}" in capsys.readouterr().out
 
 
 def test_code_that_does_not_load_makes_the_runner_wait(project):

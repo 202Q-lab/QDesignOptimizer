@@ -38,6 +38,9 @@ for.
 | See the queue, on hold, latest results, runner | `list` |
 | Queue a study | `add <study> --why "..." [--needs <id>] [--campaign KEY] [--settings JSON]` |
 | Make it on hold (to fill in before it runs) | `add <study> --hold --why "..."` |
+| One study per set of its own design values (the chip is built once) | `add <study> --values a.json b.json ... --why "..."` |
+| A study that only measures (every target switched off) | `add <study> --simulation-only --why "..."` |
+| Set a value worked out outside a study, with a record | `campaign set [<campaign>] NAME=VALUE --why "..."` |
 | Queue a study sequence | `sequence <name or file.yaml> --why "..."` |
 | Reorder | `move <id> --first / --last / --to N / --before <id> / --after <id>` |
 | Change one file of a queued or held study | `write <id> <file> --from <path>` (or the text on standard input) |
@@ -50,6 +53,33 @@ for.
 
 `write` says afterwards whether the study can still run (exit 2 and the
 problems if not). Fix them before moving on.
+
+`add` prints the ids last, after whatever building the chip printed.
+`campaign set` refuses a name the store does not have and a value of
+another dimension (`7GHz` for a length); without a campaign it writes
+the project's store. It is the one way to write a store value by hand:
+the record in `design_variables.meta.json` says who set it and why.
+`run --keep` (only where you may start the runner) waits for more
+studies instead of finishing on an empty queue.
+
+## Targets: values, tolerances, units
+
+- A project's parameter targets are its `PARAM_TARGETS`; its
+  `PARAM_SPECS` (the adapter's `parameter_specs` hook) gives a
+  parameter's **tolerance** (a fraction, or `{"abs": ...}` in its unit)
+  and, for a name whose kind does not fix it (`RO1_RF1_g`), its **unit**.
+  A target's own `tolerance:` in `opt_targets.yaml` wins over the spec;
+  the spec wins over the project's `converged` hook.
+- A study's `parameter_targets.yaml` may change the project's values,
+  and may add its own **capacitances** (`<a>_to_<b>_capacitance`, fF,
+  Maxwell form: mutual entries negative) and the **frequency of a mode
+  its MiniStudy lists**. That frequency is how a dummy mode takes a
+  slot: QDO names the solved modes by sorting their target frequencies,
+  so to solve past an extra mode, list `spare_1` in the MiniStudy's
+  modes and set `spare_1_freq: 4.9e9` where it sorts.
+- A capacitance study reports in its outputs the capacitances its
+  capacitance target entries name, switched on or off (the mutual
+  entry and each net's own), read from the matrix.
 
 ## Order and dependencies
 

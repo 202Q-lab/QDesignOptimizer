@@ -191,6 +191,11 @@ class QDOProject(Protocol):
         every iteration fails (mode identity)."""
 
     # Optional:
+    # ``parameter_specs() -> {param: {"tolerance": ..., "unit": ...}}``:
+    #   the specification beside the values: a parameter's tolerance
+    #   (relative, or {abs: ...} in its unit) for targets that set none
+    #   of their own, and its unit where its kind does not fix it (a
+    #   free-form key such as ``RO1_RF1_g``);
     # ``converged(analysis) -> {param: (deviation, within tolerance)}``:
     #   the project's own verdict for targets that set no ``tolerance``
     #   (a frequency's deviation in Hz, any other's as a fraction);
@@ -504,6 +509,32 @@ class QDOBackend(SwitchableStore):
             ),
         }, by
 
+    #: The file of a study's own design values (``add --values``).
+    values_file = VARIABLES
+
+    def simulation_only(self, files: dict[str, str]) -> dict[str, str]:
+        """A new study's files with every opt target switched off
+        (``active: false``), the entries kept: a study that only
+        measures (``add --simulation-only``)."""
+        text = files.get(TARGETS)
+        if text is None:
+            return dict(files)
+        lines = text.splitlines(keepends=True)
+        header = "".join(
+            line
+            for line in lines[
+                : next(
+                    (i for i, line in enumerate(lines) if not line.startswith("#")),
+                    len(lines),
+                )
+            ]
+        )
+        data = yaml.safe_load(text) or {}
+        for entry in _targets_of(data) or []:
+            if isinstance(entry, dict):
+                entry["active"] = False
+        return {**files, TARGETS: header + dump_yaml(data)}
+
     @uses_job_store
     def save_template(self, folder: Path, job, name: str) -> list[Path]:
         """Write a study's MiniStudy as ``ministudies/<name>.yaml`` ("Save
@@ -662,9 +693,21 @@ class QDOBackend(SwitchableStore):
         except Exception as exc:  # noqa: BLE001
             known_params = set(params)
             problems.append(f"cannot read the project's targets: {exc}")
-        unknown = sorted(set(params) - known_params)
+        try:
+            problems.extend(spec_problems(self.parameter_specs(), known_params))
+        except Exception as exc:  # noqa: BLE001
+            problems.append(f"cannot read the project's parameter specs: {exc}")
+        unknown = sorted(
+            k
+            for k in set(params) - known_params
+            if not study_local_param(k, texts.get(MINISTUDY))
+        )
         if unknown:
-            problems.append(f"{PARAMS}: the project has no target {unknown}")
+            problems.append(
+                f"{PARAMS}: the project has no target {unknown} (a study may "
+                "add its own capacitances, and the frequency of a mode its "
+                "MiniStudy lists)"
+            )
         for key, value in params.items():
             if not isinstance(value, (int, float)) or isinstance(value, bool):
                 problems.append(f"{PARAMS}: {key} is not a number")
@@ -1210,6 +1253,17 @@ class QDOBackend(SwitchableStore):
         )
         off = set(outputs.get("off_target") or [])
         unjudged = set(outputs.get("unjudged") or [])
+        try:
+            specs = self.parameter_specs()
+        except Exception:  # noqa: BLE001 -- a detail, not the write
+            specs = {}
+        entry_of: dict[str, dict] = {}  # a parameter's entry, for its tolerance
+        for entry in entries:
+            try:
+                for target in qf.entry_targets(entry):
+                    entry_of.setdefault(str(_target_parameter(target)), entry)
+            except Exception:  # noqa: BLE001
+                continue
         out = {}
         for name in names:
             item: dict[str, Any] = {"simulation": simulation}
@@ -1224,6 +1278,9 @@ class QDOBackend(SwitchableStore):
                         ],
                         "target": params.get(parameter),
                         "achieved": outputs.get(parameter),
+                        "tolerance": _shown_tolerance(
+                            entry_of.get(str(parameter)), specs, parameter
+                        ),
                         "within_tolerance": (
                             None
                             if "off_target" not in outputs or parameter in unjudged
@@ -1408,6 +1465,15 @@ class QDOBackend(SwitchableStore):
             return dict(self.project.parameter_targets())
         return None
 
+    def parameter_specs(self) -> dict[str, dict]:
+        """The project's parameter specs (its optional
+        ``parameter_specs`` hook): ``{param: {"tolerance": ..., "unit":
+        ...}}``; {} without the hook."""
+        hook = getattr(self.project, "parameter_specs", None)
+        if hook is None:
+            return {}
+        return {str(k): dict(v or {}) for k, v in dict(hook() or {}).items()}
+
     @uses_job_store
     def resolve_inputs(self, folder: Path, job) -> None:
         folder = Path(folder)
@@ -1489,6 +1555,14 @@ class QDOBackend(SwitchableStore):
         variables = json.loads((folder / VARIABLES).read_text("utf-8"))
         params = yaml.safe_load((folder / PARAMS).read_text("utf-8")) or {}
         with qdo_record.study_log(folder):
+            # qiskit-metal logs its default Ansys setup (max_passes: 10)
+            # when it makes one; say what this study really solves with.
+            log.info(
+                "%s: solving with %s adaptive passes (the MiniStudy's; a "
+                "default setup logged below is replaced before the solve)",
+                folder.name,
+                _passes(study),
+            )
             kept = self._keep_pictures(folder)
             with qdo_record.ansys_pictures(folder / qdo_record.ANSYS):
                 analysis = self.project.solve(
@@ -1500,6 +1574,12 @@ class QDOBackend(SwitchableStore):
         results = getattr(analysis, "optimization_results", []) or []
         measured = results[-1].get("system_optimized_params") or {} if results else {}
         outputs = {k: v for k, v in measured.items() if v is not None}
+        # The capacitances the study's capacitance target entries name,
+        # switched on or off, read from the matrix QDO keeps for every
+        # iteration: QDO's parameters hold only the switched-on ones, so a
+        # simulation-only Q3D study would say it measured nothing.
+        for name, value in _named_capacitances(entries, results).items():
+            outputs.setdefault(name, value)
         if not targets:
             # Simulation only: what it measured, nothing tuned, judged or
             # written back.
@@ -1521,7 +1601,9 @@ class QDOBackend(SwitchableStore):
         hook = getattr(self.project, "converged", None)
         off = dict(hook(analysis) or {}) if hook is not None else {}
         absolute: set[str] = set()
-        off.update(judge_targets(entries, outputs, params, absolute))
+        off.update(
+            judge_targets(entries, outputs, params, absolute, self.parameter_specs())
+        )
         chased = {_target_parameter(t) for t in targets} - {None}
         outputs["unjudged"] = sorted(chased - set(off))
         # Iterations in the DesignAnalysis that finished. After an Ansys
@@ -2073,11 +2155,122 @@ def study_targets(
     return out
 
 
+#: A parameter kind's unit, by the name's ending (QDO's
+#: ``names_parameters``); a free-form name has none.
+_KIND_UNITS = (
+    ("_charge_line_limited_t1", "s"),
+    ("_participation_ratio", ""),
+    ("_capacitance", "fF"),
+    ("_nonlin", "Hz"),
+    ("_kappa", "Hz"),
+    ("_freq", "Hz"),
+)
+
+
+def kind_unit(parameter: str) -> str | None:
+    """The unit a QDO parameter's kind fixes (``qubit_1_freq``: Hz), or
+    None for a name of no known kind."""
+    for ending, unit in _KIND_UNITS:
+        if str(parameter).endswith(ending):
+            return unit
+    return None
+
+
+def parameter_unit(parameter: str, specs: dict | None) -> str | None:
+    """A parameter's unit: its spec's, else its kind's, else None."""
+    spec = (specs or {}).get(parameter) or {}
+    if spec.get("unit") is not None:
+        return str(spec["unit"])
+    return kind_unit(parameter)
+
+
+def spec_tolerance(specs: dict | None, parameter: str):
+    """A parameter's tolerance from the specs, as ``(kind, value)``, or
+    None."""
+    from . import qdo_files as qf
+
+    spec = (specs or {}).get(parameter) or {}
+    if spec.get("tolerance") is None:
+        return None
+    try:
+        return qf.tolerance_of({"tolerance": spec["tolerance"]})
+    except Exception:  # noqa: BLE001 -- spec_problems says so when queued
+        return None
+
+
+def _shown_tolerance(entry, specs, parameter) -> dict | None:
+    """The tolerance a target is judged with, for the report:
+    ``{"kind", "value", "from"}`` (``target`` or ``spec``)."""
+    from . import qdo_files as qf
+
+    try:
+        own = qf.tolerance_of(entry) if entry else None
+    except Exception:  # noqa: BLE001
+        own = None
+    found, source = own, "target"
+    if found is None:
+        found, source = spec_tolerance(specs, parameter), "spec"
+    if found is None:
+        return None
+    return {"kind": found[0], "value": found[1], "from": source}
+
+
+_SPEC_KEYS = {"tolerance", "unit"}
+
+
+def spec_problems(specs: dict, known_params) -> list[str]:
+    """What is wrong with the project's parameter specs: a name that is
+    no parameter target, an unknown key, a bad tolerance, a unit that
+    cannot be read or that disagrees with the parameter's kind."""
+    from ..engine import units
+    from . import qdo_files as qf
+
+    problems = []
+    known = set(known_params)
+    for name, spec in sorted((specs or {}).items()):
+        where = f"parameter specs: {name}"
+        if name not in known:
+            problems.append(f"{where} is not a parameter target of the project")
+        if not isinstance(spec, dict):
+            problems.append(f"{where} must be a mapping of tolerance and unit")
+            continue
+        extra = sorted(set(spec) - _SPEC_KEYS)
+        if extra:
+            problems.append(
+                f"{where}: unknown key(s) {extra}; allowed: tolerance, unit"
+            )
+        if spec.get("tolerance") is not None:
+            try:
+                qf.tolerance_of({"tolerance": spec["tolerance"]})
+            except Exception as exc:  # noqa: BLE001
+                problems.append(f"{where}: {exc}")
+        if spec.get("unit") is not None:
+            bad = units.check_unit(spec["unit"])
+            if bad:
+                problems.append(f"{where}: {bad}")
+                continue
+            implied = kind_unit(name)
+            if implied is not None and not units.parse_unit(
+                spec["unit"]
+            ).same_dimension(units.parse_unit(implied)):
+                problems.append(
+                    f"{where}: unit {spec['unit']!r} does not fit its kind "
+                    f"({implied or 'dimensionless'})"
+                )
+    return problems
+
+
 def judge_targets(
-    entries: list, measured: dict, params: dict, absolute: set | None = None
+    entries: list,
+    measured: dict,
+    params: dict,
+    absolute: set | None = None,
+    specs: dict | None = None,
 ) -> dict[str, tuple[float, bool]]:
     """``{param: (deviation, within tolerance)}`` for every switched-on
-    entry that sets a ``tolerance``: a frequency's deviation in Hz, and
+    entry with a tolerance -- its own ``tolerance``, else its
+    parameter's in the project's ``specs`` (``parameter_specs``): a
+    frequency's deviation in Hz, and
     so is any parameter judged by ``{abs: ...}`` (its name goes into
     ``absolute``), any other's as a fraction. A parameter that was not
     measured, or a relative tolerance on a target of 0, is off with a
@@ -2087,17 +2280,18 @@ def judge_targets(
     out = {}
     for entry in qf.active_targets(entries):
         try:
-            tolerance = qf.tolerance_of(entry)
-            if tolerance is None:
-                continue
+            own = qf.tolerance_of(entry)
             targets = qf.entry_targets(entry)
         except Exception:  # noqa: BLE001 -- it did not run either
             continue
-        kind, limit = tolerance
         for target in targets:
             parameter = _target_parameter(target)
             if parameter is None:
                 continue
+            tolerance = own or spec_tolerance(specs, parameter)
+            if tolerance is None:
+                continue
+            kind, limit = tolerance
             wanted, got = params.get(parameter), measured.get(parameter)
             # numpy floats count: QDO's results come out of pandas.
             numbers = all(
@@ -2230,6 +2424,45 @@ def _unit_problems(variables: dict, store: dict) -> list[str]:
     return problems
 
 
+def _named_capacitances(entries, results) -> dict[str, float]:
+    """``{param_capacitance(a, b): fF}`` -- the mutual entry between the
+    two nets of every capacitance target entry (on or off) and each
+    net's own -- from the last iteration's capacitance matrices; {} when
+    there are none."""
+    from qdesignoptimizer.utils.names_parameters import (
+        CAPACITANCE,
+        param_capacitance,
+    )
+
+    from . import qdo_files as qf
+
+    matrices = (results[-1].get("capacitance_matrix") if results else None) or []
+    if not matrices:
+        return {}
+    pairs = []
+    for entry in entries or []:
+        try:
+            built = qf.entry_targets({**entry, "active": True})
+        except Exception:  # noqa: BLE001 -- not a target that builds
+            continue
+        for target in built:
+            if getattr(target, "target_param_type", None) != CAPACITANCE:
+                continue
+            nets = [str(m) for m in getattr(target, "involved_modes", []) or []]
+            if len(nets) == 2:
+                pairs += [tuple(nets), (nets[0], nets[0]), (nets[1], nets[1])]
+    out: dict[str, float] = {}
+    for a, b in pairs:
+        for matrix in matrices:
+            try:
+                value = float(matrix.loc[a, b])
+            except Exception:  # noqa: BLE001 -- not in this matrix
+                continue
+            out[param_capacitance(a, b)] = value
+            break
+    return out
+
+
 def _target_parameter(target) -> str | None:
     """The parameter name an OptTarget chases, as QDO names it (as in
     ``design_analysis`` when it merges results)."""
@@ -2285,6 +2518,22 @@ def _returns_one_target(fn) -> bool:
         else getattr(annotation, "__name__", str(annotation))
     )
     return str(text).split(".")[-1] == "OptTarget"
+
+
+def study_local_param(name: str, ministudy) -> bool:
+    """Whether a study may set ``name`` in its own parameter targets
+    although the project has no such target: a capacitance (between two
+    Ansys nets, which only a study knows), or the frequency of a mode
+    its MiniStudy lists -- a dummy mode's frequency to sort by, so the
+    solve can take a slot for an extra mode (QDO names the solved modes
+    by sorting their target frequencies)."""
+    name = str(name)
+    if name.endswith("_capacitance"):
+        return True
+    if not name.endswith("_freq") or not isinstance(ministudy, dict):
+        return False
+    modes = (ministudy.get("args") or {}).get("modes") or []
+    return name[: -len("_freq")] in {str(m) for m in modes}
 
 
 def _mode_problems(ministudy, params, store, known_params, variables):

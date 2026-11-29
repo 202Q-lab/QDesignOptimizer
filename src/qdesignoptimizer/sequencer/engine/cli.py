@@ -114,8 +114,23 @@ def main(argv: list[str] | None = None) -> int:
         "qubit_1=8.1kOhm, qubit_2=12.5GHz or 14nH; NAME= removes one "
         "(repeatable)",
     )
-    p_add = sub.add_parser("add", help="queue one study")
+    p_add = sub.add_parser(
+        "add", help="queue one study (or one per --values file, in one go)"
+    )
     p_add.add_argument("task")
+    p_add.add_argument(
+        "--values",
+        nargs="+",
+        default=None,
+        metavar="FILE",
+        help="a JSON file of the study's own design values; with several, "
+        "one study per file (the chip is built once)",
+    )
+    p_add.add_argument(
+        "--simulation-only",
+        action="store_true",
+        help="every target switched off: the study only measures",
+    )
     p_add.add_argument("--settings", default="{}")
     p_add.add_argument("--campaign", default="", help="queue it in this campaign")
     p_add.add_argument(
@@ -154,9 +169,27 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_wait.add_argument("--every", type=float, default=5.0, help=argparse.SUPPRESS)
     p_camp = sub.add_parser("campaign", help="list, make or promote campaigns")
-    p_camp.add_argument("action", choices=["list", "new", "promote"])
-    p_camp.add_argument("key", nargs="?", default="")
-    p_camp.add_argument("names", nargs="*", help="promote only these values")
+    p_camp.add_argument("action", choices=["list", "new", "promote", "set"])
+    p_camp.add_argument(
+        "key",
+        nargs="?",
+        default="",
+        help="the campaign (set: leave it out for the project's store)",
+    )
+    p_camp.add_argument(
+        "names",
+        nargs="*",
+        help="promote: only these values; set: NAME=VALUE (repeatable), "
+        "e.g. design_var_length_resonator_RF1=8245.95um",
+    )
+    p_camp.add_argument(
+        "--by",
+        default=_AGENT,
+        help="who sets the values, as the record shows it",
+    )
+    p_camp.add_argument(
+        "--why", default="", help="set: why (required: it goes in the record)"
+    )
     p_camp.add_argument("--question", default="", help="what the campaign answers")
     p_camp.add_argument(
         "--shared",
@@ -171,6 +204,12 @@ def main(argv: list[str] | None = None) -> int:
     p_run = sub.add_parser("run", help="run the queue")
     p_run.add_argument(
         "--yes", action="store_true", help="confirm: this solves for real"
+    )
+    p_run.add_argument(
+        "--keep",
+        action="store_true",
+        help="when the queue is empty, wait for more instead of finishing "
+        "(stop ends it)",
     )
     sub.add_parser("stop", help="stop once the current study is done")
     p_re = sub.add_parser("requeue", help="queue a completed study again")
@@ -229,21 +268,7 @@ def _command(args, workspace: Workspace) -> int:
         if args.command == "report":
             return _report(args, workspace)
         if args.command == "add":
-            project, task = workspace.locate_task(args.task)
-            job_id = project.add(
-                task,
-                json.loads(args.settings),
-                campaign=args.campaign,
-                hold=args.hold,
-                needs=args.needs,
-                added_by=args.by,
-                why=args.why,
-            )
-            if args.hold:
-                print(f"on hold: {workspace.key(workspace.name_of(project), job_id)}")
-            else:
-                print(f"queued {workspace.added(project, [job_id])[0]}")
-            return 0
+            return _add(args, workspace)
         if args.command == "sequence":
             if Path(args.sequence).is_file():
                 if not workspace.single:
@@ -301,7 +326,7 @@ def _command(args, workspace: Workspace) -> int:
                 print("run solves for real; add --yes", file=sys.stderr)
                 return 1
             configure_console_logging()
-            final = Runner(workspace).run()
+            final = Runner(workspace, keep=args.keep).run()
             print(
                 f"runner {final.status}"
                 + (f": {final.message}" if final.message else "")
@@ -367,6 +392,42 @@ def _command(args, workspace: Workspace) -> int:
         return 2
 
 
+def _add(args, workspace: Workspace) -> int:
+    """Queue one study, or one per ``--values`` file; the ids are printed
+    last, after whatever building the chip printed."""
+    project, task = workspace.locate_task(args.task)
+    texts: list[str | None] = [None]
+    if args.values:
+        texts = []
+        for path in args.values:
+            text = Path(path).read_text(encoding="utf-8")
+            if not isinstance(json.loads(text), dict):
+                raise QueueError(f"{path}: not a JSON mapping of design values")
+            texts.append(text)
+    settings = json.loads(args.settings)
+    ids = []
+    for text in texts:
+        ids.append(
+            project.add(
+                task,
+                settings,
+                campaign=args.campaign,
+                hold=args.hold,
+                needs=args.needs,
+                added_by=args.by,
+                why=args.why,
+                values=text,
+                simulation_only=args.simulation_only,
+            )
+        )
+    if args.hold:
+        name = workspace.name_of(project)
+        print("on hold: " + ", ".join(workspace.key(name, i) for i in ids))
+    else:
+        print("queued " + ", ".join(workspace.added(project, ids)))
+    return 0
+
+
 def _list(workspace: Workspace) -> int:
     keys = workspace.ids()
     print(f"queue ({len(keys)}):")
@@ -414,6 +475,8 @@ def _campaign(args, workspace: Workspace) -> int:
                 f"(store: {_shown(project, project.campaign_store(item.key))})"
             )
         return 0
+    if args.action == "set":
+        return _set_values(args, project)
     if not args.key:
         print(f"campaign {args.action} needs a campaign key", file=sys.stderr)
         return 2
@@ -428,6 +491,39 @@ def _campaign(args, workspace: Workspace) -> int:
         print(f"nothing to promote: {where} has the same values")
     else:
         print(f"promoted to {where}: " + ", ".join(sorted(changed)))
+    return 0
+
+
+def _set_values(args, project) -> int:
+    """``campaign set [<key>] NAME=VALUE ... --why``: write values worked
+    out outside a study, with a record."""
+    pairs = list(args.names)
+    key = args.key
+    if "=" in key:  # no campaign: the project's store
+        pairs.insert(0, key)
+        key = ""
+    if not pairs:
+        print("campaign set needs NAME=VALUE", file=sys.stderr)
+        return 2
+    if not args.why.strip():
+        print("campaign set needs --why: it goes in the record", file=sys.stderr)
+        return 2
+    values = {}
+    for pair in pairs:
+        name, sep, value = pair.partition("=")
+        if not sep or not name.strip():
+            print(f"{pair!r} is not NAME=VALUE", file=sys.stderr)
+            return 2
+        values[name.strip()] = value.strip()
+    changed = project.set_values(key, values, why=args.why, by=args.by)
+    where = _shown(project, project.campaign_store(key)) if key else "the project's"
+    if not changed:
+        print(f"nothing changed: {where} store has these values")
+    else:
+        print(
+            f"set in {where} store: "
+            + ", ".join(f"{k}={v}" for k, v in sorted(changed.items()))
+        )
     return 0
 
 
@@ -638,7 +734,16 @@ def _wait(args, workspace: Workspace) -> int:
             print("(no runner is going: waiting for one to start)", flush=True)
             said_runner = True
         if deadline is not None and time.monotonic() >= deadline:
-            print(f"timed out; still queued: {', '.join(pending)}", flush=True)
+            states = {
+                key: project.pending_state(local)
+                for key, (project, local) in pending.items()
+            }
+            parts = [
+                f"still {where}: {', '.join(k for k, w in states.items() if w == where)}"
+                for where in ("running", "queued")
+                if where in states.values()
+            ]
+            print("timed out; " + "; ".join(parts), flush=True)
             return 3
         time.sleep(args.every)
     return worst

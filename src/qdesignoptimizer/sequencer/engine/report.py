@@ -370,6 +370,7 @@ def variables_table(design: dict) -> tuple[list[str], list[list[str]]]:
             ", ".join(str(g.get("parameter", "")) for g in goals),
             ", ".join(
                 _backend_value(backend, g.get("parameter", ""), g.get("target"))
+                + _tolerance_text(backend, g.get("parameter", ""), g.get("tolerance"))
                 for g in goals
             ),
             ", ".join(
@@ -808,6 +809,17 @@ def _set_by(variable: dict) -> str:
     if variable.get("edited"):
         note = f"edited since; {note}"
     return f"*{note}*" if note else ""
+
+
+def _tolerance_text(backend, parameter: str, tolerance: Any) -> str:
+    """` ± 5%` or ` ± 10 MHz`: the tolerance a target was judged with
+    (its own, or its parameter spec's); empty when it had none."""
+    if not isinstance(tolerance, dict) or tolerance.get("value") is None:
+        return ""
+    value = tolerance["value"]
+    if tolerance.get("kind") == "abs":
+        return " ± " + _backend_value(backend, parameter, value)
+    return f" ± {value * 100:g}%"
 
 
 def _backend_value(backend, parameter: str, value: Any) -> str:

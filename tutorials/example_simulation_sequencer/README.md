@@ -71,7 +71,8 @@ coupled_transmon_chip/
 │   ├── qubit_resonator.yaml
 │   └── charge_line.yaml
 ├── study_sequences/tune_Q1.yaml        a named sequence of studies
-├── parameter_targets.py          PARAM_TARGETS, as in every QDO project
+├── parameter_targets.py          PARAM_TARGETS, as in every QDO project,
+│                                 and PARAM_SPECS: tolerances and units
 └── design_variables.json         the store (made on first use, git-ignored:
                                   the chip's values, junction inductances
                                   and resonator lengths estimated from
@@ -177,7 +178,12 @@ same design variable are refused before anything runs. That is why
 both takes the linewidth from its capacitance study, as QDO does.
 
 `tolerance` decides the study's `converged` check; a study writes back
-only when its checks pass (with `save: true`).
+only when its checks pass (with `save: true`). A target without one is
+judged by its parameter's tolerance in `PARAM_SPECS`
+(`parameter_targets.py`, next to `PARAM_TARGETS`, read by the adapter's
+`parameter_specs` hook): the specification beside the value, with the
+parameter's unit where its kind does not fix it. Here it repeats the
+targets' own tolerances, which win.
 
 ### Study sequences: `study_sequences/*.yaml`
 

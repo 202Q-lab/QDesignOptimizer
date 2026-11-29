@@ -147,23 +147,24 @@ the tolerance is *unresolved*, not on target: add points near Lc.
 
 ### 3. Queue one study per length
 
-For each length: `add <B>.ro_rf --campaign <c> --hold --why "g sweep
-<n>, point <i>/8: L_RF=<L> um"` (each `add` rebuilds the chip, ~30 s:
-queue them in separate shell calls or in the background), then
+Write one JSON file per length with only the study's own values,
+`{"design_var_length_resonator_RF<g>": "<L> um"}` (on top of the
+campaign store; any other variable can go in the same file, so sweeps
+at several coupling lengths can queue together without touching the
+store), then queue them all in one call (the chip is built once; the
+ids are printed last):
 
-- `write <id> design_variables.json --from <file>` with only
-  `{"design_var_length_resonator_RF<g>": "<L> um"}` (the study's own
-  value on top of the campaign store). Any other variable can go in
-  the same file: sweeps at several coupling lengths can then queue
-  together without touching the store;
-- switch **every** target off (`active: false` in `opt_targets.yaml`): a
-  study with no active target is *simulation only* -- it reports what it
-  measured and is not judged. Left on, the report judges the dressed
-  modes against the bare frequency targets ("off"). The generated
-  `job.yaml` already has `iterations: 1`, `save: false`, `checks: []`;
-  set `on_failure: continue`, so one failed point does not stop the
-  runner;
-- `unpark <id>`; `check` must say all can run.
+```
+add <B>.ro_rf --campaign <c> --simulation-only --values p1.json ... p8.json     --settings '{"iterations": 1}' --why "g sweep <n>: L_RF <L1>..<L8> um"
+```
+
+`--simulation-only` switches **every** target off, keeping the entries:
+the study reports what it measured and is not judged (left on, the
+report judges the dressed modes against the bare frequency targets,
+"off"). A generated `job.yaml` has `save: false` and `checks: []`. One
+failed point stops the runner (`on_failure: abort`) unless you set
+`on_failure: continue` with `write <id> job.yaml`. `check` must say all
+can run.
 
 Same passes for every point. Then the runner (if allowed) and `wait` in
 the background. A study's completed folder exists from the moment it
@@ -266,9 +267,10 @@ lumped g 25-32% low with a factor drifting from 1.33 to 1.46 over 90-132
 um.) Recalibrate `Cg_target` on the latest trusted sweep and run 5b and
 5c once more; a proportional step of 20% leaves a few %. If g is still
 off after that, stop and report both sweeps with their uncertainties.
-Write no value by hand without logging it in the campaign's README
-(there is no CLI command for a store value, so
-`design_variables.meta.json` does not record it).
+Write a value worked out outside a study only with
+`campaign set <c> NAME=VALUE --why "..."`: it refuses a name the store
+does not have or a value of another dimension, and records who and why
+in `design_variables.meta.json`.
 
 ### 6. Place the filter
 
@@ -280,7 +282,7 @@ L_RF = Lc + Delta / s
 ```
 
 (f falls with L: a filter below the readout is longer than Lc). Write it
-to the campaign store (by hand, logged, as above). Optionally confirm
+to the campaign store with `campaign set` (as above). Optionally confirm
 with one coupled run at `L_RF`: the pair should sit at
 `mean ± sqrt((Delta/2)**2 + g**2)` (V10's `PARAM_TARGETS_DRESSED`).
 

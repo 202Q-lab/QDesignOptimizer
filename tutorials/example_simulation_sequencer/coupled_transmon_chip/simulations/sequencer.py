@@ -134,6 +134,12 @@ class CoupledTransmonProject:
         importlib.reload(parameter_targets)  # edits count without a restart
         return dict(parameter_targets.PARAM_TARGETS)
 
+    def parameter_specs(self) -> dict:
+        import parameter_targets
+
+        importlib.reload(parameter_targets)
+        return dict(getattr(parameter_targets, "PARAM_SPECS", {}))
+
     def design_files(self) -> list:
         """What ``design()`` is built from: a change rebuilds it (after
         the GUI's Reload for an edit to the Python files)."""

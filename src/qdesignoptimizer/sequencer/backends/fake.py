@@ -119,6 +119,9 @@ class FakeBackend(SwitchableStore):
         catalog.sequences.extend(f for f in files if f.key not in known)
         return catalog
 
+    #: The file of a study's own design values (``add --values``).
+    values_file = VARIABLES
+
     def files(self) -> list[FileSpec]:
         return [
             FileSpec(TASK_FILE, "Task", about="What the fake task does"),

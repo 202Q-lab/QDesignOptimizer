@@ -202,6 +202,63 @@ class Project:
             hook(dict(changed), {k: before.get(k) for k in changed}, source)
         return dict(changed)
 
+    def set_values(
+        self, key: str, values: dict[str, Any], why: str = "", by: str = ""
+    ) -> dict[str, Any]:
+        """Write design values worked out outside a study into the store
+        of campaign ``key`` ("" for the project's), recorded like a
+        study's write (who, why, when) in ``design_variables.meta.json``.
+        Only values the store has; a new value keeps the dimension of the
+        old one (``8245.95um`` for a length, not ``7GHz``). Returns what
+        changed.
+
+        Raises:
+            QueueError: For a bad campaign, a name the store does not
+                have, or a value of another dimension.
+        """
+        from . import units
+
+        if key:
+            problems = cp.problems_of(self.root, key)
+            if problems:
+                raise QueueError(problems[0])
+            key = cp.check_key(key)
+        before = self.store_values(key)
+        missing = sorted(set(values) - set(before))
+        if missing:
+            where = f"campaign {key!r}'s" if key else "the project's"
+            raise QueueError(f"not in {where} store: {missing}")
+        for name, value in values.items():
+            try:
+                _, old = units.parse_quantity(before[name])
+                _, new = units.parse_quantity(value)
+            except units.UnitError:
+                continue  # not a quantity: the backend's own check decides
+            if not old.same_dimension(new):
+                raise QueueError(
+                    f"{name}: {value!r} is not of the dimension of "
+                    f"{before[name]!r} ({old.describe()})"
+                )
+        updates = {k: v for k, v in values.items() if before.get(k) != v}
+        if not updates:
+            return {}
+        changed = self.commit(updates, key)
+        changed = updates if changed is None else changed
+        hook = getattr(self.backend, "note_commit", None)
+        if hook is not None and changed:
+            source = {
+                "study": "",
+                "task": "",
+                "set_by": by,
+                "why": why,
+                "folder": "",
+                "written": st.now(),
+            }
+            if key:
+                source["campaign"] = key
+            hook(dict(changed), {k: before.get(k) for k in changed}, source)
+        return dict(changed)
+
     def job(self, job_id: str) -> Job:
         """The parsed ``job.yaml`` of a queued study."""
         return load_job(self.queue.folder(job_id), self.words)
@@ -462,11 +519,17 @@ class Project:
         needs: list[str] | None = None,
         added_by: str = "",
         why: str = "",
+        values: str | None = None,
+        simulation_only: bool = False,
     ) -> str:
         """Generate one study and queue it. Returns its id.
 
         Args:
             needs: Ids of studies it needs to have run first.
+            values: The text of the study's own design values file (the
+                backend's ``values_file``), on top of the store.
+            simulation_only: Every target switched off, kept in the file
+                (the backend's ``simulation_only``).
             added_by: Who queued it ("" for the GUI); ``why``: the reason.
             queue: Where to put it; the project's own queue (or its hold
                 folder, with ``hold``) by default.
@@ -487,6 +550,20 @@ class Project:
             raise QueueError(
                 f"generating {task} failed: {type(exc).__name__}: {exc}"
             ) from exc
+        if simulation_only:
+            switch = getattr(self.backend, "simulation_only", None)
+            if switch is None:
+                raise QueueError(
+                    f"this backend cannot make a simulation-only {self.words.task}"
+                )
+            files = switch(files)
+        if values is not None:
+            name = getattr(self.backend, "values_file", None)
+            if not name:
+                raise QueueError(
+                    f"this backend has no file of a {self.words.task}'s own values"
+                )
+            files = {**files, name: values}
         job_id = queue.new_id(task)
         job = Job(
             id=job_id,

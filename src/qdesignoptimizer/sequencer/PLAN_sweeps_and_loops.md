@@ -821,8 +821,9 @@ this and written into the expression.
 8. **A capacitance study reports its capacitances**: the mutual and self
    entries its capacitance target entries name (2.1), read from the
    matrix, in its outputs, named as QDO's `param_capacitance`. Step 0
-   writes them to `result.json`'s outputs as `{value, unit: fF}`; step 1
-   makes them declared outputs and puts them in `iterations.json`. Today
+   writes them as plain numbers in fF, like every output today; step 1
+   makes them declared outputs with units and puts them in
+   `iterations.json`. Today
    a simulation-only Q3D study says "nothing measured".
 9. **`run --keep`**: the runner waits for more studies instead of
    exiting on an empty queue (loops do not need it: `advance()` queues
@@ -840,9 +841,10 @@ A step is done when its tests pass and the guide describes it.
 **Step 0. Fixes and foundations** (9; 1.2; 1.3)
 - The nine fixes (9.1-9.9; 9.5 after 9.1).
 - `engine/units.py`; parameter specs: the adapter hook, the precedence
-  of tolerances, display in the GUI and the report; the tutorial's
-  `PARAM_SPECS`.
-- Fake backend: parameter targets with specs.
+  of tolerances, the tolerance beside each target in the report; the
+  tutorial's `PARAM_SPECS`.
+- (Built in step 1 instead, where they are first used: the fake
+  backend's parameter targets with specs, and specs in the GUI.)
 - Tests: units table and conversions; precedence of tolerances; each
   fix.
 
