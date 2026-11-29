@@ -287,6 +287,9 @@ python -m qdesignoptimizer.sequencer tutorials/example_simulation_sequencer/coup
 python -m qdesignoptimizer.sequencer.app tutorials/example_simulation_sequencer/coupled_transmon_chip
 ```
 
+Once the package is installed, `qdo-seq` and `qdo-seq-gui` are the same
+two commands (`qdo-seq <project> list`, `qdo-seq-gui <project>`).
+
 A completed study is in `out/completed/<id>_<start time>/`: the files it
 ran from (`inputs/` as queued, `resolved/` as run), `result.json`,
 `study.log`, `convergence.png`, a picture of what it simulated, and QDO's
@@ -503,7 +506,9 @@ Beyond one study tuning its targets, a study can
 Each parameter target can have a tolerance and a unit beside its value
 (`PARAM_SPECS` in `parameter_targets.py`). Commands that go with these:
 `add --analysis / --values / --simulation-only`, `reanalyse`,
-`campaign set NAME=VALUE --why`, `run --keep`. The details, for people
+`campaign set NAME=VALUE --why`, `run --keep / --notify`, `stop --now`,
+`remove`, `prune`, `export`. A study's settings may also set
+`timeout_hours`: past it the study is cut off and counts as failed. The details, for people
 and agents alike: `python -m qdesignoptimizer.sequencer guide`.
 
 ## Where things are kept

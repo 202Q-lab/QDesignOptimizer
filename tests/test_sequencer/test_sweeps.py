@@ -379,7 +379,7 @@ def test_the_gui_shows_a_sweep_its_analysis_and_reanalyses_it(project):
     job_id = _sweep(project, {"A_value": WINDOW}, analysis=FIT)
     bridge = Bridge(project=project)
     form = str(_job_form(bridge.details("queue", job_id)["job"]))
-    assert "analysis (edit it in job.yaml)" in form and "Lc: um ± error" in form
+    assert "analysis (set it with add --analysis" in form and "Lc: um ± error" in form
     Runner(project).run()
     (folder,) = project.queue.completed()
     data = bridge.details("completed", folder.name)
@@ -496,3 +496,49 @@ def test_the_anticrossing_plot_is_saved(tmp_path):
     assert found["ok"], found["message"]
     assert (tmp_path / "anticrossing.png").stat().st_size > 1000
     assert str(tmp_path / "anticrossing.png") in found["pictures"]
+
+
+def test_points_keep_the_studys_targets_and_fill_their_own(tmp_path):
+    study = tmp_path / "s"
+    (study / "inputs").mkdir(parents=True)
+    (study / "design_variables.json").write_text(json.dumps({"A": "1um"}), "utf-8")
+    (study / "parameter_targets.yaml").write_text(
+        yaml.safe_dump({"g": 1.0, "f": 2.0}), "utf-8"
+    )
+    (study / "inputs" / "parameter_targets.yaml").write_text(
+        yaml.safe_dump({"f": "=v['A'] * Hz/um"}), "utf-8"
+    )
+    point = sw.make_point(
+        study,
+        1,
+        {"A": "5um"},
+        ["parameter_targets.yaml", "design_variables.json"],
+        "design_variables.json",
+        "parameter_targets.yaml",
+    )
+    params = yaml.safe_load((point / "parameter_targets.yaml").read_text("utf-8"))
+    assert params == {"g": 1.0, "f": "=v['A'] * Hz/um"}
+
+
+def test_an_exact_requeue_of_a_sweep_is_refused(project):
+    _sweep(project, {"A_value": ["8100um", "8200um"]})
+    Runner(project).run()
+    (done,) = project.queue.completed()
+    with pytest.raises(Exception, match="requeue it fresh"):
+        project.queue.requeue(done, project.words, exact=True)
+
+
+def test_a_qdo_sweep_declares_only_its_analysis_outputs(tmp_path):
+    pytest.importorskip("qdesignoptimizer")
+    from qdesignoptimizer.sequencer.backends.qdo import QDOBackend
+    from qdesignoptimizer.sequencer.engine.project import Project
+
+    from .test_qdo_backend import LENGTH, TinyProject
+
+    project = Project(QDOBackend(TinyProject(tmp_path)))
+    plain = project.job(project.add("X.freq")).declared_outputs
+    assert "resonator_x_freq" in plain
+    swept = project.job(
+        project.add("X.freq", {"sweep": {LENGTH: ["5000um", "5100um"]}})
+    ).declared_outputs
+    assert "resonator_x_freq" not in swept

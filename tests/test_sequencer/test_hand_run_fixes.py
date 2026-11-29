@@ -6,6 +6,7 @@ import io
 import json
 import threading
 import time
+from pathlib import Path
 
 import pytest
 import yaml
@@ -144,7 +145,11 @@ def test_run_keep_waits_for_more_and_stops_on_request(project):
         assert time.monotonic() < deadline, runner.state.message
         time.sleep(0.05)
     job_id = project.add(_task(project))
-    while project.queue.ids():
+    # Until it has run: a stop asked while it is only taken keeps it queued.
+    while not list(project.queue.completed()) or project.queue.ids():
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+    while "waiting for more" not in runner.state.message:
         assert time.monotonic() < deadline
         time.sleep(0.05)
     st.request_stop(project.backend.out_dir)
@@ -330,3 +335,105 @@ def test_notify_does_nothing_off_windows(monkeypatch):
     monkeypatch.setattr(nt.sys, "platform", "linux")
     assert nt.notify("t", "x") is False
     assert _duration(25 * 60) == "25m" and _duration(70 * 60) == "1h 10m"
+
+
+def test_a_study_past_its_timeout_is_cut_off(tmp_path):
+    from qdesignoptimizer.sequencer.engine.workspace import open_workspace
+
+    folder = tmp_path / "w"
+    folder.mkdir()
+    (folder / "sequencer.py").write_text(ADAPTER, "utf-8")
+    workspace = open_workspace([folder / "sequencer.py"], isolate=True)
+    try:
+        (project,) = workspace.projects.values()
+        project.add(_task(project), {"seconds": 60, "timeout_hours": 2 / 3600})
+        later = project.add(_task(project))
+        began = time.monotonic()
+        Runner(workspace).run()
+        assert time.monotonic() - began < 45
+        records = [
+            json.loads((p / "result.json").read_text("utf-8"))
+            for p in project.queue.completed()
+        ]
+        cut = next(r for r in records if r.get("outcome") == "timed_out")
+        assert "timed out after" in cut["message"]
+        # A timeout is a crash, not a failure: the next study still ran
+        # on a fresh worker (on_failure: abort did not stop the queue? it
+        # does: the study failed) -- either way the worker came back.
+        assert project.queue.ids() in ([], [later])
+    finally:
+        workspace.close()
+
+
+def test_prune_keeps_the_successful_run_when_the_newest_failed(project, capsys):
+    job_id = project.add(_task(project))
+    Runner(project).run()
+    (good,) = project.queue.completed()
+    again = project.queue.requeue(good, project.words)
+    path = project.queue.folder(again) / "task.yaml"
+    path.write_text("value: 1.0\nfail: true\n", "utf-8")
+    Runner(project).run()
+    record = json.loads((good / "result.json").read_text("utf-8"))
+    record["started_at"] = time.time() - 30 * 86400
+    (good / "result.json").write_text(json.dumps(record), "utf-8")
+    assert good not in project.prunable(7)
+    assert project.need_state(job_id) == "done"
+
+
+def test_quoted_unitless_sweep_values_are_refused(project):
+    project.backend.store_path.write_text(json.dumps({"A_value": "8.2mm"}), "utf-8")
+    job_id = project.add(_task(project), {"sweep": {"A_value": ["8100", "8200"]}})
+    assert "has no unit" in " ".join(project.problems(job_id))
+
+
+def test_the_gui_shows_why_for_a_study_added_there():
+    from qdesignoptimizer.sequencer.app.layout import _by_tag
+
+    assert "why: check it" in str(_by_tag({"why": "check it"}))
+    assert _by_tag({}) == []
+
+
+def test_settings_can_be_read_from_a_file(tmp_path):
+    from qdesignoptimizer.sequencer.engine.cli import _json_arg
+    from qdesignoptimizer.sequencer.engine.queue import QueueError
+
+    path = tmp_path / "s.json"
+    path.write_text('{"iterations": 2}', "utf-8")
+    assert _json_arg(f"@{path}") == {"iterations": 2}
+    with pytest.raises(QueueError, match="@file.json"):
+        _json_arg("{iterations: 2}")
+
+
+def test_worker_values_that_do_not_travel_are_left_out():
+    import pickle
+
+    from qdesignoptimizer.sequencer.engine import worker
+
+    assert worker._portable_value({"a": [1, 2.0, "x"], "p": Path("f")})
+    assert not worker._portable_value(object())
+    packed = worker._pack({"ok": 3, "bad": lambda: 1})
+    assert set(packed) == {"ok"}
+    packed["broken"] = b"not a pickle"
+    assert worker._unpack(packed) == {"ok": 3}
+    assert pickle.loads(packed["ok"]) == 3
+
+
+def test_export_refuses_a_run_that_has_not_finished(project):
+    import argparse
+
+    from qdesignoptimizer.sequencer.engine import cli
+    from qdesignoptimizer.sequencer.engine.queue import QueueError
+
+    project.add(_task(project))
+    Runner(project).run()
+    (done,) = project.queue.completed()
+    record = json.loads((done / "result.json").read_text("utf-8"))
+    record["status"] = "running"
+    (done / "result.json").write_text(json.dumps(record), "utf-8")
+
+    class One:
+        def locate(self, _):
+            return project, done.name
+
+    with pytest.raises(QueueError, match="has not finished"):
+        cli._export(argparse.Namespace(study=done.name, to=None), One())

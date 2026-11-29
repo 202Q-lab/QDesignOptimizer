@@ -28,10 +28,18 @@ def last(records: list, parameters: dict) -> dict:
     missing = sorted(set(parameters) - set(measured))
     if missing:
         return {"ok": False, "message": f"the last iteration measured no {missing}"}
+    unknown = sorted(n for n in parameters if n not in kept)
+    if unknown:
+        # Without the record's unit the value cannot be converted, and
+        # labelling it with the unit asked for could be off by 1e9.
+        return {
+            "ok": False,
+            "message": f"the records keep no unit for {unknown} (written before "
+            "records kept units): run the study again",
+        }
     return {
         "outputs": {
-            name: {"value": measured[name], "unit": kept.get(name, unit)}
-            for name, unit in parameters.items()
+            name: {"value": measured[name], "unit": kept[name]} for name in parameters
         }
     }
 

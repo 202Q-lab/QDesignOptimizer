@@ -212,7 +212,11 @@ def test_reanalyse_runs_again_and_keeps_the_old_outputs(project):
     assert rec["values"]["g"]["value"] == 10.0
     assert rec["analyses"][0]["values"]["g"]["value"] == 12.0
     assert rec["analysis"] == _fit(scale=10.0)
-    assert rec["status"] == "done" and rec["message"].startswith("reanalysed")
+    assert (
+        rec["status"] == "done"
+        and "(reanalysed" in rec["message"]
+        and "held" in rec["message"]
+    )
 
 
 def test_reanalyse_from_the_command_line(project, capsys):
@@ -269,11 +273,17 @@ def test_store_units_and_tolerances():
 def test_the_shipped_last_analysis():
     from qdesignoptimizer.sequencer import analyses
 
-    records = [{"parameters": {"f": 1.0}}, {"parameters": {"f": 2.0}}]
+    records = [
+        {"parameters": {"f": 1.0}, "units": {"f": "Hz"}},
+        {"parameters": {"f": 2.0}, "units": {"f": "Hz"}},
+    ]
     assert analyses.last(records, {"f": "Hz"}) == {
         "outputs": {"f": {"value": 2.0, "unit": "Hz"}}
     }
     assert not analyses.last([], {"f": "Hz"})["ok"]
+    # A record without units (written before they were kept) is refused,
+    # not labelled with the unit asked for.
+    assert not analyses.last([{"parameters": {"f": 2.0}}], {"f": "GHz"})["ok"]
     assert analyses.last_outputs({"parameters": {"f": "Hz"}}, {}) == {
         "f": {"unit": "Hz", "error": False}
     }  # as the module declares it; declare() adds "analysis": True

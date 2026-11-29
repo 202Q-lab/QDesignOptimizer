@@ -613,7 +613,9 @@ class Bridge:
                     "subject": job.subject,
                     "sequence": job.sequence.get("id", ""),
                     "sequence_name": job.sequence.get("name", ""),
-                    "settings": ", ".join(f"{k} {v}" for k, v in job.settings.items()),
+                    "settings": ", ".join(
+                        f"{k} {_settings_text(v)}" for k, v in job.settings.items()
+                    ),
                     "save": job.save,
                     "notes": job.notes,
                     "added_by": job.added_by,
@@ -728,7 +730,13 @@ class Bridge:
         # it is shown as running, not among the completed.
         running = [c for c in completed if c["status"] in (st.RUNNING, st.COMMITTING)]
         completed = [c for c in completed if c not in running]
-        if alive and runner.current and not running:
+        names = {c["name"] for c in completed} | {c["id"] for c in completed}
+        if (
+            alive
+            and runner.current
+            and not running
+            and runner.current.split(" ·")[0] not in names
+        ):
             # Taken from the queue, its folder not made yet (the chip is
             # being built): say so, rather than "nothing is running".
             running.append(
@@ -1925,6 +1933,7 @@ class Bridge:
             "own_store": info.own_store,
             "promote_to": _relative(target, target.campaign_store(parent)),
             "counts": counts,
+            "values": dict(target.store_values(key)),
         }
 
     def preview(self, kind: str, key: str) -> list[dict[str, Any]]:
@@ -2441,3 +2450,10 @@ def _points_of(folder: Path) -> list[dict]:
         return []
     data = st.read_json(path)
     return data if isinstance(data, list) else []
+
+
+def _settings_text(value) -> str:
+    """A setting as the queue row shows it: YAML in flow style."""
+    if isinstance(value, (dict, list)):
+        return yaml.safe_dump(value, default_flow_style=True, width=10**6).strip()
+    return str(value)

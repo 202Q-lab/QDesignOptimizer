@@ -1499,7 +1499,9 @@ class QDOBackend(SwitchableStore):
         specs = self.parameter_specs()
         out: dict[str, dict] = {}
         text = (files or {}).get(TARGETS)
-        if text:
+        # A sweep gives its analysis' outputs only: its targets' parameters
+        # have a value per point (points.json), none for the study.
+        if text and not (entry.get("settings") or {}).get("sweep"):
             for name in _entry_parameters(_targets_of(yaml.safe_load(text)) or []):
                 out[name] = {"unit": parameter_unit(name, specs), "error": False}
         if entry.get("analysis"):
@@ -1523,6 +1525,22 @@ class QDOBackend(SwitchableStore):
             for name in params
             if (found := spec_tolerance(specs, name)) is not None
         }
+        # A target entry's own tolerance wins, as when a study is judged.
+        from . import qdo_files as qf
+
+        entries = (yaml.safe_load((folder / TARGETS).read_text("utf-8")) or {}).get(
+            "targets"
+        ) or []
+        for entry in entries:
+            try:
+                own = qf.tolerance_of(entry)
+                built = qf.entry_targets({**entry, "active": True}) if own else []
+            except Exception:  # noqa: BLE001
+                continue
+            for target in built:
+                name = _target_parameter(target)
+                if name:
+                    tolerances[name] = own
         return an.analyse_folder(
             folder,
             job.analysis,

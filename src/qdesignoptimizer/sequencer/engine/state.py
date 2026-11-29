@@ -123,6 +123,33 @@ def stamp() -> str:
     return time.strftime("%Y-%m-%dT%H-%M-%S")
 
 
+def write_text(path: Path, text: str, seconds: float = 1.0) -> None:
+    """Write a text file atomically (temp file + ``os.replace``), as
+    ``write_json`` does: a reader never sees half of it."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(
+        dir=path.parent, prefix=f".{path.stem}-", suffix=path.suffix
+    )
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+        handle.flush()
+        os.fsync(handle.fileno())
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if time.monotonic() > deadline:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+                raise
+            time.sleep(0.05)
+
+
 def write_json(path: Path, data: Any, seconds: float = 1.0) -> None:
     """Write JSON atomically (temp file + ``os.replace``).
 

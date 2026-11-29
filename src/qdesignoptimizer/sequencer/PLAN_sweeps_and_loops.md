@@ -363,13 +363,15 @@ settings:
   study's resolved files, so all points see one snapshot of the store,
   and `resolved/design_variables.json` holds the values the sweep ran
   with (apart from the swept ones, which are in `points.json`).
-- **Each point** is one solve with the point's values on top. The
-  runner calls the backend's new `point_inputs(study_folder, n, values,
-  job) -> Path`, which makes `point_NN/` from the study's resolved files
-  with the point's values on top (the variables file, its units and the
-  targets are the backend's), then `run` on that folder with a copy of
-  the job with `iterations: 1` in its settings, `save: false`, and no
-  `sweep`.
+- **Each point** is one solve with the point's values on top. As
+  built: `sweep.make_point(study, n, values, files, values_file,
+  params_file)` makes `point_NN/` from the study's resolved files with
+  the point's values on top (the backend names its values and targets
+  files: `values_file`, `params_file`). The point's targets are the
+  study's resolved plain values plus its own `=` entries from `inputs/`,
+  filled in with the point's values. The runner then calls `run` on that
+  folder with a copy of the job with `iterations: 1`, `save: false`, and
+  no `sweep`.
 - The study's **targets stay on**: with one iteration QDO takes no
   ANMod step (`design_analysis.py`, the first iteration only measures)
   for an adapter whose `solve` calls `optimize_target` once per
@@ -388,7 +390,11 @@ settings:
 - **A killed runner**: `_settle_cut_off` marks the cut-off study failed
   as today and also writes **`"interrupted": true`** in its
   `result.json`, so a loop can tell a crash from a failure (section 6).
-  A requeue runs the whole sweep again (resuming is left for later).
+  As built: `stop --now` and a study's `timeout_hours` cut a study off
+  the same way (outcome `interrupted` / `timed_out`), and a requeue
+  reuses the points an earlier run solved with the same files and code
+  (`reused_from` in `points.json`); an exact requeue of a sweep is
+  refused.
 - **A failed point** is marked and the rest run. With an analysis, it
   decides whether the study holds; without one, the study fails if any
   point did.

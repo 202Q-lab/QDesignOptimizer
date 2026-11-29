@@ -27,6 +27,8 @@ from multiprocessing.connection import Client, Connection, Listener
 from pathlib import Path
 from typing import Any
 
+log = logging.getLogger("qdesignoptimizer.sequencer.worker")
+
 #: Marks the log handler a ``log`` message attached, to replace it.
 _RUNNER_LOG = "_qdo_sequencer_runner_log"
 
@@ -125,7 +127,7 @@ class RemoteBackend:
             self._kill()
             raise WorkerError(f"{self.ref}: {value}")
         self._methods = set(value["methods"])
-        self._values = dict(value["values"])
+        self._values = _unpack(value["values"])
         if self._log_path:
             self._send(("log", self._log_path))
 
@@ -151,11 +153,18 @@ class RemoteBackend:
         proc = self._proc
         if proc is None or proc.poll() is not None:
             return False
+        # Until revive(): no call starts a new worker, so nothing of the
+        # study goes on behind the stop.
+        self._terminated = True
         try:
             proc.kill()
         except OSError:
             return False
         return True
+
+    def revive(self) -> None:
+        """Calls may start a worker again (after ``terminate``)."""
+        self._terminated = False
 
     def close(self) -> None:
         """End the worker (it also ends by itself when this one ends)."""
@@ -183,6 +192,8 @@ class RemoteBackend:
     # -- calls -----------------------------------------------------------
 
     def _send(self, message: tuple) -> Any:
+        if self.__dict__.get("_terminated"):
+            raise WorkerError(f"the worker for {self.ref} was ended on request")
         if self._conn is None:
             self._start()
         assert self._conn is not None  # _start connects or raises
@@ -251,16 +262,46 @@ def _portable_value(value, depth: int = 0) -> bool:
     adapter module, which only the worker has loaded."""
     if depth > 6:
         return False
-    if value is None or isinstance(value, (str, bytes, int, float, bool, Path)):
+    if value is None or type(value) in (str, bytes, int, float, bool):
         return True
-    if isinstance(value, (list, tuple, set, frozenset)):
+    if isinstance(value, Path) and type(value).__module__ == "pathlib":
+        return True
+    if type(value) in (list, tuple, set, frozenset):
         return all(_portable_value(v, depth + 1) for v in value)
-    if isinstance(value, dict):
+    if type(value) is dict:
         return all(
             _portable_value(k, depth + 1) and _portable_value(v, depth + 1)
             for k, v in value.items()
         )
     return type(value).__module__.startswith("qdesignoptimizer.sequencer")
+
+
+def _pack(values: dict) -> dict:
+    """Each value pickled on its own, so one the runner cannot load (a
+    type only the worker has imported) is left out there, not fatal."""
+    import pickle
+
+    out = {}
+    for name, value in values.items():
+        try:
+            out[name] = pickle.dumps(value)
+        except Exception:  # noqa: BLE001 -- does not pickle: stays behind
+            continue
+    return out
+
+
+def _unpack(values: dict) -> dict:
+    """The values ``_pack`` sent; one that does not load is left out (read
+    as missing), and said so in the log."""
+    import pickle
+
+    out = {}
+    for name, blob in values.items():
+        try:
+            out[name] = pickle.loads(blob) if isinstance(blob, bytes) else blob
+        except Exception as exc:  # noqa: BLE001
+            log.warning("the worker's %s cannot be read here (%s); left out", name, exc)
+    return out
 
 
 def _describe(backend) -> dict:
@@ -316,7 +357,9 @@ def serve(port: int, ref: str) -> None:
     conn = Client(("127.0.0.1", port), authkey=bytes.fromhex(os.environ[_AUTH_ENV]))
     try:
         backend = open_project(ref).backend
-        conn.send(("ok", _describe(backend)))
+        described = _describe(backend)
+        described["values"] = _pack(described["values"])
+        conn.send(("ok", described))
     except Exception as exc:  # noqa: BLE001 -- sent back
         conn.send(("err", f"{type(exc).__name__}: {exc}"))
         return

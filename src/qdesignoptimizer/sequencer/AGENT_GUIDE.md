@@ -13,8 +13,10 @@ for.
 
 ## Ground rules
 
-- **Use the command line**, never the files under `out/` directly:
-  `python -m qdesignoptimizer.sequencer <project> <command>`.
+- **Change things with the command line**, never by writing files under
+  `out/`: `python -m qdesignoptimizer.sequencer <project> <command>`
+  (`qdo-seq <project> <command>` once installed). Reading `out/` (a
+  study's `result.json`, `points.json`, plots) is fine.
   `<project>` is the chip's folder (or its `simulations/sequencer.py`).
 - **Open the same projects the GUI has.** With several connected in the
   GUI, name all of them: `<project A> -p <project B> ...`. Otherwise
@@ -33,14 +35,24 @@ for.
   files under `out/` or the store (`design_variables*.json`) by hand.
 - **Never touch a study someone is editing.** `write` refuses then
   (exit 1, "being edited by ..."); wait and try again, or ask.
+- **Only your own studies**: `remove`, `park`, `move` and `write` only
+  studies you queued, unless the person asks. `prune --yes` and
+  `stop --now` only when the person asks.
+- **Never commit or push**, and never run the Ansys tests
+  (`QDO_ANSYS=1`): they solve for minutes in Ansys.
+- **Say when you change the project**: writing a template under
+  `simulations/` (or `opt_targets/`) changes every later study; tell the
+  person what you wrote and why.
+- **JSON in PowerShell**: the shell strips the quotes of JSON given on
+  the command line. Write it to a file and pass `--settings @file.json`.
 
 ## Commands
 
 | What | Command |
 |---|---|
 | See the queue, on hold, latest results, runner | `list` |
-| Queue a study | `add <study> --why "..." [--needs <id>] [--campaign KEY] [--settings JSON]` |
-| Make it on hold (to fill in before it runs) | `add <study> --hold --why "..."` |
+| Queue a study | `add <study> --why "..." [--needs <id>] [--campaign KEY] [--settings @file.json]` |
+| Make it on hold (to fill in before it runs) | `add <study> --hold --why "..."`, then `write <id> <file> --from PATH`, then `unpark <id>` |
 | One study per set of its own design values (the chip is built once) | `add <study> --values a.json b.json ... --why "..."` |
 | A study that only measures (every target switched off) | `add <study> --simulation-only --why "..."` |
 | Set a value worked out outside a study, with a record | `campaign set [<campaign>] NAME=VALUE --why "..."` |
@@ -79,12 +91,19 @@ the project's store. It is the one way to write a store value by hand:
 the record in `design_variables.meta.json` says who set it and why.
 `run --keep` (only where you may start the runner) waits for more
 studies instead of finishing on an empty queue; `run --notify` shows a
-desktop notification when the run ends (Windows).
+desktop notification for each failed study and when the run ends
+(Windows). While it runs, the runner keeps the computer awake (not the
+screen); sleep is allowed again when it ends.
+
+A study may carry `timeout_hours` in its settings (an engine setting,
+like `sweep`): past it the study is cut off as with `stop --now`, its
+`outcome` is `timed_out`. It counts as a failure: with `on_failure:
+abort` (the default) the runner stops there.
 
 Every `result.json` has an `outcome`: `done`, `failed`, `stopped` (a
 sweep stopped between points) or `interrupted` (cut off: the runner was
-killed, or `stop --now`). An interrupted study is not a failure of its
-own: requeue it.
+killed, or `stop --now`), or `timed_out` (past its `timeout_hours`). An interrupted study is not
+a failure of its own: requeue it.
 
 ## Targets: values, tolerances, units
 
@@ -143,8 +162,8 @@ change).
 ## Sweep studies
 
 A study solved at a list of values: `settings: {sweep: {<variable>:
-[...], ...}}` in its `job.yaml` (or `add <study> --settings '{"sweep":
-{...}}'`, or a sequence entry's settings).
+[...], ...}}` in its `job.yaml` (or `add <study> --settings @sweep.json` with `{"sweep": {...}}` in
+the file, or a sequence entry's settings).
 
 - Lists are stepped together (point i takes entry i of each). An entry
   may be an `=` expression with units, a whole list
@@ -168,8 +187,8 @@ A study solved at a list of values: `settings: {sweep: {<variable>:
   `retry_with` holds the window re-centred.
 - A failed point is marked and the rest run; without an analysis the
   study then fails. `stop` ends a sweep between points: the study is
-  `stopped` (not failed) and keeps its points; `requeue` it to run it
-  again: points an earlier run solved with the same files and code are
+  `stopped` (not failed) and keeps its points; `requeue <completed
+  folder name>` runs it again: points an earlier run solved with the same files and code are
   reused (`reused_from` in `points.json`), the rest solve. The Running section says
   `point 3/8 · about 1h 10m left`; the sweep's own `study.log` has a line per point.
 - An unbracketed anticrossing fails the study; with `on_failure: abort`
@@ -197,6 +216,9 @@ may list names) or its id.
   `C: "=r['q3d']['C'] * p['g'] / r['sweep']['g']"`.
 - `prop_to` and a MiniStudy's `=` values stay plain numbers: `r` and
   unit names are refused there.
+- One `=` target does not read another: `p[...]` gives the project's
+  value, not another entry's result in the same file. Write the full
+  expression in each.
 
 ## Study sequences
 

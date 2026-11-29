@@ -362,7 +362,8 @@ class FakeBackend(SwitchableStore):
         """``value`` (dimensionless), and the outputs of the entry's
         analysis, declared with the store's units."""
         del task, files
-        out = {"value": {"unit": "", "error": False}}
+        swept = (entry.get("settings") or {}).get("sweep")
+        out = {} if swept else {"value": {"unit": "", "error": False}}
         if entry.get("analysis"):
             units = store_units(self.store_values(campaign or None))
             out.update(declare(entry["analysis"], units))

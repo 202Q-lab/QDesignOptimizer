@@ -48,6 +48,7 @@ from .sequence import (
     save_sequence,
 )
 from .sweep import SETTING as SWEEP
+from .sweep import TIMEOUT
 from .sweep import count as sweep_count
 from .sweep import expressions as sweep_expressions
 from .sweep import point_dir
@@ -374,7 +375,9 @@ class Project:
             problems.append(f"unknown {self.words.task} {job.task!r}")
             return problems
         # "sweep" is the engine's own setting: every backend's studies take it.
-        bad = sorted(set(job.settings) - set(self.backend.settings_keys()) - {SWEEP})
+        bad = sorted(
+            set(job.settings) - set(self.backend.settings_keys()) - {SWEEP, TIMEOUT}
+        )
         if bad:
             problems.append(
                 f"unknown setting(s) {bad}; allowed: "
@@ -446,11 +449,18 @@ class Project:
                 continue
             if unit.dimensionless or not isinstance(entry, list):
                 continue
-            bare = [
-                x
-                for x in entry
-                if isinstance(x, (int, float)) and not isinstance(x, bool)
-            ]
+            bare = []
+            for x in entry:
+                if isinstance(x, bool):
+                    continue
+                if isinstance(x, (int, float)):
+                    bare.append(x)
+                elif isinstance(x, str) and not x.startswith("="):
+                    try:
+                        if units.parse_quantity(x)[1].dimensionless:
+                            bare.append(x)  # "8100" in quotes: no unit either
+                    except units.UnitError:
+                        continue
             if bare:
                 problems.append(
                     f"sweep: {var}: {bare[0]} has no unit, and the store gives "
@@ -723,8 +733,8 @@ class Project:
         )
         if declared != job.declared_outputs:
             job = replace(job, declared_outputs=declared)
-            (Path(folder) / JOB_FILE).write_text(
-                dump_yaml(job.to_raw(self.words)), encoding="utf-8"
+            st.write_text(
+                Path(folder) / JOB_FILE, dump_yaml(job.to_raw(self.words)), 30.0
             )
         return job
 
@@ -863,53 +873,92 @@ class Project:
             for p in analysed.get("pictures") or []
             if p not in record.get("files", [])
         ]
-        state = "" if analysed.get("ok") else "failed: "
-        record["message"] = f"reanalysed {state}{analysed.get('message', '')}".rstrip()
-        st.write_json(completed / st.RESULT_FILE, record, 30.0)
+        state = "held" if analysed.get("ok") else "did not hold"
+        outputs = record.get("outputs") or {}
+        solved = (
+            f"; {outputs.get('points_done')}/{outputs.get('points')} points solved"
+            if "points" in outputs
+            else ""
+        )
+        record["message"] = (
+            f"{analysed.get('message', '')} (reanalysed {st.now()}: {state}){solved}"
+        ).strip()
+        st.write_json(completed / st.RESULT_FILE, st.finite(record), 30.0)
         if analysis:
             # Readers of its results (r) check against this declaration.
-            (completed / JOB_FILE).write_text(
-                dump_yaml(job.to_raw(self.words)), encoding="utf-8"
-            )
+            st.write_text(completed / JOB_FILE, dump_yaml(job.to_raw(self.words)), 30.0)
         return analysed
 
     def prunable(self, older_than_days: float) -> list[Path]:
         """Completed runs older than ``older_than_days`` (by start) that may
-        be archived: not the latest run of any study (``needs`` and ``r``
-        read it), and not still running."""
+        be archived. Kept, whatever their age: the latest run of every
+        study, its latest successful run (what ``needs`` and ``r`` read),
+        every run a kept sweep reuses points of, and anything still
+        running."""
         import time as _time
 
+        from .sweep import POINTS_FILE
+
         def when(path: Path) -> tuple:
-            # The start the run recorded, then its name (a requeued copy,
-            # "_rN", sorts after its original within the same second).
             started = st.result_of(path).get("started_at") or started_key(path)[0]
             return (float(started), path.name)
 
+        def lineage(path: Path) -> str:
+            # A requeued copy (<id>_rN, requeued_from in its job.yaml) and
+            # its original are one study; a slug that ends in _r2 is not.
+            run_id = parse_completed(path.name)[0]
+            try:
+                requeued = load_job(path, self.words).raw.get("requeued_from")
+            except Exception:  # noqa: BLE001
+                requeued = None
+            return re.sub(r"_r\d+$", "", run_id) if requeued else run_id
+
+        runs = list(self.queue.completed())
         latest: dict[str, Path] = {}
-        for path in self.queue.completed():
-            base = re.sub(r"_r\d+$", "", parse_completed(path.name)[0])
+        latest_done: dict[str, Path] = {}
+        for path in runs:
+            base = lineage(path)
             if base not in latest or when(path) > when(latest[base]):
                 latest[base] = path
-        keep = set(latest.values())
+            if st.result_of(path).get("status") == st.DONE and (
+                base not in latest_done or when(path) > when(latest_done[base])
+            ):
+                latest_done[base] = path
+        keep = set(latest.values()) | set(latest_done.values())
+        by_name = {p.name: p for p in runs}
+        for path in list(keep):
+            if (path / POINTS_FILE).is_file():
+                try:
+                    points = json.loads((path / POINTS_FILE).read_text("utf-8"))
+                except (OSError, ValueError):
+                    points = []
+                for point in points:
+                    source = str(point.get("reused_from") or "").split("/")[0]
+                    if source in by_name:
+                        keep.add(by_name[source])
         cutoff = _time.time() - older_than_days * 86400
         out = []
-        for path in self.queue.completed():
+        for path in runs:
             record = st.result_of(path)
             if path in keep or record.get("status") in ("", st.RUNNING, st.COMMITTING):
                 continue
-            started = record.get("started_at") or path.stat().st_mtime
-            if started < cutoff:
+            if when(path)[0] < cutoff:
                 out.append(path)
         return sorted(out, key=started_key)
 
-    def archive(self, runs: list[Path]) -> Path:
+    def archive(self, runs: list[Path]) -> tuple[Path, list[str]]:
         """Move completed runs to ``out/archive/`` (nothing is deleted).
-        Returns the archive folder."""
+        Returns the archive folder and the runs that could not be moved
+        (a file held open): the rest are moved all the same."""
         folder = self.out / "archive"
         folder.mkdir(parents=True, exist_ok=True)
+        left = []
         for path in runs:
-            _rename(Path(path), folder / Path(path).name, tries=30)
-        return folder
+            try:
+                _rename(Path(path), folder / Path(path).name, tries=30)
+            except OSError as exc:
+                left.append(f"{Path(path).name}: {exc}")
+        return folder, left
 
     def add_blank(self, study: str = "", hold: bool = True, campaign: str = "") -> str:
         """Make a study from scratch: every field of the backend's blank

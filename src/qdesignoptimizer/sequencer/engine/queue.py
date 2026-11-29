@@ -480,6 +480,11 @@ class FolderQueue:
         if not job_file(inputs).exists():
             raise QueueError(f"{completed.name} has no inputs/ to requeue")
         source = inputs
+        if exact and (load_job_from(inputs, words).settings or {}).get("sweep"):
+            raise QueueError(
+                f"{completed.name} is a sweep: requeue it fresh (each point "
+                "fills in its own values; points already solved are reused)"
+            )
         if exact:
             source = completed / RESOLVED
             if not source.is_dir():

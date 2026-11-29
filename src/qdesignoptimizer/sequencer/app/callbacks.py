@@ -95,6 +95,7 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         Output("add-choice", "options"),
         Output("btn-start", "disabled"),
         Output("btn-stop", "disabled"),
+        Output("btn-stop-now", "disabled"),
         Output("btn-start", "children"),
         Output("add-campaign", "options"),
         Output("browser-sequences", "children"),
@@ -133,6 +134,7 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
             layout.add_options(snap),
             alive or not snap.get("rows"),
             not alive or bool(runner.get("stop_requested")),
+            not alive,
             f"Start ({live} the queue)",
             layout.campaign_options(snap),
             parts["sequences"],
@@ -612,16 +614,17 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         Output("rev", "data", allow_duplicate=True),
         Output("message", "data", allow_duplicate=True),
         Input({"type": "cset", "index": ALL}, "n_clicks"),
-        State("cset-name", "value"),
-        State("cset-value", "value"),
-        State("cset-why", "value"),
+        State({"type": "cset-name", "index": ALL}, "value"),
+        State({"type": "cset-value", "index": ALL}, "value"),
+        State({"type": "cset-why", "index": ALL}, "value"),
         State("rev", "data"),
         prevent_initial_call=True,
     )
-    def _campaign_set(_clicks, name, value, why, rev):
+    def _campaign_set(_clicks, names, values, whys, rev):
         """One design value into a campaign's store, with a record."""
-        if not _clicked():
+        if not _clicked() or not names:
             return no_update, no_update
+        name, value, why = names[0], values[0], whys[0]
         project, _, key = ctx.triggered_id["index"].partition("::")
         try:
             text = bridge.set_value(
@@ -655,6 +658,8 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
     @app.callback(
         Output("rev", "data", allow_duplicate=True),
         Output("message", "data", allow_duplicate=True),
+        Output("add-why", "value"),
+        Output("add-simonly", "value"),
         Input("btn-add", "n_clicks"),
         State("add-choice", "value"),
         State("add-campaign", "value"),
@@ -668,7 +673,12 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         queue (in the picked campaign), with why. Edit a template in the
         editor."""
         if not choice:
-            return no_update, _msg("pick something to add first", False)
+            return (
+                no_update,
+                _msg("pick something to add first", False),
+                no_update,
+                no_update,
+            )
         kind, key = choice.split(":", 1)
         try:
             text = bridge.add(
@@ -678,9 +688,9 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
                 why=(why or "").strip(),
                 simulation_only="on" in (simonly or []),
             )
-            return (rev or 0) + 1, _msg(text)
+            return (rev or 0) + 1, _msg(text), "", []
         except GuiError as exc:
-            return (rev or 0) + 1, _msg(str(exc), False)
+            return (rev or 0) + 1, _msg(str(exc), False), no_update, no_update
 
     @app.callback(
         Output("rev", "data", allow_duplicate=True),
@@ -917,20 +927,26 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
     @app.callback(
         Output("rev", "data", allow_duplicate=True),
         Output("message", "data", allow_duplicate=True),
+        Output("selected", "data", allow_duplicate=True),
         Input("btn-reanalyse", "n_clicks"),
         State("selected", "data"),
         State("rev", "data"),
         prevent_initial_call=True,
     )
     def _reanalyse(n, selected, rev):
-        """A completed study's analysis again, on its records."""
+        """A completed study's analysis again, on its records; the open
+        study is drawn again with its new outputs."""
         if not n or not selected or selected.get("kind") != "completed":
-            return no_update, no_update
+            return no_update, no_update, no_update
         try:
             text = bridge.reanalyse(selected["key"])
         except GuiError as exc:
-            return no_update, _msg(str(exc), False)
-        return (rev or 0) + 1, _msg(text, "did not hold" not in text)
+            return no_update, _msg(str(exc), False), no_update
+        return (
+            (rev or 0) + 1,
+            _msg(text, "did not hold" not in text),
+            {**selected, "redraw": (selected.get("redraw") or 0) + 1},
+        )
 
     # Its own callback: the button exists only while a completed study
     # is selected, and a callback whose static input is absent from the

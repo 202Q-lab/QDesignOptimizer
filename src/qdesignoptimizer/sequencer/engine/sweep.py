@@ -32,6 +32,9 @@ from .expressions import Expression, ExpressionError
 POINTS_FILE = "points.json"
 #: The setting.
 SETTING = "sweep"
+#: A study's time limit in hours, the engine's other own setting: its
+#: worker is ended when it passes (runner.py).
+TIMEOUT = "timeout_hours"
 
 
 def point_dir(n: int) -> str:
@@ -197,7 +200,12 @@ def points(
 
 
 def make_point(
-    study: Path, n: int, values: dict[str, str], files: list[str], values_file: str
+    study: Path,
+    n: int,
+    values: dict[str, str],
+    files: list[str],
+    values_file: str,
+    params_file: str = "",
 ) -> Path:
     """``point_NN/`` of a started study: its files **as queued**
     (``inputs/``), so the point's own ``=`` values are filled in with the
@@ -220,6 +228,25 @@ def make_point(
     current = json.loads(resolved.read_text("utf-8")) if resolved.exists() else {}
     path = folder / values_file
     path.write_text(json.dumps({**current, **values}, indent=4), encoding="utf-8")
+    if params_file and (study / params_file).is_file():
+        # The study's parameter targets as it resolved them (an edit of the
+        # project's mid-sweep must not reach later points), with its own
+        # "=" values as queued, to fill in with the point's values.
+        import yaml
+
+        ran = yaml.safe_load((study / params_file).read_text("utf-8")) or {}
+        queued_path = source / params_file
+        queued = (
+            yaml.safe_load(queued_path.read_text("utf-8")) or {}
+            if queued_path.is_file()
+            else {}
+        )
+        own = {
+            k: v for k, v in queued.items() if isinstance(v, str) and v.startswith("=")
+        }
+        (folder / params_file).write_text(
+            yaml.safe_dump({**ran, **own}, sort_keys=False), encoding="utf-8"
+        )
     return folder
 
 

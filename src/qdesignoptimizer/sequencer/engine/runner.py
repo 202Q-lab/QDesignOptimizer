@@ -77,6 +77,7 @@ from .project import Project
 from .queue import INPUTS, QueueError, load_job_from
 from .resolve import results_for, write_record
 from .sweep import SETTING as SWEEP
+from .sweep import TIMEOUT
 from .workspace import Workspace, user_home
 
 log = logging.getLogger("qdesignoptimizer.sequencer.run")
@@ -99,8 +100,13 @@ class Runner:
             request still ends it.
     """
 
-    def __init__(self, target: Project | Workspace, keep: bool = False):
+    def __init__(
+        self, target: Project | Workspace, keep: bool = False, notify: bool = False
+    ):
         self.keep = keep
+        #: A desktop notification for each failed study and at the end.
+        self.notify = notify
+        self._watcher: _StopNow | None = None
         self.workspace = (
             target if isinstance(target, Workspace) else Workspace.of(target)
         )
@@ -180,6 +186,7 @@ class Runner:
             )
             self._open_log()
             log.info("runner started in %s", out)
+            _keep_awake(True)  # a multi-hour queue must not let Windows sleep
             aborted: list[str] = []
             for project in self.workspace.projects.values():
                 self.project = project
@@ -228,6 +235,15 @@ class Runner:
                 # Still close the log and let go of the locks.
                 log.exception("could not write the runner's final state")
             log.info("runner %s %s", self.state.status, self.state.message)
+            _keep_awake(False)
+            if self.notify:
+                from .notify import notify
+
+                notify(
+                    f"Simulation queue {self.state.status}",
+                    f"{len(self.state.done)} run, {len(self.state.failed)} failed"
+                    + (f": {self.state.message}" if self.state.message else ""),
+                )
             self._close_log()
             st.clear_stop(out)
             self._release_locks()
@@ -266,6 +282,7 @@ class Runner:
         for path in self.queue.cut_off():
             record = st.result_of(path) or {"id": parse_completed(path.name)[0]}
             updates = record.get("updates") or {}
+            unknown = False  # cut off mid write-back, the store unreadable
             if record.get("status") == st.COMMITTING and updates:
                 try:
                     campaign = load_job_from(path, self.backend.words).campaign
@@ -276,8 +293,11 @@ class Runner:
                     store = self.project.store_values(campaign)
                 except Exception:  # noqa: BLE001 -- cannot tell: not recovered
                     log.warning("%s: the store cannot be read", path.name)
-                    store = {}
-                if store and all(store.get(k) == v for k, v in updates.items()):
+                    store = None
+                    unknown = True
+                if store is not None and all(
+                    store.get(k) == v for k, v in updates.items()
+                ):
                     record["status"] = st.DONE
                     record["committed"] = dict(updates)
                     self._note_recovered(record, path)
@@ -294,8 +314,11 @@ class Runner:
             record["interrupted"] = True
             record["outcome"] = "interrupted"
             record["message"] = (
-                "interrupted: the runner stopped while this "
-                "study ran; nothing was written back"
+                "interrupted while writing back, and the store could not be read: "
+                "whether its values were written is not known; check the store"
+                if unknown
+                else "interrupted: the runner stopped while this study ran; nothing "
+                "was written back"
             )
             record["finished"] = record.get("finished") or st.now()
             st.write_json(path / st.RESULT_FILE, record, 30.0)
@@ -588,6 +611,13 @@ class Runner:
                     log.error(self.state.message)
                     return
                 job = load_job(claimed, self.project.words)
+                if st.stop_requested(out):
+                    # Asked to stop while this one was being checked: it
+                    # stays queued, not started and cut off.
+                    self.queue.release(claimed, job_id)
+                    self.state.status = st.STOPPED
+                    self.state.message = "stopped on request between studies"
+                    return
                 try:
                     folder = self.queue.start(claimed, job_id)
                 except PermissionError as exc:
@@ -607,7 +637,15 @@ class Runner:
                     self.queue.release(claimed, job_id)
                 raise
             status, folder = self._run_one(job_id, job, folder)
+            self.state.current = ""  # done with it: nothing is starting
             name = self.workspace.name_of(self.project)
+            if status == st.FAILED and self.notify:
+                from .notify import notify
+
+                notify(
+                    "A study failed",
+                    f"{shown}: {st.result_of(folder).get('message', '')}",
+                )
             self.state.done.append(self.workspace.key(name, folder.name))
             if status == st.FAILED:
                 self.state.failed.append(self.workspace.key(name, job_id))
@@ -658,7 +696,10 @@ class Runner:
                 if key not in found:
                     found[key] = {
                         **record,
-                        "reused_from": f"{run.name}/{sw.point_dir(record['point'])}",
+                        # Where it was solved: a point reused before keeps
+                        # its first folder.
+                        "reused_from": record.get("reused_from")
+                        or f"{run.name}/{sw.point_dir(record['point'])}",
                     }
         return found
 
@@ -727,6 +768,7 @@ class Runner:
                         point_values,
                         [f.name for f in self.backend.files()],
                         getattr(self.backend, "values_file", "") or "",
+                        getattr(self.backend, "params_file", "") or "",
                     )
                 self.backend.resolve_inputs(place, point_job)
                 self.backend.before_step(point_job)
@@ -735,9 +777,14 @@ class Runner:
                 record.update(_last_iteration(place))
                 record["outputs"] = dict(step.outputs)
             except Exception as exc:  # noqa: BLE001 -- the point fails, the rest run
-                log.exception("%s: point %d raised", shown, n)
-                record.update(status=st.FAILED, message=f"{type(exc).__name__}: {exc}")
-                failed.append(f"point {n} failed: {record['message']}")
+                if self._watcher is not None and self._watcher.ended:
+                    record.update(status="interrupted", message="cut off")
+                else:
+                    log.exception("%s: point %d raised", shown, n)
+                    record.update(
+                        status=st.FAILED, message=f"{type(exc).__name__}: {exc}"
+                    )
+                    failed.append(f"point {n} failed: {record['message']}")
             record["finished"] = st.now()
             record["seconds"] = round(time.time() - began, 1)
             records.append(record)
@@ -747,6 +794,8 @@ class Runner:
                 f"point {n}/{len(values)} {record['status']}: {point_values}"
                 + (f" -- {record['message']}" if record["status"] != st.DONE else ""),
             )
+            if self._watcher is not None and self._watcher.ended:
+                break  # cut off: no further point, no analysis
         self.state.current = current
         done = sum(1 for r in records if r.get("status") == st.DONE)
         message = f"{done}/{len(values)} points solved"
@@ -820,7 +869,14 @@ class Runner:
         result: StepResult | None = None
         failures: list[str] = []
         stopped = False  # a sweep stopped between its points
-        watcher = _StopNow(self.workspace.state_dir, self.project.backend, shown)
+        hours = job.settings.get(TIMEOUT)
+        watcher = _StopNow(
+            self.workspace.state_dir,
+            self.project.backend,
+            shown,
+            timeout_s=float(hours) * 3600 if hours else None,
+        )
+        self._watcher = watcher
         watcher.start()
         try:
             # What it reads of the studies it needs (r), for the backend
@@ -852,8 +908,21 @@ class Runner:
                 analysed = analyse(folder, job)
                 failures.extend(self._take_analysis(record, result, analysed))
         except Exception as exc:  # noqa: BLE001 -- the study fails, not
-            log.exception("%s raised", shown)  # the runner
+            if not watcher.ended:  # cut off on request: said below, no trace
+                log.exception("%s raised", shown)  # the runner
             failures.append(f"{type(exc).__name__}: {exc}")
+
+        # Disarmed before the checks and the write-back: a stop now (or a
+        # timeout) never cuts a write-back in two, nor fails a study whose
+        # values are already written.
+        watcher.done()
+        if watcher.ended:
+            result = None  # cut off: nothing it gave is trusted or written
+            failures = [watcher.why()]
+            record["interrupted"] = True
+            revive = getattr(self.project.backend, "revive", None)
+            if revive is not None:
+                revive()
 
         if result is not None:
             record["outputs"] = dict(result.outputs)
@@ -924,16 +993,7 @@ class Runner:
                             f"write-back failed: {type(exc).__name__}: {exc}"
                         )
 
-        watcher.done()
-        if watcher.ended:
-            # Ended on request ("stop --now"): a crash, not a failure of
-            # the study -- it is requeued to run again.
-            failures = [
-                "stopped now on request: the study was cut off (Ansys was left "
-                "alone and may still finish its solve, unused); requeue it to "
-                "run it again"
-            ]
-            record["interrupted"] = True
+        self._watcher = None
         ok = not failures
         record["status"] = st.DONE if ok else st.FAILED
         record["message"] = (
@@ -943,11 +1003,11 @@ class Runner:
             record["status"] = st.STUDY_STOPPED
         # One word for every reader: done, failed or stopped (and
         # "interrupted", written when a cut-off study is settled).
-        record["outcome"] = "interrupted" if watcher.ended else record["status"]
+        record["outcome"] = watcher.outcome() if watcher.ended else record["status"]
         record["finished"] = st.now()
         # Up to 30 s: a scanner holding result.json must not turn a
         # written-back study into a crashed runner.
-        st.write_json(folder / st.RESULT_FILE, record, 30.0)
+        st.write_json(folder / st.RESULT_FILE, st.finite(record), 30.0)
         final = self.queue.finish(folder, ok)
         log.log(
             logging.INFO if ok else logging.WARNING,
@@ -1049,22 +1109,28 @@ def _last_iteration(folder: Path) -> dict:
 
 def _duration(seconds: float) -> str:
     """``1h 10m``, ``25m``: a time left, roughly."""
+    if seconds < 60:
+        return "under a minute"
     minutes = int(round(seconds / 60))
     if minutes < 60:
-        return f"{max(minutes, 1)}m"
+        return f"{minutes}m"
     return f"{minutes // 60}h {minutes % 60:02d}m"
 
 
 class _StopNow:
-    """While one study runs: end its worker if ``stop --now`` is asked
-    for. A backend that runs in this process cannot be ended: the stop
-    then waits for the study, as a plain ``stop`` does."""
+    """While one study runs: end its worker if ``stop --now`` is asked for
+    or its ``timeout_hours`` pass. Disarmed (``done``) before the checks
+    and the write-back. A backend that runs in this process cannot be
+    ended: a stop then waits for the study, as a plain ``stop`` does."""
 
-    def __init__(self, out: Path, backend, shown: str):
+    def __init__(self, out: Path, backend, shown: str, timeout_s: float | None = None):
         import threading
 
         self.out, self.backend, self.shown = Path(out), backend, shown
+        self.deadline = time.monotonic() + timeout_s if timeout_s else None
+        self.timeout_s = timeout_s
         self.ended = False
+        self.reason = ""
         self._quit = threading.Event()
         self._thread = threading.Thread(target=self._watch, daemon=True)
 
@@ -1075,19 +1141,63 @@ class _StopNow:
         self._quit.set()
         self._thread.join(5)
 
+    def outcome(self) -> str:
+        return "timed_out" if self.reason == "timeout" else "interrupted"
+
+    def why(self) -> str:
+        if self.reason == "timeout":
+            return (
+                f"timed out after {self.timeout_s / 3600:g} h (timeout_hours): the "
+                "study was cut off (Ansys was left alone and may still finish its "
+                "solve, unused); requeue it to run it again"
+            )
+        return (
+            "stopped now on request: the study was cut off (Ansys was left alone "
+            "and may still finish its solve, unused); requeue it to run it again"
+        )
+
     def _watch(self) -> None:
+        said = False
         while not self._quit.wait(1.0):
-            if not st.stop_now_requested(self.out):
+            if st.stop_now_requested(self.out):
+                reason = "stop"
+            elif self.deadline is not None and time.monotonic() > self.deadline:
+                reason = "timeout"
+            else:
                 continue
             end = getattr(self.backend, "terminate", None)
             if end is None:
+                if not said:
+                    log.warning(
+                        "%s: %s, but the backend runs in the runner's process: "
+                        "it cannot be cut off",
+                        self.shown,
+                        "stop now asked" if reason == "stop" else "its timeout passed",
+                    )
+                    said = True
+                continue
+            if end():
+                self.ended, self.reason = True, reason
                 log.warning(
-                    "%s: stop now asked, but the backend runs in the runner's "
-                    "process: it stops after this study",
+                    "%s: %s",
                     self.shown,
+                    "stopped now on request" if reason == "stop" else "timed out",
                 )
                 return
-            if end():
-                self.ended = True
-                log.warning("%s: stopped now on request", self.shown)
-            return
+            # No worker this instant (between calls): try again.
+
+
+def _keep_awake(on: bool) -> None:
+    """Keep Windows from sleeping while the runner runs (a no-op
+    elsewhere, or when it cannot be asked)."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        continuous, system = 0x80000000, 0x00000001
+        ctypes.windll.kernel32.SetThreadExecutionState(  # type: ignore[attr-defined]
+            continuous | (system if on else 0)
+        )
+    except Exception:  # noqa: BLE001 -- staying awake is a courtesy
+        pass

@@ -113,7 +113,15 @@ def _queue_area() -> Any:
                 "Shared queue",
                 "the studies of every connected project, run one at a time",
             ),
-            html.Div(id="runner-banner"),
+            html.Div(
+                id="runner-banner",
+                # One line: the buttons below stay where they are as it changes.
+                style={
+                    "whiteSpace": "nowrap",
+                    "overflow": "hidden",
+                    "textOverflow": "ellipsis",
+                },
+            ),
             html.Div(
                 className="qs-bar",
                 children=[
@@ -925,8 +933,18 @@ def section_titles(snap: dict) -> tuple:
 
 
 def _by_tag(row: dict) -> list:
-    """Who queued it from outside the GUI, with why on hover."""
+    """Who queued it from outside the GUI, with why on hover; a study
+    added here shows its why alone."""
     if not row.get("added_by"):
+        if row.get("why"):
+            return [
+                html.Br(),
+                html.Span(
+                    f"why: {row['why']}",
+                    className="qs-tag qs-tag-by",
+                    title=row["why"],
+                ),
+            ]
         return []
     return [
         html.Br(),
@@ -1292,7 +1310,7 @@ def _job_form(job: dict, keys=(), campaigns=None, disabled: bool = False) -> Any
                 dcc.Input(
                     id={"type": "jf", "name": f"setting:{name}"},
                     value=_setting_text(settings.get(name)),
-                    placeholder="project default",
+                    placeholder=("none" if name == "sweep" else "project default"),
                     className="qs-input",
                     disabled=disabled,
                 ),
@@ -1301,6 +1319,13 @@ def _job_form(job: dict, keys=(), campaigns=None, disabled: bool = False) -> Any
         for name in _setting_names(job, keys)
     ]
     extra = []
+    if settings.get("sweep"):
+        extra.append(
+            html.Div(
+                "a sweep solves each point once: its iterations setting is not " "used",
+                className="qs-small qs-muted",
+            )
+        )
     if job.get("analysis"):
         analysis = job["analysis"]
         declared = job.get("declared_outputs") or {}
@@ -1308,7 +1333,9 @@ def _job_form(job: dict, keys=(), campaigns=None, disabled: bool = False) -> Any
             html.Div(
                 className="qs-field",
                 children=[
-                    html.Label("analysis (edit it in job.yaml)"),
+                    html.Label(
+                        "analysis (set it with add --analysis or a sequence entry)"
+                    ),
                     html.Pre(
                         f"{analysis.get('function', '')}  {analysis.get('args') or {}}\n"
                         + "\n".join(
@@ -1411,15 +1438,19 @@ def _points_table(points: list) -> Any:
     rows = []
     for pt in points:
         params = pt.get("parameters") or {}
-        freqs = sorted(
-            v
-            for k, v in params.items()
-            if str(k).endswith("_freq") and isinstance(v, (int, float))
-        )
+        kept = pt.get("units") or {}
+        shown = []
+        for k, v in sorted(params.items()):
+            if not isinstance(v, (int, float)) or isinstance(v, bool):
+                continue
+            if str(k).endswith("_freq"):
+                shown.append(f"{k} {v / 1e9:.5f} GHz")
+            else:
+                shown.append(f"{k} {v:.4g} {kept.get(k, '')}".rstrip())
         measured = (
-            ", ".join(f"{f / 1e9:.5f}" for f in freqs) + " GHz"
-            if freqs and pt.get("status") == "done"
-            else str(pt.get("message") or "")
+            "; ".join(shown)
+            if shown and pt.get("status") == "done"
+            else str(pt.get("message") or pt.get("status") or "")
         )
         rows.append(
             html.Tr(
@@ -1457,7 +1488,14 @@ def _result_view(data: dict) -> Any:
     res = data.get("result") or {}
     lines = [
         html.Div(
-            [chip(res.get("status", "?")), f"  {res.get('message', '')}"],
+            [
+                chip(
+                    res.get("outcome")
+                    if res.get("outcome") in ("interrupted", "timed_out", "stopped")
+                    else res.get("status", "?")
+                ),
+                f"  {res.get('message', '')}",
+            ],
             style={"margin": "8px 0"},
         ),
         html.Div(
@@ -1475,7 +1513,7 @@ def _result_view(data: dict) -> Any:
                 children=[
                     html.Span(
                         f"analysis {analysis.get('function', '')} "
-                        f"{analysis.get('args') or ''}",
+                        f"{_setting_text(analysis.get('args') or {})}",
                         className="qs-muted",
                     ),
                     html.Button(
@@ -2391,17 +2429,25 @@ def campaign_view(data: dict, multi: bool = False) -> Any:
                 title="write one design value into this campaign's store, with "
                 "a record of who and why (campaign set)",
                 children=[
+                    dcc.Dropdown(
+                        id={"type": "cset-name", "index": index},
+                        options=[
+                            {"label": f"{k} = {v}", "value": k}
+                            for k, v in sorted((data.get("values") or {}).items())
+                        ],
+                        placeholder="design variable (now = value)",
+                        style={"minWidth": "260px"},
+                    ),
                     dcc.Input(
-                        id="cset-name",
-                        placeholder="design variable",
+                        id={"type": "cset-value", "index": index},
+                        placeholder="new value, e.g. 8245.95um",
                         className="qs-input",
                     ),
                     dcc.Input(
-                        id="cset-value",
-                        placeholder="value, e.g. 8245.95um",
+                        id={"type": "cset-why", "index": index},
+                        placeholder="why",
                         className="qs-input",
                     ),
-                    dcc.Input(id="cset-why", placeholder="why", className="qs-input"),
                     html.Button(
                         "Set",
                         id={"type": "cset", "index": index},

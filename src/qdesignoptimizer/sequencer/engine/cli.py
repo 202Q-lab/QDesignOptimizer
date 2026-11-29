@@ -2,7 +2,7 @@
 
     python -m qdesignoptimizer.sequencer guide     (how an agent works the queue)
     python -m qdesignoptimizer.sequencer <sequencer.py> list
-    python -m qdesignoptimizer.sequencer <sequencer.py> add <study> [--settings JSON] [--campaign KEY]
+    python -m qdesignoptimizer.sequencer <sequencer.py> add <study> [--settings JSON|@FILE] [--campaign KEY]
         [--needs ID ...] (studies that must have run successfully first)
         [--by NAME] [--why TEXT] (who queues it and why; the GUI shows both)
         [--hold] (on hold, to fill in first) [--simulation-only] (every target off)
@@ -25,8 +25,14 @@
     python -m qdesignoptimizer.sequencer <sequencer.py> campaign set [<key>] NAME=VALUE ... --why TEXT
     python -m qdesignoptimizer.sequencer <sequencer.py> check
     python -m qdesignoptimizer.sequencer <sequencer.py> check-templates
-    python -m qdesignoptimizer.sequencer <sequencer.py> run --yes [--keep]
-    python -m qdesignoptimizer.sequencer <sequencer.py> stop
+    python -m qdesignoptimizer.sequencer <sequencer.py> run --yes [--keep] [--notify]
+        (--notify: a desktop notification for each failed study and at the end)
+    python -m qdesignoptimizer.sequencer <sequencer.py> stop [--now]
+        (--now: cut off the study being solved; Ansys is left alone)
+    python -m qdesignoptimizer.sequencer <sequencer.py> remove <id>   (kept in out/removed/)
+    python -m qdesignoptimizer.sequencer <sequencer.py> prune --older-than DAYS [--yes]
+        (old completed runs to out/archive/; nothing is deleted)
+    python -m qdesignoptimizer.sequencer <sequencer.py> export <folder or id> [--to CSV]
     python -m qdesignoptimizer.sequencer <sequencer.py> requeue <completed folder name>
     python -m qdesignoptimizer.sequencer <sequencer.py> park <id>     (on hold; unpark <id> queues it)
     python -m qdesignoptimizer.sequencer <sequencer.py> move <id> --first | --last | --to N
@@ -43,6 +49,12 @@ project may also be given as its folder::
 
 Studies are then ``<project>/<id>`` and catalog keys ``<project>/<key>``
 (a bare one does when only one project has it).
+
+The same commands run as ``qdo-seq`` (and the GUI as ``qdo-seq-gui``)
+once the package is installed.
+
+In PowerShell, JSON on the command line loses its quotes: write it to a
+file and pass ``--settings @file.json``.
 
 Exit codes: 0 ok, 2 something is not valid, 1 refused or failed.
 """
@@ -80,7 +92,14 @@ def main(argv: list[str] | None = None) -> int:
         # No project: the guide is the package's, for any project.
         sys.stdout.write(guide_text())
         return 0
-    parser = argparse.ArgumentParser(prog="python -m qdesignoptimizer.sequencer")
+    prog = Path(sys.argv[0]).stem
+    parser = argparse.ArgumentParser(
+        prog=(
+            prog
+            if prog.startswith("qdo-seq")
+            else "python -m qdesignoptimizer.sequencer"
+        )
+    )
     parser.add_argument(
         "project", help="the project's sequencer.py (its adapter) or folder"
     )
@@ -146,7 +165,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="every target switched off: the study only measures",
     )
-    p_add.add_argument("--settings", default="{}")
+    p_add.add_argument(
+        "--settings",
+        default="{}",
+        help="JSON settings, or @FILE to read them from a file (PowerShell "
+        "strips the quotes of JSON on the command line)",
+    )
     p_add.add_argument("--campaign", default="", help="queue it in this campaign")
     p_add.add_argument(
         "--needs",
@@ -183,7 +207,9 @@ def main(argv: list[str] | None = None) -> int:
         "--timeout", type=float, default=None, help="give up after S seconds (exit 3)"
     )
     p_wait.add_argument("--every", type=float, default=5.0, help=argparse.SUPPRESS)
-    p_camp = sub.add_parser("campaign", help="list, make or promote campaigns")
+    p_camp = sub.add_parser(
+        "campaign", help="list, make or promote campaigns, or set store values"
+    )
     p_camp.add_argument("action", choices=["list", "new", "promote", "set"])
     p_camp.add_argument(
         "key",
@@ -400,15 +426,7 @@ def _command(args, workspace: Workspace) -> int:
                 print("run solves for real; add --yes", file=sys.stderr)
                 return 1
             configure_console_logging()
-            final = Runner(workspace, keep=args.keep).run()
-            if args.notify:
-                from .notify import notify
-
-                notify(
-                    f"Simulation queue {final.status}",
-                    f"{len(final.done)} run, {len(final.failed)} failed"
-                    + (f": {final.message}" if final.message else ""),
-                )
+            final = Runner(workspace, keep=args.keep, notify=args.notify).run()
             print(
                 f"runner {final.status}"
                 + (f": {final.message}" if final.message else "")
@@ -493,7 +511,7 @@ def _add(args, workspace: Workspace) -> int:
             if not isinstance(json.loads(text), dict):
                 raise QueueError(f"{path}: not a JSON mapping of design values")
             texts.append(text)
-    settings = json.loads(args.settings)
+    settings = _json_arg(args.settings)
     analysis = _analysis_file(args.analysis)
     ids = []
     for text in texts:
@@ -533,9 +551,11 @@ def _prune(args, workspace: Workspace) -> int:
             print(f"  {workspace.key(name, run.name)}  {sizes[run] / 1e6:.1f} MB")
         total += sum(sizes.values())
         if args.yes and runs:
-            where = project.archive(runs)
-            moved += len(runs)
-            print(f"moved {len(runs)} to {where}")
+            where, left = project.archive(runs)
+            moved += len(runs) - len(left)
+            print(f"moved {len(runs) - len(left)} to {where}")
+            for line in left:
+                print(f"  not moved (held open): {line}")
     if not args.yes:
         print(f"{total / 1e6:.1f} MB in all; add --yes to move them to out/archive/")
     elif not moved:
@@ -557,12 +577,16 @@ def _export(args, workspace: Workspace) -> int:
         if not runs:
             raise QueueError(f"{args.study}: no completed run")
         path = runs[-1]
+    if st.result_of(path).get("status") in ("", st.RUNNING, st.COMMITTING):
+        raise QueueError(f"{path.name} has not finished")
     source = (
         path / POINTS_FILE if (path / POINTS_FILE).exists() else path / ITERATIONS_FILE
     )
     if not source.exists():
         raise QueueError(f"{path.name} has no points or iterations to export")
     records = json.loads(source.read_text("utf-8"))
+    if not isinstance(records, list):
+        raise QueueError(f"{source} is not a list of records")
     rows = []
     for n, record in enumerate(records, 1):
         row = {
@@ -579,7 +603,9 @@ def _export(args, workspace: Workspace) -> int:
                 }
             )
         row["status"] = record.get("status", "done")
-        row.update(record.get("parameters") or {})
+        for name, value in (record.get("parameters") or {}).items():
+            # A parameter never overwrites a column of the record's own.
+            row[name if name not in row else f"param:{name}"] = value
         rows.append(row)
     columns: list[str] = []
     for row in rows:
@@ -1012,3 +1038,16 @@ def _locate_held(workspace: Workspace, key: str):
             f"{key} is not on hold" if not found else f"{key} is ambiguous"
         )
     return found[0]
+
+
+def _json_arg(text: str):
+    """JSON given inline, or ``@FILE`` to read it from a file."""
+    if text.startswith("@"):
+        text = Path(text[1:]).read_text(encoding="utf-8")
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise QueueError(
+            f"--settings is not JSON ({exc}); in PowerShell write it to a file "
+            "and pass --settings @file.json"
+        ) from exc

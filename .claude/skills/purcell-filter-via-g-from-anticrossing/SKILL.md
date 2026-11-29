@@ -29,8 +29,11 @@ the sweep and the fit itself: one **sweep study** with the
 ## Before you start
 
 1. Run `python -m qdesignoptimizer.sequencer guide` and follow it, and the
-   project's `CLAUDE.md` (may you start the runner?). Use the CLI with
-   `--why` on every `add`; set `QDO_SEQUENCER_AGENT=claude`.
+   project's `CLAUDE.md` (may you start the runner?). Every command below
+   is `python -m qdesignoptimizer.sequencer <chip folder> <command>`
+   (`qdo-seq` once installed), with `--by claude` and `--why "..."` on
+   every `add`. Study keys (`<B>.ro_rf` below) are what
+   `check-templates` lists for the templates you write (e.g. `B1.ro_rf`).
 2. Work in a **campaign** (`campaign new <name> --question "..."`), so
    nothing reaches the project's store until the person promotes it.
    Write the question in its `README.md`; log every step there.
@@ -162,12 +165,20 @@ function: qdesignoptimizer.sequencer.analyses:anticrossing
 args: {var: design_var_length_resonator_RF<g>, near: <f_RO in Hz>, output: RO<g>_RF<g>_g}
 ```
 
-and the study, all eight lengths in one (each with its unit; a bare
-number is refused):
+the sweep, all eight lengths (each with its unit; a bare number, also
+in quotes, is refused), in a file `sweep.json`:
+
+```json
+{"sweep": {"design_var_length_resonator_RF<g>": ["<L1>um", "...", "<L8>um"]}}
+```
+
+and the study:
 
 ```
-add <B>.ro_rf --campaign <c> --simulation-only --analysis anticrossing.yaml --settings "{\"iterations\": 1, \"sweep\": {\"design_var_length_resonator_RF<g>\": [\"<L1>um\", ..., \"<L8>um\"]}}" --why "g sweep <n>: 8 points around Lc <Lc> um"
+add <B>.ro_rf --campaign <c> --simulation-only --analysis anticrossing.yaml --settings @sweep.json --by claude --why "g sweep <n>: 8 points around Lc <Lc> um"
 ```
+
+(A file, not JSON on the command line: PowerShell strips its quotes.)
 
 - `--simulation-only` switches every target off, keeping the entries:
   the points report what they measured and are not judged.
@@ -193,8 +204,9 @@ and tolerance ("RO1_RF1_g +3.1% ± 3.1% (tol 5%)"); and the plot
   crossing is bracketed (Lc inside the window, two points or more on each
   side, no splitting clearly below 2g). Otherwise the study *failed* with
   "not bracketed", and its `retry_with` is the same window re-centred on
-  the fitted Lc: `requeue` it and `write` that window into the copy's
-  `job.yaml` -- **once**, never an open-ended search.
+  the fitted Lc: `requeue <completed folder name> --hold`, `write` that
+  window into the copy's `job.yaml`, then `unpark` it -- **once**, never
+  an open-ended search.
 - Quote g with its error. A g whose error is larger than the tolerance is
   not on target, whatever its value.
 - Another fit of the same points (other `near`, another pair) needs no
@@ -216,21 +228,29 @@ proportion (a gap, a finger count) or the step is large. The sweep is the
 truth for g but costs hours; Q3D costs minutes and gets the *relative*
 change right (its absolute g is 25-32% low on V10). So the goal is set
 relative to the measured state, with two studies after the sweep, each
-reading the ones it needs by id (`r['<id>']`):
+reading the ones it needs by id (`r['<id>']`). Both use the same design
+values: if the sweep used `--values one.json`, pass the same file to both.
 
-1. `add <B>.ro_rf_cap --campaign <c> --simulation-only --needs <sweep id> --why "C_old for the g correction"`
+0. **Before queueing them**: one Q3D run of `<B>.ro_rf_cap`
+   (`--simulation-only`) to find the nets (below), then the capacitance
+   entry in the Q3D template's `opt_targets.yaml` (below) and
+   `check-templates`. Without the entry the study reports no
+   capacitance, and `r[...]` has nothing to read.
+1. `add <B>.ro_rf_cap --campaign <c> --simulation-only --needs <sweep id> --by claude --why "C_old for the g correction"`
    -- call its id `<q3d id>`: it measures the coupling capacitance as the
    design stands.
-2. `add <B>.ro_rf_cap --campaign <c> --needs <sweep id> --needs <q3d id> --settings "{\"iterations\": 4}" --why "g correction via Q3D"`
-   -- call it `<correct id>`; then `write <correct id> job.yaml` with
-   `checks: [converged]` and `save: true`, and `write <correct id>
+2. `add <B>.ro_rf_cap --campaign <c> --hold --needs <sweep id> --needs <q3d id> --settings @iter4.json --by claude --why "g correction via Q3D"`
+   (`iter4.json`: `{"iterations": 4}`) -- call it `<correct id>`. It is
+   on hold so it cannot start half written: `write <correct id> job.yaml`
+   with `checks: [converged]` and `save: true`, `write <correct id>
    parameter_targets.yaml` with
 
    ```yaml
    <A>_to_<B>_capacitance: "=r['<q3d id>']['<A>_to_<B>_capacitance'] * p['RO<g>_RF<g>_g'] / r['<sweep id>']['RO<g>_RF<g>_g']"
    ```
 
-   (`check` verifies every `r[...]` and unit before anything runs.)
+   then `unpark <correct id>`. (`check` verifies every `r[...]` and unit
+   before anything runs.)
 
 The goal `C_goal = C_old * g_target / g_measured` is filled in when
 `correct` starts (fF, Maxwell sign kept), and ANMod converges on it. The
@@ -248,7 +268,7 @@ change). Its target entry in the Q3D template's `opt_targets.yaml`:
   tolerance: 0.01
 ```
 
-Pick the nets from a first Q3D run (`read_cap_matrix.py <completed
+Pick the nets from the first Q3D run (5b.0) (`read_cap_matrix.py <completed
 folder>` prints the matrices): ground has the largest self-capacitance
 (it may be named after a qubit pad shorted to it: V10
 `comb_0_name_qubit_1_`); the readout's net carries the qubit comb it is
