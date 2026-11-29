@@ -49,6 +49,7 @@ from ..engine.backend import (
     Words,
 )
 from ..engine.job import dump_yaml
+from ..engine.resolve import fill
 from ..engine.sequence import load_sequence_dir
 from ._store import (
     SwitchableStore,
@@ -60,6 +61,7 @@ from ._store import (
 )
 
 TASK_FILE, VARIABLES = "task.yaml", "design_variables.json"
+PARAMS = "parameter_targets.yaml"
 _TASK_KEYS = {"value", "fail", "converged", "step"}
 
 
@@ -132,6 +134,8 @@ class FakeBackend(SwitchableStore):
 
     #: The file of a study's own design values (``add --values``).
     values_file = VARIABLES
+    #: The file of a study's own parameter targets (on top of ``params``).
+    params_file = PARAMS
 
     def files(self) -> list[FileSpec]:
         return [
@@ -141,6 +145,12 @@ class FakeBackend(SwitchableStore):
                 "Design variables",
                 optional=True,
                 about="Values for this study only",
+            ),
+            FileSpec(
+                PARAMS,
+                "Parameter targets",
+                optional=True,
+                about="Targets for this study only; =... filled in at start",
             ),
         ]
 
@@ -200,8 +210,35 @@ class FakeBackend(SwitchableStore):
     def resolve_inputs(self, folder: Path, job) -> None:
         path = Path(folder) / VARIABLES
         partial = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-        path.write_text(
-            json.dumps({**self.store_values(), **partial}, indent=4),
+        full = {**self.store_values(), **partial}
+        path.write_text(json.dumps(full, indent=4), encoding="utf-8")
+        params_path = Path(folder) / PARAMS
+        own = (
+            yaml.safe_load(params_path.read_text("utf-8")) or {}
+            if params_path.exists()
+            else {}
+        )
+        units = {k: (v or {}).get("unit") for k, v in self.specs.items()}
+        base = {
+            **self.params,
+            **{
+                k: x
+                for k, x in own.items()
+                if not (isinstance(x, str) and x.startswith("="))
+            },
+        }
+        filled = fill(
+            own,
+            base,
+            full,
+            getattr(job, "results", {}) or {},
+            getattr(job, "result_sources", {}) or {},
+            units,
+            units.get,
+            PARAMS,
+        )
+        params_path.write_text(
+            dump_yaml({**self.params, **filled}, "parameter targets as run"),
             encoding="utf-8",
         )
 
@@ -246,6 +283,26 @@ class FakeBackend(SwitchableStore):
             message=f"value {value}",
         )
 
+    @uses_job_store
+    def unit_expressions(self, folder: Path, job) -> dict[str, Any]:
+        """The ``=`` values of the study's parameter targets, for the
+        engine to check before it runs."""
+        path = Path(folder) / PARAMS
+        own = (yaml.safe_load(path.read_text("utf-8")) or {}) if path.exists() else {}
+        units = {k: (v or {}).get("unit") for k, v in self.specs.items()}
+        found = [
+            (f"{PARAMS}: {k}", x[1:], units.get(k))
+            for k, x in own.items()
+            if isinstance(x, str) and x.startswith("=")
+        ]
+        if not found:
+            return {}
+        return {
+            "expressions": found,
+            "p_units": units,
+            "v_units": store_units(self.store_values(job.campaign or None)),
+        }
+
     def parameter_targets(self) -> dict[str, Any]:
         return dict(self.params)
 
@@ -269,6 +326,12 @@ class FakeBackend(SwitchableStore):
         """Run the study's analysis on its ``iterations.json``, judged
         against the parameter targets with their specs' tolerances."""
         records = json.loads((Path(folder) / ITERATIONS_FILE).read_text("utf-8"))
+        params_path = Path(folder) / PARAMS
+        params = (
+            yaml.safe_load(params_path.read_text("utf-8")) or {}
+            if params_path.exists()
+            else dict(self.params)
+        )
         tolerances = {}
         for name, spec in self.specs.items():
             found = parse_tolerance(spec.get("tolerance"))
@@ -279,7 +342,7 @@ class FakeBackend(SwitchableStore):
             job.analysis,
             job.declared_outputs,
             records,
-            self.params,
+            params,
             tolerances,
             {k: v.get("unit") for k, v in self.specs.items()},
         )

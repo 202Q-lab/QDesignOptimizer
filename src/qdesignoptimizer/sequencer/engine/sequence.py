@@ -45,7 +45,19 @@ _TOP = {
     "notes",
     "campaign",
 }
-_ENTRY = {"settings", "checks", "save", "on_failure", "notes", "needs", "analysis"}
+_ENTRY = {
+    "settings",
+    "checks",
+    "save",
+    "on_failure",
+    "notes",
+    "needs",
+    "analysis",
+    "simulation_only",
+    "parameter_targets",
+}
+#: An entry's own keys, which ``defaults`` cannot set.
+_OWN = {"name"}
 
 
 class SequenceError(ValueError):
@@ -93,6 +105,7 @@ def parse_sequence(
         problems.append("defaults: settings must be a mapping")
         defaults = {k: v for k, v in defaults.items() if k != "settings"}
     bad = sorted(set(defaults) - _ENTRY)
+    names: dict[str, int] = {}  # an entry's name: its number
     if bad:
         problems.append(f"defaults cannot set {bad}")
     campaign = raw.get("campaign") or ""
@@ -114,7 +127,7 @@ def parse_sequence(
             problems.append(f"entry {n}: settings must be a mapping")
             continue
         keys = [k for k in ("task", words.task) if k in item]
-        unknown = sorted(set(item) - _ENTRY - {"task", words.task})
+        unknown = sorted(set(item) - _ENTRY - _OWN - {"task", words.task})
         if unknown:
             problems.append(f"entry {n}: unknown key(s) {unknown}")
         if len(set(keys)) != 1:
@@ -133,16 +146,40 @@ def parse_sequence(
         save = merged.get("save")
         if save is not None and not isinstance(save, bool):
             problems.append(f"entry {n}: save must be true or false")
+        name = item.get("name") or ""
+        if name:
+            if not isinstance(name, str) or not name.isidentifier():
+                problems.append(
+                    f"entry {n}: name {name!r} must be a plain word "
+                    "(letters, digits, _)"
+                )
+            elif name in names:
+                problems.append(
+                    f"entry {n}: name {name!r} is entry {names[name]}'s already"
+                )
+            else:
+                names[name] = n
         needs = item.get("needs")  # per entry: the numbers differ by entry
+        if isinstance(needs, list):
+            # An earlier entry by its name is that entry's number.
+            needs = [names.get(k, k) if isinstance(k, str) else k for k in needs]
         if needs is not None and (
             not isinstance(needs, list)
             or not all(isinstance(k, int) and 1 <= k < n for k in needs)
         ):
             problems.append(
                 f"entry {n}: needs must list earlier entries by number "
-                f"(1 to {n - 1}), or be [] for none"
+                f"(1 to {n - 1}) or by name, or be [] for none"
             )
             needs = None
+        simulation_only = merged.get("simulation_only", False)
+        if not isinstance(simulation_only, bool):
+            problems.append(f"entry {n}: simulation_only must be true or false")
+            simulation_only = False
+        own_params = merged.get("parameter_targets") or {}
+        if not isinstance(own_params, dict):
+            problems.append(f"entry {n}: parameter_targets must be a mapping")
+            own_params = {}
         checks = merged.get("checks")
         if isinstance(checks, str):
             # One name, not its letters: tuple("mode_identity") would
@@ -171,6 +208,9 @@ def parse_sequence(
                 notes=str(merged.get("notes") or ""),
                 needs=tuple(needs) if needs is not None else None,
                 analysis=dict(analysis) if analysis else None,
+                name=str(name or ""),
+                simulation_only=simulation_only,
+                parameter_targets=dict(own_params) or None,
             )
         )
     if not entries:

@@ -62,6 +62,7 @@ _KEYS = {
     "restarted_from",
     "analysis",
     "declared_outputs",
+    "needs_named",
 }
 
 
@@ -106,7 +107,14 @@ class Job:
     #: The outputs it gives, with units, fixed when it was queued:
     #: ``{name: {"unit": ..., "error": bool}}``.
     declared_outputs: dict = field(default_factory=dict)
+    #: The names it reads needed studies by (``r['<name>']``):
+    #: ``{name: id}``, beside ``needs``.
+    needs_named: dict = field(default_factory=dict)
     raw: dict = field(default_factory=dict, repr=False)
+    #: Set by the runner when the study starts, never written: what it
+    #: reads of the studies it needs (``engine/resolve.py``).
+    results: dict = field(default_factory=dict, repr=False)
+    result_sources: dict = field(default_factory=dict, repr=False)
 
     def to_raw(self, words: Words = Words()) -> dict:
         """The mapping to write, in a fixed, readable order."""
@@ -142,6 +150,8 @@ class Job:
             out["declared_outputs"] = {
                 k: dict(v) for k, v in self.declared_outputs.items()
             }
+        if self.needs_named:
+            out["needs_named"] = dict(self.needs_named)
         for key in ("requeued_from", "requeued_as", "restarted_from"):
             if self.raw.get(key):
                 out[key] = self.raw[key]
@@ -236,6 +246,12 @@ def _parse_job(raw: Any, words: Words, folder_id: str) -> Job:
     ):
         problems.append("declared_outputs must map each output to its unit and error")
         declared = {}
+    needs_named = raw.get("needs_named") or {}
+    if not isinstance(needs_named, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in needs_named.items()
+    ):
+        problems.append("needs_named must map names to study ids")
+        needs_named = {}
     if problems:
         raise JobError(problems)
     return Job(
@@ -256,6 +272,7 @@ def _parse_job(raw: Any, words: Words, folder_id: str) -> Job:
         generated_by=str(raw.get("generated_by") or ""),
         analysis=dict(analysis),
         declared_outputs={str(k): dict(v) for k, v in declared.items()},
+        needs_named=dict(needs_named),
         raw=dict(raw),
     )
 

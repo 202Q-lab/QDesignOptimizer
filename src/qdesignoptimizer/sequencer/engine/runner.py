@@ -74,6 +74,7 @@ from .job import JobError, load_job, parse_completed
 from .lease import describe, read_lease
 from .project import Project
 from .queue import INPUTS, QueueError, load_job_from
+from .resolve import results_for, write_record
 from .workspace import Workspace, user_home
 
 log = logging.getLogger("qdesignoptimizer.sequencer.run")
@@ -660,8 +661,12 @@ class Runner:
         result: StepResult | None = None
         failures: list[str] = []
         try:
+            # What it reads of the studies it needs (r), for the backend
+            # to fill its "=" values with; kept in resolved/r.json.
+            job.results, job.result_sources = results_for(self.project, job)
             self.backend.resolve_inputs(folder, job)
             self.queue.snapshot_resolved(folder)
+            write_record(folder, job.results, job.result_sources)
             self.backend.before_step(job)
             result = self.backend.run(folder, job)
             if job.analysis:

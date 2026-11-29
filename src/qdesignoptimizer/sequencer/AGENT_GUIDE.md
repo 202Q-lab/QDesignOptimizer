@@ -107,6 +107,28 @@ change).
   runs the analysis again on them, keeping the old outputs under
   `analyses`; the study's status stays its run's.
 
+## Results of other studies: `r`
+
+Where a value with a unit is set -- a study's `parameter_targets.yaml`
+values (and later sweep lists and loop steps) -- an `=` expression may
+read another study's outputs: `r['<name>']['<output>']`, its error
+`err(r[...][...])`, and unit constants (`55*um`, `7*GHz`). `<name>` is a
+needed study's name in its sequence (entries take `name:`, and `needs`
+may list names) or its id.
+
+- The run read is the needed study's latest successful one; what was
+  read, and from which run, is in the study's `resolved/r.json`.
+- Units are tracked: `+`/`-` need one dimension (`r['s']['Lc'] - 55`
+  is refused: write `55*um`), the result is converted to the unit of
+  what it sets, and a wrong dimension is refused. `check` does this
+  before anything runs, from the needed studies' declared outputs.
+- An expression reading two studies is refused when their runs used
+  different design values: the results must describe the same chip.
+- A goal relative to the state, e.g. a coupling capacitance:
+  `C: "=r['q3d']['C'] * p['g'] / r['sweep']['g']"`.
+- `prop_to` and a MiniStudy's `=` values stay plain numbers: `r` and
+  unit names are refused there.
+
 ## Order and dependencies
 
 - A study that uses what another one writes back (`save: true`) lists it

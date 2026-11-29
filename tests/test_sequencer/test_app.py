@@ -39,7 +39,7 @@ def test_edit_files_and_study_fields(bridge):
     job_id = bridge.project.queue.ids()[0]
     data = bridge.details("queue", job_id)
     names = [f["name"] for f in data["files"]]
-    assert names == ["task.yaml", "design_variables.json"]
+    assert names == ["task.yaml", "design_variables.json", "parameter_targets.yaml"]
     assert data["files"][1]["text"] is None  # optional, not there
     assert "checks out" in bridge.save_file(job_id, "task.yaml", "value: 2.5\n")
     with pytest.raises(GuiError, match="does not parse"):

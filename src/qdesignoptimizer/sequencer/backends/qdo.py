@@ -83,6 +83,7 @@ from ..engine.backend import (
     TaskSpec,
     Words,
 )
+from ..engine.expressions import Expression
 from ..engine.job import dump_yaml, is_custom, numbers
 from ..engine.sequence import load_sequence_dir
 from . import qdo_record
@@ -522,6 +523,8 @@ class QDOBackend(SwitchableStore):
 
     #: The file of a study's own design values (``add --values``).
     values_file = VARIABLES
+    #: The file of a study's own parameter targets.
+    params_file = PARAMS
 
     def simulation_only(self, files: dict[str, str]) -> dict[str, str]:
         """A new study's files with every opt target switched off
@@ -720,6 +723,12 @@ class QDOBackend(SwitchableStore):
                 "MiniStudy lists)"
             )
         for key, value in params.items():
+            if isinstance(value, str) and value.startswith("="):
+                try:
+                    Expression(value[1:], units=True)
+                except Exception as exc:  # noqa: BLE001
+                    problems.append(f"{PARAMS}: {key}: {exc}")
+                continue
             if not isinstance(value, (int, float)) or isinstance(value, bool):
                 problems.append(f"{PARAMS}: {key} is not a number")
         problems.extend(
@@ -1524,6 +1533,40 @@ class QDOBackend(SwitchableStore):
             {name: parameter_unit(name, specs) for name in params},
         )
 
+    @uses_job_store
+    def unit_expressions(self, folder: Path, job) -> dict[str, Any]:
+        """The study's expressions with units, for the engine to check
+        before it runs: its parameter targets' ``=`` values, each with the
+        unit of the parameter it sets, and the units of what they read."""
+        from ..engine.analysis import store_units
+
+        folder = Path(folder)
+        path = folder / PARAMS
+        params = (
+            (yaml.safe_load(path.read_text("utf-8")) or {}) if path.exists() else {}
+        )
+        found = [
+            (f"{PARAMS}: {k}", x[1:], None)
+            for k, x in params.items()
+            if isinstance(x, str) and x.startswith("=")
+        ]
+        if not found:
+            return {}
+        specs = self.parameter_specs()
+        base = {**self.project.parameter_targets(), **params}
+        variables = {
+            **self.store_values(job.campaign or None),
+            **self._partial(folder / VARIABLES, [], True),
+        }
+        return {
+            "expressions": [
+                (where, text, parameter_unit(where.split(": ", 1)[1], specs))
+                for where, text, _ in found
+            ],
+            "p_units": {k: parameter_unit(k, specs) for k in base},
+            "v_units": store_units(variables),
+        }
+
     def parameter_specs(self) -> dict[str, dict]:
         """The project's parameter specs (its optional
         ``parameter_specs`` hook): ``{param: {"tolerance": ..., "unit":
@@ -1545,13 +1588,37 @@ class QDOBackend(SwitchableStore):
         (folder / VARIABLES).write_text(
             json.dumps(full_vars, indent=4) + "\n", encoding="utf-8"
         )
-        full_params = {**self.project.parameter_targets(), **params}
+        project_params = self.project.parameter_targets()
+        plain = {
+            k: x
+            for k, x in params.items()
+            if not (isinstance(x, str) and x.startswith("="))
+        }
+        if len(plain) < len(params):
+            # "=" values, with units and the results of the studies it
+            # needs (r): a goal set relative to the state.
+            from ..engine.resolve import fill
+
+            specs = self.parameter_specs()
+            base = {**project_params, **plain}
+            params = fill(
+                params,
+                base,
+                full_vars,
+                getattr(job, "results", {}) or {},
+                getattr(job, "result_sources", {}) or {},
+                {k: parameter_unit(k, specs) for k in base},
+                lambda name: parameter_unit(name, specs),
+                PARAMS,
+            )
+        full_params = {**project_params, **params}
         (folder / PARAMS).write_text(
             dump_yaml(
                 full_params,
                 "Parameter targets this study ran "
                 "against (the project's, plus what the queued "
-                f"folder set: {sorted(params) or 'nothing'}).",
+                f"folder set: {sorted(params) or 'nothing'}; its \"=\" values "
+                "filled in).",
             ),
             encoding="utf-8",
         )

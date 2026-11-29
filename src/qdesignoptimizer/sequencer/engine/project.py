@@ -30,6 +30,7 @@ from .job import (
     Job,
     JobError,
     completed_name,
+    dump_yaml,
     is_custom,
     load_job,
     parse_completed,
@@ -382,6 +383,40 @@ class Project:
                 f"unknown check(s) {unknown_checks}; known: " f"{sorted(known_checks)}"
             )
         problems.extend(self.backend.check_folder(folder, job, deep) or [])
+        if not problems:
+            problems.extend(self._expression_problems(folder, job))
+        return problems
+
+    def _expression_problems(self, folder: Path, job: Job) -> list[str]:
+        """The study's expressions with units, checked before anything
+        runs: each ``r[...]`` one of a needed study's declared outputs,
+        every quantity readable, the units fitting what it sets."""
+        from .expressions import Expression, ExpressionError
+        from .resolve import declared_units
+
+        hook = getattr(self.backend, "unit_expressions", None)
+        if hook is None:
+            return []
+        found = hook(folder, job) or {}
+        if not found.get("expressions"):
+            return []
+        r_units = declared_units(self, job)
+        problems = []
+        for where, text, target in found["expressions"]:
+            try:
+                expression = Expression(text, units=True)
+            except ExpressionError as exc:
+                problems.append(f"{where}: {exc}")
+                continue
+            problems.extend(
+                f"{where}: {x}"
+                for x in expression.check_units(
+                    target,
+                    found.get("p_units") or {},
+                    found.get("v_units") or {},
+                    r_units,
+                )
+            )
         return problems
 
     def warnings(self, job_id: str) -> list[str]:
@@ -522,6 +557,8 @@ class Project:
         values: str | None = None,
         simulation_only: bool = False,
         analysis: dict | None = None,
+        parameter_targets: dict | None = None,
+        needs_named: dict[str, str] | None = None,
     ) -> str:
         """Generate one study and queue it. Returns its id.
 
@@ -533,6 +570,10 @@ class Project:
                 (the backend's ``simulation_only``).
             analysis: Its analysis (``engine/analysis.py``); its outputs
                 are declared now and fixed in ``job.yaml``.
+            parameter_targets: Its own parameter-target values (``=``
+                expressions allowed), into the backend's ``params_file``.
+            needs_named: ``{name: id}`` of needed studies it reads by
+                name (``r['<name>']``); each id joins ``needs``.
             added_by: Who queued it ("" for the GUI); ``why``: the reason.
             queue: Where to put it; the project's own queue (or its hold
                 folder, with ``hold``) by default.
@@ -553,6 +594,46 @@ class Project:
             raise QueueError(
                 f"generating {task} failed: {type(exc).__name__}: {exc}"
             ) from exc
+        files = self._own_files(files, simulation_only, values, parameter_targets)
+        merged = {**self.backend.default_settings(task), **(settings or {})}
+        declared = (
+            self._declared(task, analysis, merged, campaign, files) if analysis else {}
+        )
+        job_id = queue.new_id(task)
+        job = Job(
+            id=job_id,
+            task=task,
+            subject=spec.subject,
+            settings=merged,
+            analysis=dict(analysis or {}),
+            declared_outputs=declared,
+            needs_named=dict(needs_named or {}),
+            checks=list(checks if checks is not None else []),
+            save=bool(save) if save is not None else False,
+            on_failure=on_failure or "abort",
+            campaign=campaign,
+            created=st.now(),
+            generated_by=generated_by,
+            needs=list(dict.fromkeys([*(needs or []), *(needs_named or {}).values()])),
+            added_by=added_by,
+            why=why,
+        )
+        queue.add(job, files, self.words)
+        return job_id
+
+    def _own_files(
+        self,
+        files: dict[str, str],
+        simulation_only: bool = False,
+        values: str | None = None,
+        parameter_targets: dict | None = None,
+    ) -> dict[str, str]:
+        """A new study's files with what it was queued with on top: every
+        target off, its own design values, its own parameter targets.
+
+        Raises:
+            QueueError: When the backend cannot do one of them.
+        """
         if simulation_only:
             switch = getattr(self.backend, "simulation_only", None)
             if switch is None:
@@ -567,30 +648,22 @@ class Project:
                     f"this backend has no file of a {self.words.task}'s own values"
                 )
             files = {**files, name: values}
-        merged = {**self.backend.default_settings(task), **(settings or {})}
-        declared = (
-            self._declared(task, analysis, merged, campaign, files) if analysis else {}
-        )
-        job_id = queue.new_id(task)
-        job = Job(
-            id=job_id,
-            task=task,
-            subject=spec.subject,
-            settings=merged,
-            analysis=dict(analysis or {}),
-            declared_outputs=declared,
-            checks=list(checks if checks is not None else []),
-            save=bool(save) if save is not None else False,
-            on_failure=on_failure or "abort",
-            campaign=campaign,
-            created=st.now(),
-            generated_by=generated_by,
-            needs=list(needs or []),
-            added_by=added_by,
-            why=why,
-        )
-        queue.add(job, files, self.words)
-        return job_id
+        if parameter_targets:
+            name = getattr(self.backend, "params_file", None)
+            if not name:
+                raise QueueError(
+                    f"this backend has no file of a {self.words.task}'s own "
+                    "parameter targets"
+                )
+            files = {
+                **files,
+                name: dump_yaml(
+                    dict(parameter_targets),
+                    "This study's own parameter targets (on top of the "
+                    'project\'s); "=..." values are filled in when it starts.',
+                ),
+            }
+        return files
 
     def _declared(
         self, task: str, analysis: dict, settings: dict, campaign: str, files: dict
@@ -786,6 +859,18 @@ class Project:
                     f"{spec.key}: generating {entry.task} failed: "
                     f"{type(exc).__name__}: {exc}"
                 ) from exc
+        generated = [
+            (
+                self._own_files(
+                    files,
+                    e.simulation_only,
+                    None,
+                    e.parameter_targets,
+                ),
+                by,
+            )
+            for e, (files, by) in zip(spec.entries, generated)
+        ]
         # Declared before the lock, like the files: the analysis' module
         # is imported, and a refusal leaves the queue as it was.
         declared = [
@@ -814,6 +899,11 @@ class Project:
                         settings={**default, **entry.settings},
                         analysis=dict(entry.analysis or {}),
                         declared_outputs=outs,
+                        needs_named={
+                            spec.entries[k - 1].name: ids[k - 1]
+                            for k in (entry.needs or [])
+                            if spec.entries[k - 1].name
+                        },
                         checks=list(entry.checks or []),
                         save=bool(entry.save),
                         on_failure=entry.on_failure or "abort",

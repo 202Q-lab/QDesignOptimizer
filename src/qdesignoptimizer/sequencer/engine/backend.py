@@ -70,6 +70,14 @@ class SequenceEntry:
     needs: tuple[int, ...] | None = None
     #: Its analysis (``engine/analysis.py``), None for none.
     analysis: dict | None = None
+    #: Its name in the sequence (``r['<name>']`` reads it), "" for none.
+    name: str = ""
+    #: Every target switched off, the entries kept (the backend's
+    #: ``simulation_only``).
+    simulation_only: bool = False
+    #: Its own parameter-target values (``=`` expressions allowed),
+    #: written into its parameter targets file when queued.
+    parameter_targets: dict | None = None
 
 
 @dataclass(frozen=True)
