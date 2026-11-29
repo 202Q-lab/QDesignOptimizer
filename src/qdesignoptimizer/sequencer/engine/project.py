@@ -873,6 +873,44 @@ class Project:
             )
         return analysed
 
+    def prunable(self, older_than_days: float) -> list[Path]:
+        """Completed runs older than ``older_than_days`` (by start) that may
+        be archived: not the latest run of any study (``needs`` and ``r``
+        read it), and not still running."""
+        import time as _time
+
+        def when(path: Path) -> tuple:
+            # The start the run recorded, then its name (a requeued copy,
+            # "_rN", sorts after its original within the same second).
+            started = st.result_of(path).get("started_at") or started_key(path)[0]
+            return (float(started), path.name)
+
+        latest: dict[str, Path] = {}
+        for path in self.queue.completed():
+            base = re.sub(r"_r\d+$", "", parse_completed(path.name)[0])
+            if base not in latest or when(path) > when(latest[base]):
+                latest[base] = path
+        keep = set(latest.values())
+        cutoff = _time.time() - older_than_days * 86400
+        out = []
+        for path in self.queue.completed():
+            record = st.result_of(path)
+            if path in keep or record.get("status") in ("", st.RUNNING, st.COMMITTING):
+                continue
+            started = record.get("started_at") or path.stat().st_mtime
+            if started < cutoff:
+                out.append(path)
+        return sorted(out, key=started_key)
+
+    def archive(self, runs: list[Path]) -> Path:
+        """Move completed runs to ``out/archive/`` (nothing is deleted).
+        Returns the archive folder."""
+        folder = self.out / "archive"
+        folder.mkdir(parents=True, exist_ok=True)
+        for path in runs:
+            _rename(Path(path), folder / Path(path).name, tries=30)
+        return folder
+
     def add_blank(self, study: str = "", hold: bool = True, campaign: str = "") -> str:
         """Make a study from scratch: every field of the backend's blank
         study (``blank_files``), no template behind it. Its task is

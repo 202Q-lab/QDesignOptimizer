@@ -401,3 +401,98 @@ def test_a_finished_runners_last_wait_message_is_not_shown():
     assert "waiting for a decision" not in str(runner_banner({"runner": stale}))
     aborted = {"status": "aborted", "alive": False, "message": "x failed"}
     assert "x failed" in str(runner_banner({"runner": aborted}))
+
+
+@pytest.mark.parametrize("backend_kind", ["fake", "qdo"])
+def test_every_plain_attribute_crosses_the_worker(tmp_path, backend_kind):
+    """What the engine reads of a backend with getattr reads the same
+    through the worker (a missing one read as None broke real sweeps)."""
+    import pickle
+
+    from qdesignoptimizer.sequencer.backends.fake import FakeBackend
+    from qdesignoptimizer.sequencer.engine.worker import _describe, _portable_value
+
+    if backend_kind == "qdo":
+        pytest.importorskip("qdesignoptimizer")
+        from qdesignoptimizer.sequencer.backends.qdo import QDOBackend
+
+        from .test_qdo_backend import TinyProject
+
+        backend = QDOBackend(TinyProject(tmp_path))
+    else:
+        backend = FakeBackend(tmp_path)
+    sent = _describe(backend)
+    for name in dir(backend):
+        if name.startswith("_") or name in sent["methods"]:
+            continue
+        value = getattr(backend, name)
+        if callable(value):
+            continue
+        try:
+            pickle.dumps(value)
+        except Exception:  # noqa: BLE001 -- cannot cross: fine to stay
+            continue
+        if not _portable_value(value):
+            continue  # an object of the adapter's own module stays behind
+        assert name in sent["values"], name
+    assert sent["values"]["values_file"] == "design_variables.json"
+
+
+def test_a_requeued_sweep_solves_only_the_points_it_lacks(project):
+    job_id = _sweep(project, {"A_value": WINDOW[:4]})
+    path = project.queue.folder(job_id) / "job.yaml"
+    job = yaml.safe_load(path.read_text("utf-8"))
+    job["settings"]["seconds"] = 0.3
+    path.write_text(yaml.safe_dump(job), "utf-8")
+    runner = Runner(project)
+    thread = threading.Thread(target=runner.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 20
+    while "point 2/" not in (runner.state.current or ""):
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
+    st.request_stop(project.backend.out_dir)
+    thread.join(timeout=20)
+    assert not thread.is_alive()
+    (stopped,) = project.queue.completed()
+    first = json.loads((stopped / sw.POINTS_FILE).read_text("utf-8"))
+    assert json.loads((stopped / "result.json").read_text())["outcome"] == "stopped"
+    project.queue.requeue(stopped, project.words)
+    before = len([c for c in project.backend.calls if c[0] == "run"])
+    Runner(project).run()
+    after = len([c for c in project.backend.calls if c[0] == "run"])
+    done = next(p for p in project.queue.completed() if p != stopped)
+    points = json.loads((done / sw.POINTS_FILE).read_text("utf-8"))
+    assert [p["status"] for p in points] == ["done"] * 4
+    reused = [p for p in points if p.get("reused_from")]
+    assert len(reused) == len(first) and after - before == 4 - len(first)
+    assert json.loads((done / "result.json").read_text())["outcome"] == "done"
+
+
+def test_the_anticrossing_plot_is_saved(tmp_path):
+    """A real run draws the fit: the figure the analysis returns lands in
+    the study's folder."""
+    from qdesignoptimizer.sequencer.engine import analysis as an
+
+    records = []
+    for x in (8167, 8187, 8207, 8217, 8227, 8237, 8257, 8277):
+        d = -0.8645e6 * (x - 8222.8)
+        half = (d**2 / 4 + 12.16e6**2) ** 0.5
+        records.append(
+            {
+                "values": {"L": f"{x} um"},
+                "parameters": {
+                    "a_freq": 7e9 + d / 2 - half,
+                    "b_freq": 7e9 + d / 2 + half,
+                },
+            }
+        )
+    spec = {
+        "function": "qdesignoptimizer.sequencer.analyses:anticrossing",
+        "args": {"var": "L", "near": 7e9},
+    }
+    declared = an.declare(spec, {"L": "um"})
+    found = an.run(spec, records, declared, tmp_path)
+    assert found["ok"], found["message"]
+    assert (tmp_path / "anticrossing.png").stat().st_size > 1000
+    assert str(tmp_path / "anticrossing.png") in found["pictures"]

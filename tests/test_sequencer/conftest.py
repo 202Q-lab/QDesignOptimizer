@@ -1,7 +1,20 @@
 """Every test gets its own user folder (machine lock, shared state), so a
 test never touches the real one or waits on another test's lock."""
 
+import os
+
 import pytest
+
+
+def pytest_collection_modifyitems(config, items):
+    """Tests marked ``ansys`` solve in Ansys: skipped unless QDO_ANSYS=1."""
+    del config
+    if os.environ.get("QDO_ANSYS") == "1":
+        return
+    skip = pytest.mark.skip(reason="needs Ansys: set QDO_ANSYS=1 to run")
+    for item in items:
+        if "ansys" in item.keywords:
+            item.add_marker(skip)
 
 
 @pytest.fixture(autouse=True)

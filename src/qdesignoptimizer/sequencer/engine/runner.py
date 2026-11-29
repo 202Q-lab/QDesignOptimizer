@@ -292,6 +292,7 @@ class Runner:
             record["status"] = st.FAILED
             # A crash, not a failure of the study: a loop tells them apart.
             record["interrupted"] = True
+            record["outcome"] = "interrupted"
             record["message"] = (
                 "interrupted: the runner stopped while this "
                 "study ran; nothing was written back"
@@ -611,12 +612,59 @@ class Runner:
             if status == st.FAILED:
                 self.state.failed.append(self.workspace.key(name, job_id))
             self.state.save(out)
-            if status == st.FAILED and job.on_failure == "abort":
+            if (
+                status == st.FAILED
+                and job.on_failure == "abort"
+                # Ended on request (stop --now): not a failure; it stops.
+                and not st.stop_now_requested(out)
+            ):
                 self.state.status = st.ABORTED
                 self.state.message = f"{shown} failed (on_failure: abort)"
                 return
 
-    def _run_sweep(self, folder: Path, job, shown: str) -> tuple[StepResult, bool]:
+    def _reusable_points(self, folder: Path, job, version: str) -> dict:
+        """Points an earlier run of this study already solved, with the
+        same files as resolved and the same code: ``{values: record}``.
+        A requeued sweep (a stopped one, one cut off with its runner)
+        then solves only the points it lacks."""
+        import re
+
+        from . import sweep as sw
+
+        base = re.sub(r"_r\d+$", "", job.id) if job.raw.get("requeued_from") else job.id
+        names = [f.name for f in self.backend.files()]
+        here = Path(folder) / "resolved"
+
+        def text(path: Path) -> str | None:
+            return path.read_text("utf-8") if path.is_file() else None
+
+        mine = {n: text(here / n) for n in names}
+        found: dict[str, dict] = {}
+        for run in reversed(self.project.runs_of(base)):
+            if run == Path(folder) or not (run / sw.POINTS_FILE).is_file():
+                continue
+            if (st.result_of(run).get("code") or "") != (version or ""):
+                continue
+            if any(text(run / "resolved" / n) != mine[n] for n in names):
+                continue
+            try:
+                earlier = json.loads((run / sw.POINTS_FILE).read_text("utf-8"))
+            except (OSError, ValueError):
+                continue
+            for record in earlier:
+                if record.get("status") != st.DONE:
+                    continue
+                key = json.dumps(record.get("values") or {}, sort_keys=True)
+                if key not in found:
+                    found[key] = {
+                        **record,
+                        "reused_from": f"{run.name}/{sw.point_dir(record['point'])}",
+                    }
+        return found
+
+    def _run_sweep(
+        self, folder: Path, job, shown: str, version: str = ""
+    ) -> tuple[StepResult, bool]:
         """Solve a sweep study's points one after another, each in its
         ``point_NN/``; ``points.json`` after every point. Returns the
         study's result and whether a stop request ended it between
@@ -640,14 +688,34 @@ class Runner:
         failed: list[str] = []
         stopped = False
         current = self.state.current
+        reusable = self._reusable_points(folder, job, version)
         for n, point_values in enumerate(values, 1):
+            again = reusable.get(json.dumps(dict(point_values), sort_keys=True))
+            if again is not None:
+                # Solved already, with the same files and code: kept.
+                records.append({**again, "point": n})
+                sw.write_points(folder, records)
+                _sweep_log(
+                    folder,
+                    f"point {n}/{len(values)} reused from {again['reused_from']}",
+                )
+                continue
             if n > 1 and st.stop_requested(out):
                 stopped = True
                 log.info("%s: stopped after point %d/%d", shown, n - 1, len(values))
                 break
-            self.state.current = f"{current} · point {n}/{len(values)}"
+            left = len(values) - n + 1
+            took = [r["seconds"] for r in records if r.get("seconds")]
+            eta = (
+                f" · about {_duration(sum(took) / len(took) * left)} left"
+                if took
+                else ""
+            )
+            self.state.current = f"{current} · point {n}/{len(values)}{eta}"
             self.state.save(out)
             record: dict = {"point": n, "values": dict(point_values)}
+            began = time.time()
+            record["started"] = st.now()
             try:
                 make = getattr(self.backend, "point_inputs", None)
                 if make is not None:
@@ -670,6 +738,8 @@ class Runner:
                 log.exception("%s: point %d raised", shown, n)
                 record.update(status=st.FAILED, message=f"{type(exc).__name__}: {exc}")
                 failed.append(f"point {n} failed: {record['message']}")
+            record["finished"] = st.now()
+            record["seconds"] = round(time.time() - began, 1)
             records.append(record)
             sw.write_points(folder, records)
             _sweep_log(
@@ -750,6 +820,8 @@ class Runner:
         result: StepResult | None = None
         failures: list[str] = []
         stopped = False  # a sweep stopped between its points
+        watcher = _StopNow(self.workspace.state_dir, self.project.backend, shown)
+        watcher.start()
         try:
             # What it reads of the studies it needs (r), for the backend
             # to fill its "=" values with; kept in resolved/r.json.
@@ -764,7 +836,7 @@ class Runner:
             self.queue.snapshot_resolved(folder)
             write_record(folder, job.results, job.result_sources)
             if job.settings.get(SWEEP):
-                result, stopped = self._run_sweep(folder, job, shown)
+                result, stopped = self._run_sweep(folder, job, shown, version)
                 if not job.analysis and not stopped:
                     failures.extend(result.outputs.pop("_failed_points", []))
                 result.outputs.pop("_failed_points", None)
@@ -852,6 +924,16 @@ class Runner:
                             f"write-back failed: {type(exc).__name__}: {exc}"
                         )
 
+        watcher.done()
+        if watcher.ended:
+            # Ended on request ("stop --now"): a crash, not a failure of
+            # the study -- it is requeued to run again.
+            failures = [
+                "stopped now on request: the study was cut off (Ansys was left "
+                "alone and may still finish its solve, unused); requeue it to "
+                "run it again"
+            ]
+            record["interrupted"] = True
         ok = not failures
         record["status"] = st.DONE if ok else st.FAILED
         record["message"] = (
@@ -859,6 +941,9 @@ class Runner:
         )
         if stopped and ok:
             record["status"] = st.STUDY_STOPPED
+        # One word for every reader: done, failed or stopped (and
+        # "interrupted", written when a cut-off study is settled).
+        record["outcome"] = "interrupted" if watcher.ended else record["status"]
         record["finished"] = st.now()
         # Up to 30 s: a scanner holding result.json must not turn a
         # written-back study into a crashed runner.
@@ -960,3 +1045,49 @@ def _last_iteration(folder: Path) -> dict:
         for k in ("parameters", "units", "capacitance_matrices", "design_variables")
         if k in last
     }
+
+
+def _duration(seconds: float) -> str:
+    """``1h 10m``, ``25m``: a time left, roughly."""
+    minutes = int(round(seconds / 60))
+    if minutes < 60:
+        return f"{max(minutes, 1)}m"
+    return f"{minutes // 60}h {minutes % 60:02d}m"
+
+
+class _StopNow:
+    """While one study runs: end its worker if ``stop --now`` is asked
+    for. A backend that runs in this process cannot be ended: the stop
+    then waits for the study, as a plain ``stop`` does."""
+
+    def __init__(self, out: Path, backend, shown: str):
+        import threading
+
+        self.out, self.backend, self.shown = Path(out), backend, shown
+        self.ended = False
+        self._quit = threading.Event()
+        self._thread = threading.Thread(target=self._watch, daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def done(self) -> None:
+        self._quit.set()
+        self._thread.join(5)
+
+    def _watch(self) -> None:
+        while not self._quit.wait(1.0):
+            if not st.stop_now_requested(self.out):
+                continue
+            end = getattr(self.backend, "terminate", None)
+            if end is None:
+                log.warning(
+                    "%s: stop now asked, but the backend runs in the runner's "
+                    "process: it stops after this study",
+                    self.shown,
+                )
+                return
+            if end():
+                self.ended = True
+                log.warning("%s: stopped now on request", self.shown)
+            return

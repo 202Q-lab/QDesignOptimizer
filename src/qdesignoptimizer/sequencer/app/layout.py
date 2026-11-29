@@ -126,6 +126,19 @@ def _queue_area() -> Any:
                         className="qs-btn qs-btn-danger",
                     ),
                     html.Button(
+                        "Stop now",
+                        id="btn-stop-now",
+                        className="qs-btn qs-btn-danger",
+                        title="end the study being solved (its worker; Ansys is "
+                        "left alone) and stop; the study is marked interrupted",
+                    ),
+                    dcc.ConfirmDialog(
+                        id="confirm-stop-now",
+                        message="End the study being solved now? Its result is "
+                        "lost (it is marked interrupted, to requeue); Ansys is "
+                        "left alone and may finish its solve unused.",
+                    ),
+                    html.Button(
                         "Check queue",
                         id="btn-check",
                         className="qs-btn",
@@ -154,6 +167,20 @@ def _queue_area() -> Any:
                         dcc.Dropdown(id="add-campaign", placeholder="no campaign"),
                         style={"flex": "1", "minWidth": "140px"},
                         title="the campaign it is queued in",
+                    ),
+                    dcc.Input(
+                        id="add-why",
+                        placeholder="why (shown with the study)",
+                        className="qs-input",
+                        style={"flex": "2", "minWidth": "160px"},
+                    ),
+                    html.Div(
+                        dcc.Checklist(
+                            id="add-simonly",
+                            options=[{"label": " simulation only", "value": "on"}],
+                            value=[],
+                        ),
+                        title="every target switched off: it only measures",
                     ),
                     html.Button("Add to queue", id="btn-add", className="qs-btn"),
                 ],
@@ -941,7 +968,16 @@ def _waits_tag(row: dict) -> list:
 
 
 def _editing_tag(row: dict) -> list:
-    """Who else is editing a study, as a tag ([] for no one)."""
+    """Who else is editing a study, as a tag ([] for no one); a study
+    this GUI edits is skipped by the runner meanwhile, which it says."""
+    if row.get("self_edit"):
+        return [
+            html.Br(),
+            html.Span(
+                "\u270e you are editing it: the runner skips it until Done editing",
+                className="qs-tag qs-tag-editing",
+            ),
+        ]
     if not row.get("editing"):
         return []
     return [
@@ -2347,6 +2383,30 @@ def campaign_view(data: dict, multi: bool = False) -> Any:
                             else "shares its parent's design variables"
                         ),
                         className="qs-small",
+                    ),
+                ],
+            ),
+            html.Div(
+                className="qs-bar",
+                title="write one design value into this campaign's store, with "
+                "a record of who and why (campaign set)",
+                children=[
+                    dcc.Input(
+                        id="cset-name",
+                        placeholder="design variable",
+                        className="qs-input",
+                    ),
+                    dcc.Input(
+                        id="cset-value",
+                        placeholder="value, e.g. 8245.95um",
+                        className="qs-input",
+                    ),
+                    dcc.Input(id="cset-why", placeholder="why", className="qs-input"),
+                    html.Button(
+                        "Set",
+                        id={"type": "cset", "index": index},
+                        className="qs-btn qs-btn-small",
+                        n_clicks=0,
                     ),
                 ],
             ),

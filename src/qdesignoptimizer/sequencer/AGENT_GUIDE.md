@@ -54,6 +54,10 @@ for.
 | Check every template fills in and builds (no solve) | `check-templates` |
 | Campaigns: list, make one, promote its values a level up | `campaign list` / `campaign new <key> --question "..."` / `campaign promote <key>` (only when the person says) |
 | Stop the runner once the current study (or sweep point) is done | `stop` (only where you may) |
+| End the study being solved now and stop (its worker; Ansys is left alone) | `stop --now` (only when the person asks) |
+| Take a queued or held study out (kept in `out/removed/`) | `remove <id>` |
+| Move old completed runs to `out/archive/` (the latest of each study stays) | `prune --older-than DAYS` (lists), `--yes` (moves; only when the person says) |
+| A completed study's points or iterations as CSV | `export <id> [--to file.csv]` |
 | Run a completed study again | `requeue <completed folder name>` |
 | Wait for results | `wait <id> [<id> ...] [--timeout S]` |
 | Sequences waiting because the code changed | `decide` (lists them) |
@@ -74,7 +78,13 @@ another dimension (`7GHz` for a length); without a campaign it writes
 the project's store. It is the one way to write a store value by hand:
 the record in `design_variables.meta.json` says who set it and why.
 `run --keep` (only where you may start the runner) waits for more
-studies instead of finishing on an empty queue.
+studies instead of finishing on an empty queue; `run --notify` shows a
+desktop notification when the run ends (Windows).
+
+Every `result.json` has an `outcome`: `done`, `failed`, `stopped` (a
+sweep stopped between points) or `interrupted` (cut off: the runner was
+killed, or `stop --now`). An interrupted study is not a failure of its
+own: requeue it.
 
 ## Targets: values, tolerances, units
 
@@ -159,8 +169,9 @@ A study solved at a list of values: `settings: {sweep: {<variable>:
 - A failed point is marked and the rest run; without an analysis the
   study then fails. `stop` ends a sweep between points: the study is
   `stopped` (not failed) and keeps its points; `requeue` it to run it
-  again (every point solves again). The Running section says
-  `point 3/8`; the sweep's own `study.log` has a line per point.
+  again: points an earlier run solved with the same files and code are
+  reused (`reused_from` in `points.json`), the rest solve. The Running section says
+  `point 3/8 · about 1h 10m left`; the sweep's own `study.log` has a line per point.
 - An unbracketed anticrossing fails the study; with `on_failure: abort`
   (the default) that stops the runner. Give a sweep in a queue that
   should go on `on_failure: continue`.

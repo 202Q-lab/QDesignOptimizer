@@ -36,4 +36,6 @@ Run::
     python -m qdesignoptimizer.sequencer.app <sequencer.py>
 """
 
+#: The sequencer's own version, from its qiskit-metal lineage; the
+#: package's is ``qdesignoptimizer.__version__``.
 __version__ = "0.4.0"

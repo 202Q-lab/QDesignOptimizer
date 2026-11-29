@@ -61,7 +61,7 @@ import yaml
 
 from . import state as st
 from .code_change import CONTINUE, RESTART, decide, not_repointed, waiting
-from .lease import LeaseHeld, release_lease, take_lease
+from .lease import LeaseHeld, check_free, lease_guard, release_lease, take_lease
 from .loading import BackendError
 from .queue import QueueError
 from .runner import Runner, RunRefused, check_queue, configure_console_logging
@@ -226,7 +226,34 @@ def main(argv: list[str] | None = None) -> int:
         help="when the queue is empty, wait for more instead of finishing "
         "(stop ends it)",
     )
-    sub.add_parser("stop", help="stop once the current study is done")
+    p_run.add_argument(
+        "--notify",
+        action="store_true",
+        help="a desktop notification when the run ends (Windows)",
+    )
+    p_stop = sub.add_parser("stop", help="stop once the current study is done")
+    p_stop.add_argument(
+        "--now",
+        action="store_true",
+        help="end the study being solved (its worker; Ansys is left alone) "
+        "and stop; the study is marked interrupted, to requeue",
+    )
+    p_remove = sub.add_parser(
+        "remove", help="take a queued or held study out (kept in out/removed/)"
+    )
+    p_remove.add_argument("id")
+    p_prune = sub.add_parser(
+        "prune",
+        help="move old completed runs to out/archive/ (nothing is deleted; "
+        "the latest run of every study stays)",
+    )
+    p_prune.add_argument("--older-than", type=float, required=True, metavar="DAYS")
+    p_prune.add_argument("--yes", action="store_true", help="move them (else list)")
+    p_export = sub.add_parser(
+        "export", help="a completed study's points or iterations as CSV"
+    )
+    p_export.add_argument("study", help="a completed folder or a study id")
+    p_export.add_argument("--to", default=None, help="the CSV file (else beside it)")
     p_reanalyse = sub.add_parser(
         "reanalyse",
         help="run a completed study's analysis again, without solving",
@@ -297,6 +324,25 @@ def _command(args, workspace: Workspace) -> int:
             return _add(args, workspace)
         if args.command == "reanalyse":
             return _reanalyse(args, workspace)
+        if args.command == "remove":
+            project, job_id = workspace.locate(args.id)
+            queue = project.queue
+            if not queue.folder(job_id).is_dir():
+                project, job_id = _locate_held(workspace, args.id)
+                queue = project.hold
+            try:
+                with lease_guard():  # no one starts editing it meanwhile
+                    check_free(queue.folder(job_id), "")
+                    queue.remove(job_id)
+            except LeaseHeld as exc:
+                print(f"{args.id} is {exc}; not removed", file=sys.stderr)
+                return 1
+            print(f"removed {args.id} (kept in out/removed/)")
+            return 0
+        if args.command == "prune":
+            return _prune(args, workspace)
+        if args.command == "export":
+            return _export(args, workspace)
         if args.command == "sequence":
             if Path(args.sequence).is_file():
                 if not workspace.single:
@@ -355,6 +401,14 @@ def _command(args, workspace: Workspace) -> int:
                 return 1
             configure_console_logging()
             final = Runner(workspace, keep=args.keep).run()
+            if args.notify:
+                from .notify import notify
+
+                notify(
+                    f"Simulation queue {final.status}",
+                    f"{len(final.done)} run, {len(final.failed)} failed"
+                    + (f": {final.message}" if final.message else ""),
+                )
             print(
                 f"runner {final.status}"
                 + (f": {final.message}" if final.message else "")
@@ -378,6 +432,13 @@ def _command(args, workspace: Workspace) -> int:
                     )
                 )
                 return 1
+            if args.now:
+                st.request_stop_now(state_dir)
+                print(
+                    f"stop now requested: {runner.current or 'the study'} is "
+                    "ended (Ansys is left alone) and marked interrupted"
+                )
+                return 0
             st.request_stop(state_dir)
             print(f"stop requested; {runner.current or 'the study'} " f"finishes first")
             return 0
@@ -455,6 +516,80 @@ def _add(args, workspace: Workspace) -> int:
         print("on hold: " + ", ".join(workspace.key(name, i) for i in ids))
     else:
         print("queued " + ", ".join(workspace.added(project, ids)))
+    return 0
+
+
+def _size(path: Path) -> int:
+    return sum(p.stat().st_size for p in Path(path).rglob("*") if p.is_file())
+
+
+def _prune(args, workspace: Workspace) -> int:
+    """List (or, with --yes, archive) the old completed runs."""
+    total, moved = 0, 0
+    for name, project in workspace.projects.items():
+        runs = project.prunable(args.older_than)
+        sizes = {run: _size(run) for run in runs}
+        for run in runs:
+            print(f"  {workspace.key(name, run.name)}  {sizes[run] / 1e6:.1f} MB")
+        total += sum(sizes.values())
+        if args.yes and runs:
+            where = project.archive(runs)
+            moved += len(runs)
+            print(f"moved {len(runs)} to {where}")
+    if not args.yes:
+        print(f"{total / 1e6:.1f} MB in all; add --yes to move them to out/archive/")
+    elif not moved:
+        print("nothing to archive")
+    return 0
+
+
+def _export(args, workspace: Workspace) -> int:
+    """A completed study's points (a sweep) or iterations as CSV."""
+    import csv
+
+    from .analysis import ITERATIONS_FILE
+    from .sweep import POINTS_FILE
+
+    project, name = workspace.locate(args.study)
+    path = project.queue.completed_dir / name
+    if not path.is_dir():
+        runs = project.runs_of(name)
+        if not runs:
+            raise QueueError(f"{args.study}: no completed run")
+        path = runs[-1]
+    source = (
+        path / POINTS_FILE if (path / POINTS_FILE).exists() else path / ITERATIONS_FILE
+    )
+    if not source.exists():
+        raise QueueError(f"{path.name} has no points or iterations to export")
+    records = json.loads(source.read_text("utf-8"))
+    rows = []
+    for n, record in enumerate(records, 1):
+        row = {
+            "point" if source.name == POINTS_FILE else "iteration": record.get(
+                "point", record.get("iteration", n)
+            )
+        }
+        row.update({f"value:{k}": v for k, v in (record.get("values") or {}).items()})
+        if source.name == ITERATIONS_FILE:
+            row.update(
+                {
+                    f"var:{k}": v
+                    for k, v in (record.get("design_variables") or {}).items()
+                }
+            )
+        row["status"] = record.get("status", "done")
+        row.update(record.get("parameters") or {})
+        rows.append(row)
+    columns: list[str] = []
+    for row in rows:
+        columns += [k for k in row if k not in columns]
+    target = Path(args.to) if args.to else path / f"{path.name}.csv"
+    with open(target, "w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=columns)
+        writer.writeheader()
+        writer.writerows(rows)
+    print(f"wrote {len(rows)} rows to {target}")
     return 0
 
 

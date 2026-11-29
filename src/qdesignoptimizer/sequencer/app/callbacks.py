@@ -611,6 +611,33 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
     @app.callback(
         Output("rev", "data", allow_duplicate=True),
         Output("message", "data", allow_duplicate=True),
+        Input({"type": "cset", "index": ALL}, "n_clicks"),
+        State("cset-name", "value"),
+        State("cset-value", "value"),
+        State("cset-why", "value"),
+        State("rev", "data"),
+        prevent_initial_call=True,
+    )
+    def _campaign_set(_clicks, name, value, why, rev):
+        """One design value into a campaign's store, with a record."""
+        if not _clicked():
+            return no_update, no_update
+        project, _, key = ctx.triggered_id["index"].partition("::")
+        try:
+            text = bridge.set_value(
+                key,
+                name or "",
+                value or "",
+                why or "",
+                "" if bridge.workspace.single else project,
+            )
+        except GuiError as exc:
+            return no_update, _msg(str(exc), False)
+        return (rev or 0) + 1, _msg(text)
+
+    @app.callback(
+        Output("rev", "data", allow_duplicate=True),
+        Output("message", "data", allow_duplicate=True),
         Input("drag-order", "data"),
         State("rev", "data"),
         prevent_initial_call=True,
@@ -631,17 +658,27 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         Input("btn-add", "n_clicks"),
         State("add-choice", "value"),
         State("add-campaign", "value"),
+        State("add-why", "value"),
+        State("add-simonly", "value"),
         State("rev", "data"),
         prevent_initial_call=True,
     )
-    def _add(_n, choice, campaign, rev):
+    def _add(_n, choice, campaign, why, simonly, rev):
         """A study, or every study of a study sequence template, into the
-        queue (in the picked campaign). Edit a template in the editor."""
+        queue (in the picked campaign), with why. Edit a template in the
+        editor."""
         if not choice:
             return no_update, _msg("pick something to add first", False)
         kind, key = choice.split(":", 1)
         try:
-            return (rev or 0) + 1, _msg(bridge.add(kind, key, campaign or ""))
+            text = bridge.add(
+                kind,
+                key,
+                campaign or "",
+                why=(why or "").strip(),
+                simulation_only="on" in (simonly or []),
+            )
+            return (rev or 0) + 1, _msg(text)
         except GuiError as exc:
             return (rev or 0) + 1, _msg(str(exc), False)
 
@@ -957,6 +994,29 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
                 return _msg(bridge.stop()), (rev or 0) + 1
             bridge.reload()
             return _msg("catalog reloaded"), (rev or 0) + 1
+        except GuiError as exc:
+            return _msg(str(exc), False), (rev or 0) + 1
+
+    @app.callback(
+        Output("confirm-stop-now", "displayed"),
+        Input("btn-stop-now", "n_clicks"),
+        prevent_initial_call=True,
+    )
+    def _ask_stop_now(n):
+        return bool(n)
+
+    @app.callback(
+        Output("message", "data", allow_duplicate=True),
+        Output("rev", "data", allow_duplicate=True),
+        Input("confirm-stop-now", "submit_n_clicks"),
+        State("rev", "data"),
+        prevent_initial_call=True,
+    )
+    def _stop_now(n, rev):
+        if not n:
+            return no_update, no_update
+        try:
+            return _msg(bridge.stop_now()), (rev or 0) + 1
         except GuiError as exc:
             return _msg(str(exc), False), (rev or 0) + 1
 

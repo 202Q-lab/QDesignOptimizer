@@ -39,6 +39,10 @@ dependencies = [
   "psutil>=5.9",
 ]
 
+[project.scripts]
+qdo-seq = "qdesignoptimizer.sequencer.engine.cli:main"
+qdo-seq-gui = "qdesignoptimizer.sequencer.app.server:main"
+
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]
 build-backend = "poetry.core.masonry.api"
@@ -69,6 +73,9 @@ sphinx-mdinclude = "*"
 
 [tool.pytest.ini_options]
 testpaths = ['tests/']
+markers = [
+  "ansys: solves in Ansys (minutes to hours); runs only with QDO_ANSYS=1",
+]
 
 [[tool.mypy.overrides]]
 module = ["qiskit_metal.*", "matplotlib.*", "pyEPR.*", "pyaedt.*", "scipy.*", "yaml.*", "psutil.*"]

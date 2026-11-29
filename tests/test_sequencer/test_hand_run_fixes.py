@@ -235,3 +235,98 @@ def test_capacitances_named_by_target_entries_are_read_from_the_matrix():
         "inner_pad_to_inner_pad_capacitance": 1222.7,
     }
     assert _named_capacitances([entry], [{}]) == {}
+
+
+# -- the GUI: why, simulation only, campaign set, own edits ---------------------
+
+
+def test_the_gui_adds_with_why_and_sets_a_campaign_value(project):
+    from qdesignoptimizer.sequencer.app.layout import _editing_tag
+    from qdesignoptimizer.sequencer.app.queue_state import Bridge
+
+    bridge = Bridge(project=project)
+    text = bridge.add("task", _task(project), why="check the window")
+    job_id = text.split("queued ")[1].split()[0]
+    assert project.job(job_id).why == "check the window"
+    project.new_campaign("tuneup")
+    with pytest.raises(Exception, match="say why"):
+        bridge.set_value("tuneup", "A_value", "2.5", "")
+    assert "set A_value = 2.5" in bridge.set_value("tuneup", "A_value", "2.5", "test")
+    assert project.store_values("tuneup")["A_value"] == "2.5"
+    meta = json.loads(
+        (project.root / "campaigns" / "tuneup" / "store.meta.json").read_text("utf-8")
+    )
+    assert meta["A_value"]["latest"]["set_by"] == "you (GUI)"
+    assert "the runner skips it" in str(_editing_tag({"self_edit": True}))
+
+
+# -- stop now, remove, prune, export, notify ------------------------------------
+
+
+def test_stop_now_ends_the_worker_and_marks_the_study_interrupted(tmp_path):
+    from qdesignoptimizer.sequencer.engine.workspace import open_workspace
+
+    folder = tmp_path / "w"
+    folder.mkdir()
+    (folder / "sequencer.py").write_text(ADAPTER, "utf-8")
+    workspace = open_workspace([folder / "sequencer.py"], isolate=True)
+    try:
+        (project,) = workspace.projects.values()
+        job_id = project.add(_task(project), {"seconds": 30})
+        later = project.add(_task(project))
+        runner = Runner(workspace)
+        thread = threading.Thread(target=runner.run, daemon=True)
+        thread.start()
+        deadline = time.monotonic() + 60
+        while not runner.state.current or "starting" in runner.state.current:
+            assert time.monotonic() < deadline
+            time.sleep(0.1)
+        while not list(project.queue.completed()):
+            assert time.monotonic() < deadline
+            time.sleep(0.1)
+        time.sleep(1.0)
+        st.request_stop_now(workspace.state_dir)
+        thread.join(timeout=30)
+        assert not thread.is_alive()
+        (done,) = project.queue.completed()
+        record = json.loads((done / "result.json").read_text("utf-8"))
+        assert record["outcome"] == "interrupted" and record["interrupted"] is True
+        assert "stopped now on request" in record["message"]
+        assert project.queue.ids() == [later]  # the rest waits
+        assert runner.state.status == st.STOPPED
+    finally:
+        workspace.close()
+    assert job_id in done.name
+
+
+def test_remove_prune_and_export_from_the_command_line(project, capsys, tmp_path):
+    keep = project.add(_task(project))
+    gone = project.add(_task(project))
+    assert _cli(project, "remove", gone) == 0
+    assert project.queue.ids() == [keep]
+    Runner(project).run()
+    project.queue.requeue(next(iter(project.queue.completed())), project.words)
+    Runner(project).run()
+    old, new = sorted(project.queue.completed(), key=lambda p: p.name)
+    record = json.loads((old / "result.json").read_text("utf-8"))
+    record["started_at"] = time.time() - 30 * 86400
+    (old / "result.json").write_text(json.dumps(record), "utf-8")
+    capsys.readouterr()
+    assert _cli(project, "prune", "--older-than", "7") == 0
+    listed = capsys.readouterr().out
+    assert old.name in listed and new.name not in listed  # the latest stays
+    assert _cli(project, "prune", "--older-than", "7", "--yes") == 0
+    assert (project.backend.out_dir / "archive" / old.name).is_dir()
+    target = tmp_path / "out.csv"
+    assert _cli(project, "export", new.name, "--to", str(target)) == 0
+    text = target.read_text("utf-8")
+    assert text.startswith("iteration") and "A_value" in text
+
+
+def test_notify_does_nothing_off_windows(monkeypatch):
+    from qdesignoptimizer.sequencer.engine import notify as nt
+    from qdesignoptimizer.sequencer.engine.runner import _duration
+
+    monkeypatch.setattr(nt.sys, "platform", "linux")
+    assert nt.notify("t", "x") is False
+    assert _duration(25 * 60) == "25m" and _duration(70 * 60) == "1h 10m"

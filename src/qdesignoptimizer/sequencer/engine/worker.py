@@ -143,6 +143,20 @@ class RemoteBackend:
                 self._proc.kill()
             self._proc = None
 
+    def terminate(self) -> bool:
+        """End the worker process now, from any thread, whatever it is
+        doing: the call waiting on it raises ``WorkerError``. Only the
+        worker: a solver it started (Ansys) is left alone. Whether there
+        was one to end."""
+        proc = self._proc
+        if proc is None or proc.poll() is not None:
+            return False
+        try:
+            proc.kill()
+        except OSError:
+            return False
+        return True
+
     def close(self) -> None:
         """End the worker (it also ends by itself when this one ends)."""
         with self._lock:
@@ -226,8 +240,39 @@ class RemoteBackend:
 # -- the worker side ---------------------------------------------------------
 
 
+#: The largest plain attribute sent across (pickled bytes); a bigger one
+#: stays behind, read as missing.
+_VALUE_LIMIT = 1_000_000
+
+
+def _portable_value(value, depth: int = 0) -> bool:
+    """Whether a value can be read on the other side: plain data, paths,
+    and the sequencer's own types -- not an object of the project's
+    adapter module, which only the worker has loaded."""
+    if depth > 6:
+        return False
+    if value is None or isinstance(value, (str, bytes, int, float, bool, Path)):
+        return True
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return all(_portable_value(v, depth + 1) for v in value)
+    if isinstance(value, dict):
+        return all(
+            _portable_value(k, depth + 1) and _portable_value(v, depth + 1)
+            for k, v in value.items()
+        )
+    return type(value).__module__.startswith("qdesignoptimizer.sequencer")
+
+
 def _describe(backend) -> dict:
+    """The backend's methods (called remotely) and its plain attributes
+    and properties (sent once, now). Every public plain attribute that
+    pickles is sent, not only ``_STATIC``: the engine reads optional ones
+    with ``getattr(backend, name, None)``, and one left behind would read
+    as missing through the worker and nowhere else."""
+    import pickle
+
     methods = []
+    values = {k: getattr(backend, k, None) for k in _STATIC}
     for name in dir(backend):
         if name.startswith("_") or name in _STATIC:
             continue
@@ -235,13 +280,22 @@ def _describe(backend) -> dict:
             value = getattr(type(backend), name, None)
         except Exception:  # noqa: BLE001
             continue
-        if callable(value) or callable(getattr(backend, name, None)):
+        try:
+            here = getattr(backend, name, None)
+        except Exception:  # noqa: BLE001 -- a property that raises
+            continue
+        if callable(value) or callable(here):
             methods.append(name)
+            continue
+        if not _portable_value(here):
+            continue  # e.g. the project's own adapter object: stays behind
+        try:
+            if len(pickle.dumps(here)) <= _VALUE_LIMIT:
+                values[name] = here
+        except Exception:  # noqa: BLE001 -- does not pickle: stays behind
+            continue
     methods.append("catalog_with_problems")
-    return {
-        "methods": methods,
-        "values": {k: getattr(backend, k, None) for k in _STATIC},
-    }
+    return {"methods": methods, "values": values}
 
 
 def _portable(exc: BaseException) -> BaseException:

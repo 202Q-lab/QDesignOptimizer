@@ -32,6 +32,8 @@ RUNNER_FILE, LOCK_FILE, LOG_FILE, STOP_FILE = (
     "STOP",
 )
 RESULT_FILE = "result.json"
+#: Asks the runner to end the study it is solving, not wait for it.
+STOP_NOW_FILE = "STOP_NOW"
 
 #: Held around every read-modify-write of an ``order.json`` in this
 #: process: the GUI's request threads would
@@ -224,12 +226,25 @@ def stop_requested(out_dir: Path) -> bool:
     return (Path(out_dir) / STOP_FILE).exists()
 
 
+def request_stop_now(out_dir: Path) -> None:
+    """Ask the runner to stop now: end the study it is solving (its
+    worker process; Ansys is left alone) and then stop."""
+    request_stop(out_dir)
+    (Path(out_dir) / STOP_NOW_FILE).write_text(now(), encoding="utf-8")
+
+
+def stop_now_requested(out_dir: Path) -> bool:
+    """Whether a stop now was asked for."""
+    return (Path(out_dir) / STOP_NOW_FILE).exists()
+
+
 def clear_stop(out_dir: Path) -> None:
-    """Forget an earlier stop request."""
-    try:
-        (Path(out_dir) / STOP_FILE).unlink()
-    except FileNotFoundError:
-        pass
+    """Forget an earlier stop request (and stop now)."""
+    for name in (STOP_FILE, STOP_NOW_FILE):
+        try:
+            (Path(out_dir) / name).unlink()
+        except FileNotFoundError:
+            pass
 
 
 # -- the one-runner lock ---------------------------------------------------

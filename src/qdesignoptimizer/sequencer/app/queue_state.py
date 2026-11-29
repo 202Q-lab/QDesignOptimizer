@@ -622,6 +622,8 @@ class Bridge:
                     "problems": problems,
                     "warnings": warnings,
                     "editing": editing,
+                    # Edited here: the runner passes it over meanwhile.
+                    "self_edit": key in self._editing,
                     "waits_for": _waits_for(project, job),
                     # As row ids, for the dependency lines beside the queue.
                     "needs": [workspace.key(name, need) for need in job.needs],
@@ -962,6 +964,31 @@ class Bridge:
         self._forget()
         return f"promoted to {where}: " + ", ".join(sorted(changed))
 
+    def set_value(
+        self, key: str, name: str, value: str, why: str, project: str = ""
+    ) -> str:
+        """Write one design value into campaign ``key``'s store (the
+        project's for ""), recorded with who and why (``campaign set``)."""
+        target = self._project_for(project)
+        if not name.strip() or not value.strip():
+            raise GuiError("give the design variable and its value")
+        if not why.strip():
+            raise GuiError("say why: it goes in the record")
+        try:
+            changed = target.set_values(
+                key, {name.strip(): value.strip()}, why=why.strip(), by=GUI_EDITOR
+            )
+        except QueueError as exc:
+            raise GuiError(str(exc)) from exc
+        self._forget()
+        if not changed:
+            return f"nothing changed: {name} is {value} already"
+        return (
+            f"set {name} = {value} in campaign {key}"
+            if key
+            else (f"set {name} = {value} in the project's store")
+        )
+
     def convergence_png(self, kind: str, key: str) -> str | None:
         """A completed study's ``convergence.png``, base64; None when it
         is not a completed study or has no such picture (a fake-backend
@@ -1112,9 +1139,17 @@ class Bridge:
 
     # -- queue edits -----------------------------------------------------
 
-    def add(self, kind: str, key: str, campaign: str = "") -> str:
+    def add(
+        self,
+        kind: str,
+        key: str,
+        campaign: str = "",
+        why: str = "",
+        simulation_only: bool = False,
+    ) -> str:
         """Queue one study, or every study of a study sequence (in
-        ``campaign`` when given)."""
+        ``campaign`` when given), with why it is queued; a study may be
+        simulation only (every target off)."""
         try:
             project, local = self.workspace.locate_task(key)
             if "::" in campaign:  # the Add bar's picker, several projects
@@ -1125,7 +1160,12 @@ class Bridge:
                         f"{self.workspace.name_of(project)}"
                     )
             if kind == "task":
-                job_id = project.add(local, campaign=campaign)
+                job_id = project.add(
+                    local,
+                    campaign=campaign,
+                    why=why,
+                    simulation_only=simulation_only,
+                )
                 keys = self.workspace.added(project, [job_id])
                 return f"queued {keys[0]}" + _warned(project, [job_id])
             spec = project.backend.catalog().sequence(local)
@@ -1133,7 +1173,12 @@ class Bridge:
                 raise GuiError(f"no {project.words.sequence} {key!r}")
             if campaign:
                 spec = replace(spec, campaign=campaign)
-            ids = project.add_sequence(spec)
+            if simulation_only:
+                raise GuiError(
+                    "simulation only is for one study; a sequence's entries "
+                    "say it themselves (simulation_only: true)"
+                )
+            ids = project.add_sequence(spec, why=why)
             self.workspace.added(project, ids)
             return (
                 f"queued {len(ids)} from {key} ({ids[0].split('-', 1)[0]})"
@@ -2035,6 +2080,18 @@ class Bridge:
             else:
                 launch(flags)
         return "runner started"
+
+    def stop_now(self) -> str:
+        """Ask the runner to end the study it is solving and stop."""
+        out = self.workspace.state_dir
+        runner = st.RunnerState.load(out)
+        if not runner.alive(out):
+            raise GuiError("the runner is not going")
+        st.request_stop_now(out)
+        return (
+            f"stop now requested: {runner.current or 'the current study'} is "
+            "ended and marked interrupted (Ansys is left alone)"
+        )
 
     def stop(self) -> str:
         """Ask the runner to stop once the current study is done."""
