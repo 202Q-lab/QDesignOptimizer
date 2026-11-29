@@ -206,8 +206,12 @@ analysis:
   the study). An undeclared output, or a declared one missing, fails
   the study ("anticrossing gave no Lc"), so a declaration cannot drift
   from the code.
-- Outputs are stored in `result.json` as
-  `{"value": ..., "unit": ..., "error": ...}`.
+- Outputs are stored in `result.json` as `values`,
+  `{name: {"value": ..., "unit": ..., "error": ...}}`, and as plain
+  numbers in `outputs` beside the solve's (what every reader of outputs
+  understands). The declaration marks an analysis' own outputs
+  (`"analysis": true`); a run is checked against those only. (As
+  built in step 1.)
 - **An output named like a parameter target is judged** against it with
   the target's tolerance (1.3): "RO1_RF1_g -4.1% ± 3.0% (tol 5%)".
   Being off target does not fail the study: a loop's `until` acts on it.
@@ -844,7 +848,9 @@ A step is done when its tests pass and the guide describes it.
   of tolerances, the tolerance beside each target in the report; the
   tutorial's `PARAM_SPECS`.
 - (Built in step 1 instead, where they are first used: the fake
-  backend's parameter targets with specs, and specs in the GUI.)
+  backend's parameter targets with specs. The GUI shows a spec's
+  tolerance where an output is judged; the parameter-targets editor
+  does not list the specs yet.)
 - Tests: units table and conversions; precedence of tolerances; each
   fix.
 

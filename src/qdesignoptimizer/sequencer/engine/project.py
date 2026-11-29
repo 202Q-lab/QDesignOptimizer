@@ -521,6 +521,7 @@ class Project:
         why: str = "",
         values: str | None = None,
         simulation_only: bool = False,
+        analysis: dict | None = None,
     ) -> str:
         """Generate one study and queue it. Returns its id.
 
@@ -530,6 +531,8 @@ class Project:
                 backend's ``values_file``), on top of the store.
             simulation_only: Every target switched off, kept in the file
                 (the backend's ``simulation_only``).
+            analysis: Its analysis (``engine/analysis.py``); its outputs
+                are declared now and fixed in ``job.yaml``.
             added_by: Who queued it ("" for the GUI); ``why``: the reason.
             queue: Where to put it; the project's own queue (or its hold
                 folder, with ``hold``) by default.
@@ -564,15 +567,18 @@ class Project:
                     f"this backend has no file of a {self.words.task}'s own values"
                 )
             files = {**files, name: values}
+        merged = {**self.backend.default_settings(task), **(settings or {})}
+        declared = (
+            self._declared(task, analysis, merged, campaign, files) if analysis else {}
+        )
         job_id = queue.new_id(task)
         job = Job(
             id=job_id,
             task=task,
             subject=spec.subject,
-            settings={
-                **self.backend.default_settings(task),
-                **(settings or {}),
-            },
+            settings=merged,
+            analysis=dict(analysis or {}),
+            declared_outputs=declared,
             checks=list(checks if checks is not None else []),
             save=bool(save) if save is not None else False,
             on_failure=on_failure or "abort",
@@ -585,6 +591,92 @@ class Project:
         )
         queue.add(job, files, self.words)
         return job_id
+
+    def _declared(
+        self, task: str, analysis: dict, settings: dict, campaign: str, files: dict
+    ) -> dict:
+        """The outputs a study with ``analysis`` gives, with units, from
+        the backend (``declared_outputs``), to fix in its ``job.yaml``.
+
+        Raises:
+            QueueError: For a malformed analysis, one that cannot be
+                loaded or declared, or a backend that runs none.
+        """
+        from .analysis import spec_problems
+
+        problems = spec_problems(analysis)
+        if problems:
+            raise QueueError("; ".join(problems))
+        declare = getattr(self.backend, "declared_outputs", None)
+        if declare is None:
+            raise QueueError(f"this backend runs no analyses ({task})")
+        try:
+            return dict(
+                declare(
+                    task, {"analysis": analysis, "settings": settings}, campaign, files
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 -- the analysis' own message
+            raise QueueError(f"{task}: {exc}") from exc
+
+    def reanalyse(self, completed: Path, analysis: dict | None = None) -> dict:
+        """Run a completed study's analysis again on its records, without
+        solving: a better fit, or other arguments (``analysis`` replaces
+        the study's own for this run, its outputs declared anew). The old
+        outputs stay in ``result.json`` under ``analyses``. The study's
+        status is its run's and does not change.
+
+        Raises:
+            QueueError: For a study with no analysis given or kept, or
+                one that is still running.
+        """
+        from .analysis import numbers
+
+        completed = Path(completed)
+        record = st.result_of(completed)
+        if record.get("status") in ("", st.RUNNING, st.COMMITTING):
+            raise QueueError(f"{completed.name} has not finished")
+        job = load_job(completed, self.words)
+        if analysis:
+            files = {
+                f.name: (completed / f.name).read_text("utf-8")
+                for f in self.backend.files()
+                if (completed / f.name).exists()
+            }
+            job.analysis = dict(analysis)
+            job.declared_outputs = self._declared(
+                job.task, analysis, job.settings, job.campaign, files
+            )
+        if not job.analysis:
+            raise QueueError(f"{completed.name} has no analysis: give one")
+        analyse = getattr(self.backend, "analyse", None)
+        if analyse is None:
+            raise QueueError("this backend runs no analyses")
+        analysed = analyse(completed, job)
+        record.setdefault("analyses", []).append(
+            {
+                "at": st.now(),
+                "analysis": record.get("analysis") or {},
+                **{
+                    k: record.get(k)
+                    for k in ("values", "judged", "retry_with", "message")
+                },
+            }
+        )
+        record["analysis"] = dict(job.analysis)
+        record["values"] = dict(analysed.get("values") or {})
+        record["judged"] = dict(analysed.get("judged") or {})
+        record["retry_with"] = analysed.get("retry_with")
+        record.setdefault("outputs", {}).update(numbers(record["values"]))
+        record["files"] = list(record.get("files") or []) + [
+            p
+            for p in analysed.get("pictures") or []
+            if p not in record.get("files", [])
+        ]
+        state = "" if analysed.get("ok") else "failed: "
+        record["message"] = f"reanalysed {state}{analysed.get('message', '')}".rstrip()
+        st.write_json(completed / st.RESULT_FILE, record, 30.0)
+        return analysed
 
     def add_blank(self, study: str = "", hold: bool = True, campaign: str = "") -> str:
         """Make a study from scratch: every field of the backend's blank
@@ -694,14 +786,24 @@ class Project:
                     f"{spec.key}: generating {entry.task} failed: "
                     f"{type(exc).__name__}: {exc}"
                 ) from exc
+        # Declared before the lock, like the files: the analysis' module
+        # is imported, and a refusal leaves the queue as it was.
+        declared = [
+            (
+                self._declared(e.task, e.analysis, {**d, **e.settings}, campaign, files)
+                if e.analysis
+                else {}
+            )
+            for e, (files, _), d in zip(spec.entries, generated, defaults)
+        ]
         # Id and folders under one lock: a sequence queued elsewhere at
         # the same moment (GUI and agent) never gets the same sNN.
         with st.order_guard():
             ids: list[str] = []
             try:
                 sequence_id = self._next_sequence_id()
-                for n, (entry, (files, by), default) in enumerate(
-                    zip(spec.entries, generated, defaults), 1
+                for n, (entry, (files, by), default, outs) in enumerate(
+                    zip(spec.entries, generated, defaults, declared), 1
                 ):
                     spec_t = catalog.task(entry.task)
                     assert spec_t is not None  # unknown tasks were refused above
@@ -710,6 +812,8 @@ class Project:
                         task=entry.task,
                         subject=spec_t.subject,
                         settings={**default, **entry.settings},
+                        analysis=dict(entry.analysis or {}),
+                        declared_outputs=outs,
                         checks=list(entry.checks or []),
                         save=bool(entry.save),
                         on_failure=entry.on_failure or "abort",

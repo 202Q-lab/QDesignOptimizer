@@ -41,6 +41,8 @@ for.
 | One study per set of its own design values (the chip is built once) | `add <study> --values a.json b.json ... --why "..."` |
 | A study that only measures (every target switched off) | `add <study> --simulation-only --why "..."` |
 | Set a value worked out outside a study, with a record | `campaign set [<campaign>] NAME=VALUE --why "..."` |
+| Queue a study with an analysis of its results | `add <study> --analysis fit.yaml --why "..."` |
+| Run a completed study's analysis again (no solve) | `reanalyse <id or folder> [--analysis other.yaml]` |
 | Queue a study sequence | `sequence <name or file.yaml> --why "..."` |
 | Reorder | `move <id> --first / --last / --to N / --before <id> / --after <id>` |
 | Change one file of a queued or held study | `write <id> <file> --from <path>` (or the text on standard input) |
@@ -80,6 +82,30 @@ studies instead of finishing on an empty queue.
 - A capacitance study reports in its outputs the capacitances its
   capacitance target entries name, switched on or off (the mutual
   entry and each net's own), read from the matrix.
+
+## Analyses
+
+A study may name an analysis: a function that turns its results into
+named outputs with units (`analysis:` in `job.yaml`, a sequence entry,
+or `add --analysis <file>` with `function: module:name` and `args:`).
+QDesignOptimizer ships `qdesignoptimizer.sequencer.analyses`; a project
+adds its own in one of its `code_modules` (an edit there is a code
+change).
+
+- Its outputs are **declared** when the study is queued, with units from
+  the store, and fixed in `job.yaml` (`declared_outputs`). A run's
+  outputs are converted to them; one it does not declare, or a declared
+  one it misses, fails the study.
+- They land in `result.json` as `values` (`{value, unit, error}`), and as
+  plain numbers in `outputs`. One named like a parameter target is
+  **judged** with that parameter's tolerance (`judged`, and the message:
+  `RO1_RF1_g -4.1% ± 3.0% (tol 5%)`); off target does not fail the study.
+- An analysis that does not hold (`ok: false`) fails the study and
+  writes nothing back; `retry_with` in the result says how to try again.
+- The study's records are `iterations.json` (one per iteration: design
+  variables, measured parameters, capacitance matrices). `reanalyse`
+  runs the analysis again on them, keeping the old outputs under
+  `analyses`; the study's status stays its run's.
 
 ## Order and dependencies
 

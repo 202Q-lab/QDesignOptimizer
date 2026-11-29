@@ -68,6 +68,8 @@ class SequenceEntry:
     #: The earlier entries (1-based) whose results it needs. None: every
     #: earlier entry that writes back (``save``).
     needs: tuple[int, ...] | None = None
+    #: Its analysis (``engine/analysis.py``), None for none.
+    analysis: dict | None = None
 
 
 @dataclass(frozen=True)

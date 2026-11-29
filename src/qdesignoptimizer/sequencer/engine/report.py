@@ -166,6 +166,15 @@ def collect(workspace, keys: list[str]) -> list[dict]:
         backend = project.backend
         targets = _hook(backend, "report_targets", folder)
         pictures = _hook(backend, "report_pictures", folder)
+        # An analysis' pictures, after the backend's own.
+        for path in result.get("files") or []:
+            if (
+                str(path).lower().endswith((".png", ".jpg", ".svg"))
+                and Path(path).exists()
+                and result.get("values")
+                and path not in [str(p) for p in pictures or []]
+            ):
+                pictures = list(pictures or []) + [path]
         simulation = _hook_dict(backend, "report_simulation", folder)
         ran_with = _hook_dict(backend, "report_inputs", folder)
         out.append(
@@ -188,6 +197,9 @@ def collect(workspace, keys: list[str]) -> list[dict]:
                 "why": job.get("why") or result.get("why", ""),
                 "added_by": result.get("added_by", "") or job.get("added_by", ""),
                 "outputs": result.get("outputs") or {},
+                "values": result.get("values") or {},
+                "judged": result.get("judged") or {},
+                "analysis": (job.get("analysis") or {}).get("function", ""),
                 "updates": result.get("updates") or {},
                 "committed": result.get("committed") or {},
                 "checks": result.get("checks") or {},
@@ -612,6 +624,19 @@ def full(
                     [[k, _value(run, k, v)] for k, v in sorted(run["outputs"].items())],
                 )
             )
+        if run.get("values"):
+            lines += ["", f"{sub}# Analysis", ""]
+            if run.get("analysis"):
+                lines += [f"`{run['analysis']}`", ""]
+            lines.append(
+                markdown_table(
+                    ["Output", "Value", "Against its target"],
+                    [
+                        [k, _with_error(v), _judged_text(run["judged"].get(k))]
+                        for k, v in sorted(run["values"].items())
+                    ],
+                )
+            )
         if run["checks"]:
             lines += ["", f"{sub}# Checks", ""]
             lines += [
@@ -895,6 +920,36 @@ def _outputs_line(run: dict) -> str:
         )[:400]
         or run["message"]
     )
+
+
+def _with_error(item: Any) -> str:
+    """``12.16 ± 0.36 MHz``: an analysis output as it was declared."""
+    if not isinstance(item, dict):
+        return _num(item)
+    text = _num(item.get("value"))
+    error = item.get("error")
+    if isinstance(error, (int, float)) and not isinstance(error, bool):
+        text += f" ± {error:.3g}"
+    if item.get("unit"):
+        text += f" {item['unit']}"
+    return text
+
+
+def _judged_text(judged: Any) -> str:
+    """``+3.1% ± 3.1% (tol 5%)``, ✗ when off; empty when not judged."""
+    if not isinstance(judged, dict):
+        return ""
+    if judged.get("kind") == "rel":
+        text = f"{judged['deviation'] * 100:+.1f}%"
+        if judged.get("error") is not None:
+            text += f" ± {judged['error'] * 100:.1f}%"
+        text += f" (tol {judged['tolerance'] * 100:g}%)"
+    else:
+        text = f"{judged['deviation']:+.4g}"
+        if judged.get("error") is not None:
+            text += f" ± {judged['error']:.3g}"
+        text += f" (tol {judged['tolerance']:.3g})"
+    return text + ("" if judged.get("ok") else " ✗")
 
 
 def _value(run: dict, parameter: str, value: Any) -> str:

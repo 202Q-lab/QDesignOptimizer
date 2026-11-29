@@ -30,6 +30,13 @@ from typing import Any
 
 import yaml
 
+from ..engine.analysis import (
+    ITERATIONS_FILE,
+    analyse_folder,
+    declare,
+    parse_tolerance,
+    store_units,
+)
 from ..engine.backend import (
     Catalog,
     CheckResult,
@@ -73,6 +80,10 @@ class FakeBackend(SwitchableStore):
             )
         self.calls: list[tuple[str, str]] = []
         self.fail_commit = False
+        #: Parameter targets and their specs (tests set them), for
+        #: judging an analysis' outputs.
+        self.params: dict[str, Any] = {}
+        self.specs: dict[str, dict] = {}
 
     @property
     def default_store(self) -> Path:
@@ -210,6 +221,21 @@ class FakeBackend(SwitchableStore):
         variables = json.loads((Path(folder) / VARIABLES).read_text(encoding="utf-8"))
         value = float(data.get("value", 1.0))
         key = f"{job.subject}_value"
+        # One record per iteration (one here), for analyses.
+        (Path(folder) / ITERATIONS_FILE).write_text(
+            json.dumps(
+                [
+                    {
+                        "iteration": 1,
+                        "design_variables": variables,
+                        "parameters": {"value": value, key: value},
+                        **({"points": data["points"]} if "points" in data else {}),
+                    }
+                ],
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
         return StepResult(
             outputs={
                 "value": value,
@@ -218,6 +244,44 @@ class FakeBackend(SwitchableStore):
             },
             updates={key: value},
             message=f"value {value}",
+        )
+
+    def parameter_targets(self) -> dict[str, Any]:
+        return dict(self.params)
+
+    def parameter_specs(self) -> dict[str, dict]:
+        return {k: dict(v) for k, v in self.specs.items()}
+
+    def declared_outputs(
+        self, task: str, entry: dict, campaign: str = "", files=None
+    ) -> dict[str, dict]:
+        """``value`` (dimensionless), and the outputs of the entry's
+        analysis, declared with the store's units."""
+        del task, files
+        out = {"value": {"unit": "", "error": False}}
+        if entry.get("analysis"):
+            units = store_units(self.store_values(campaign or None))
+            out.update(declare(entry["analysis"], units))
+        return out
+
+    @uses_job_store
+    def analyse(self, folder: Path, job) -> dict[str, Any]:
+        """Run the study's analysis on its ``iterations.json``, judged
+        against the parameter targets with their specs' tolerances."""
+        records = json.loads((Path(folder) / ITERATIONS_FILE).read_text("utf-8"))
+        tolerances = {}
+        for name, spec in self.specs.items():
+            found = parse_tolerance(spec.get("tolerance"))
+            if found:
+                tolerances[name] = found
+        return analyse_folder(
+            Path(folder),
+            job.analysis,
+            job.declared_outputs,
+            records,
+            self.params,
+            tolerances,
+            {k: v.get("unit") for k, v in self.specs.items()},
         )
 
     def check(self, name: str, job, result: StepResult) -> CheckResult:

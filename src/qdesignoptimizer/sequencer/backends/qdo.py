@@ -62,6 +62,7 @@ hooks and ``qdo_files`` do, when a study is generated, checked or run.
 from __future__ import annotations
 
 import difflib
+import importlib.util
 import inspect
 import json
 import logging
@@ -423,16 +424,26 @@ class QDOBackend(SwitchableStore):
         class (``sequencer.py``)."""
         hook = getattr(self.project, "code_files", None)
         if hook is not None:
-            return sorted({str(Path(p).resolve()) for p in hook()})
-        files = [
-            p
-            for p in getattr(self.project, "design_files", lambda: [])()
-            if str(p).endswith(".py")
-        ]
-        try:
-            files.append(inspect.getfile(type(self.project)))
-        except TypeError:
-            pass
+            files = list(hook())
+        else:
+            files = [
+                p
+                for p in getattr(self.project, "design_files", lambda: [])()
+                if str(p).endswith(".py")
+            ]
+            try:
+                files.append(inspect.getfile(type(self.project)))
+            except TypeError:
+                pass
+        # The project's own modules a study may name -- its analyses among
+        # them: an edit there is a code change too.
+        for name in getattr(self.project, "code_modules", ()) or ():
+            try:
+                spec = importlib.util.find_spec(str(name))
+            except Exception:  # noqa: BLE001
+                continue
+            if spec is not None and spec.origin and spec.origin.endswith(".py"):
+                files.append(spec.origin)
         return sorted({str(Path(p).resolve()) for p in files})
 
     def reload(self) -> None:
@@ -1465,6 +1476,54 @@ class QDOBackend(SwitchableStore):
             return dict(self.project.parameter_targets())
         return None
 
+    def declared_outputs(
+        self, task: str, entry: dict, campaign: str = "", files=None
+    ) -> dict[str, dict]:
+        """The outputs a study gives, with units, known before it runs:
+        the parameters its target entries name (on or off), in the units
+        their kinds or specs give, the capacitances its capacitance
+        entries name (mutual and each net's own, fF), and its analysis'
+        declared outputs (``engine/analysis.py``)."""
+        from ..engine import analysis as an
+
+        del task
+        specs = self.parameter_specs()
+        out: dict[str, dict] = {}
+        text = (files or {}).get(TARGETS)
+        if text:
+            for name in _entry_parameters(_targets_of(yaml.safe_load(text)) or []):
+                out[name] = {"unit": parameter_unit(name, specs), "error": False}
+        if entry.get("analysis"):
+            units = an.store_units(self.store_values(campaign or None))
+            out.update(an.declare(entry["analysis"], units))
+        return out
+
+    @uses_job_store
+    def analyse(self, folder: Path, job) -> dict[str, Any]:
+        """Run the study's analysis on its records (``iterations.json``),
+        and judge its outputs against the parameter targets the study ran
+        with, by their specs' tolerances."""
+        from ..engine import analysis as an
+
+        folder = Path(folder)
+        records = json.loads((folder / an.ITERATIONS_FILE).read_text("utf-8"))
+        params = yaml.safe_load((folder / PARAMS).read_text("utf-8")) or {}
+        specs = self.parameter_specs()
+        tolerances = {
+            name: found
+            for name in params
+            if (found := spec_tolerance(specs, name)) is not None
+        }
+        return an.analyse_folder(
+            folder,
+            job.analysis,
+            job.declared_outputs,
+            records,
+            params,
+            tolerances,
+            {name: parameter_unit(name, specs) for name in params},
+        )
+
     def parameter_specs(self) -> dict[str, dict]:
         """The project's parameter specs (its optional
         ``parameter_specs`` hook): ``{param: {"tolerance": ..., "unit":
@@ -1572,6 +1631,7 @@ class QDOBackend(SwitchableStore):
             kept += self._keep_layout(folder, getattr(analysis, "design", None))
             kept += [str(p) for p in sorted((folder / qdo_record.ANSYS).glob("*.png"))]
         results = getattr(analysis, "optimization_results", []) or []
+        _write_iterations(folder, results, entries)
         measured = results[-1].get("system_optimized_params") or {} if results else {}
         outputs = {k: v for k, v in measured.items() if v is not None}
         # The capacitances the study's capacitance target entries name,
@@ -2422,6 +2482,83 @@ def _unit_problems(variables: dict, store: dict) -> list[str]:
                 f"{theirs[1] or 'none'!r}"
             )
     return problems
+
+
+def _entry_parameters(entries) -> list[str]:
+    """The parameters a study's target entries name, switched on or off;
+    for a capacitance entry also each net's own capacitance."""
+    from qdesignoptimizer.utils.names_parameters import (
+        CAPACITANCE,
+        param_capacitance,
+    )
+
+    from . import qdo_files as qf
+
+    out: list[str] = []
+    for entry in entries or []:
+        if not isinstance(entry, dict):
+            continue
+        try:
+            built = qf.entry_targets({**entry, "active": True})
+        except Exception:  # noqa: BLE001 -- not a target that builds
+            continue
+        for target in built:
+            name = _target_parameter(target)
+            if name and name not in out:
+                out.append(name)
+            if getattr(target, "target_param_type", None) == CAPACITANCE:
+                for net in [str(m) for m in getattr(target, "involved_modes", [])]:
+                    own = param_capacitance(net, net)
+                    if own not in out:
+                        out.append(own)
+    return out
+
+
+def _jsonable(value):
+    """A value of QDO's results as JSON has it (numpy numbers, frames)."""
+    if hasattr(value, "to_dict"):
+        return value.to_dict()
+    if hasattr(value, "item"):
+        return value.item()
+    return str(value)
+
+
+def _write_iterations(folder: Path, results: list, entries) -> None:
+    """``iterations.json``: one record per iteration -- its design
+    variables, the parameters it measured (and the capacitances the
+    target entries name), its capacitance matrices -- for analyses and
+    ``reanalyse``. Never fails the study."""
+    from ..engine.analysis import ITERATIONS_FILE
+
+    records = []
+    for n, item in enumerate(results or [], 1):
+        try:
+            parameters = {
+                k: v
+                for k, v in (item.get("system_optimized_params") or {}).items()
+                if v is not None
+            }
+            for name, value in _named_capacitances(entries, [item]).items():
+                parameters.setdefault(name, value)
+            records.append(
+                {
+                    "iteration": n,
+                    "design_variables": dict(item.get("design_variables") or {}),
+                    "parameters": parameters,
+                    "capacitance_matrices": [
+                        m.to_dict() if hasattr(m, "to_dict") else m
+                        for m in item.get("capacitance_matrix") or []
+                    ],
+                }
+            )
+        except Exception:  # noqa: BLE001 -- a record, not the study
+            log.warning("iteration %s: no record", n, exc_info=True)
+    try:
+        (Path(folder) / ITERATIONS_FILE).write_text(
+            json.dumps(records, indent=2, default=_jsonable), encoding="utf-8"
+        )
+    except Exception:  # noqa: BLE001
+        log.warning("%s: no %s", Path(folder).name, ITERATIONS_FILE, exc_info=True)
 
 
 def _named_capacitances(entries, results) -> dict[str, float]:

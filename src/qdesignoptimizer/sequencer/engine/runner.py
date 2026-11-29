@@ -603,6 +603,26 @@ class Runner:
                 self.state.message = f"{shown} failed (on_failure: abort)"
                 return
 
+    @staticmethod
+    def _take_analysis(record: dict, result: StepResult, analysed: dict) -> list:
+        """Put an analysis' outputs into the study's record and result;
+        the failures it adds (none when it held)."""
+        from .analysis import numbers
+
+        values = dict(analysed.get("values") or {})
+        record["values"] = values
+        record["judged"] = dict(analysed.get("judged") or {})
+        if analysed.get("retry_with"):
+            record["retry_with"] = dict(analysed["retry_with"])
+        result.outputs.update(numbers(values))
+        result.files.extend(str(p) for p in analysed.get("pictures") or [])
+        message = str(analysed.get("message") or "")
+        if not analysed.get("ok", False):
+            return [f"analysis: {message or 'failed'}"]
+        if message:
+            result.message = "; ".join(x for x in (message, result.message) if x)
+        return []
+
     def _run_one(self, job_id: str, job, folder: Path) -> tuple[str, Path]:
         out = self.workspace.state_dir
         # The study's key (<project>/<id> when several are open), so the
@@ -644,6 +664,14 @@ class Runner:
             self.queue.snapshot_resolved(folder)
             self.backend.before_step(job)
             result = self.backend.run(folder, job)
+            if job.analysis:
+                # After the run, before the checks and the write-back: a
+                # failing analysis writes nothing back.
+                analyse = getattr(self.backend, "analyse", None)
+                if analyse is None:
+                    raise RuntimeError("this backend runs no analyses")
+                analysed = analyse(folder, job)
+                failures.extend(self._take_analysis(record, result, analysed))
         except Exception as exc:  # noqa: BLE001 -- the study fails, not
             log.exception("%s raised", shown)  # the runner
             failures.append(f"{type(exc).__name__}: {exc}")

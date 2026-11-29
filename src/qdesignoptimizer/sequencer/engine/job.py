@@ -60,6 +60,8 @@ _KEYS = {
     "requeued_from",
     "requeued_as",
     "restarted_from",
+    "analysis",
+    "declared_outputs",
 }
 
 
@@ -98,6 +100,12 @@ class Job:
     campaign: str = ""
     created: str = ""
     generated_by: str = ""
+    #: Its analysis, ``{"function": "module:name", "args": {...}}``; {}
+    #: for none (``engine/analysis.py``).
+    analysis: dict = field(default_factory=dict)
+    #: The outputs it gives, with units, fixed when it was queued:
+    #: ``{name: {"unit": ..., "error": bool}}``.
+    declared_outputs: dict = field(default_factory=dict)
     raw: dict = field(default_factory=dict, repr=False)
 
     def to_raw(self, words: Words = Words()) -> dict:
@@ -128,6 +136,12 @@ class Job:
             out["created"] = self.created
         if self.generated_by:
             out["generated_by"] = self.generated_by
+        if self.analysis:
+            out["analysis"] = dict(self.analysis)
+        if self.declared_outputs:
+            out["declared_outputs"] = {
+                k: dict(v) for k, v in self.declared_outputs.items()
+            }
         for key in ("requeued_from", "requeued_as", "restarted_from"):
             if self.raw.get(key):
                 out[key] = self.raw[key]
@@ -211,6 +225,17 @@ def _parse_job(raw: Any, words: Words, folder_id: str) -> Job:
     if not isinstance(campaign, str):
         problems.append(f"campaign must be a campaign's name, not {campaign!r}")
         campaign = ""
+    analysis = raw.get("analysis") or {}
+    if analysis:
+        from .analysis import spec_problems
+
+        problems.extend(spec_problems(analysis))
+    declared = raw.get("declared_outputs") or {}
+    if not isinstance(declared, dict) or not all(
+        isinstance(v, dict) for v in declared.values()
+    ):
+        problems.append("declared_outputs must map each output to its unit and error")
+        declared = {}
     if problems:
         raise JobError(problems)
     return Job(
@@ -229,6 +254,8 @@ def _parse_job(raw: Any, words: Words, folder_id: str) -> Job:
         campaign=campaign.replace("\\", "/").strip("/"),
         created=str(raw.get("created") or ""),
         generated_by=str(raw.get("generated_by") or ""),
+        analysis=dict(analysis),
+        declared_outputs={str(k): dict(v) for k, v in declared.items()},
         raw=dict(raw),
     )
 

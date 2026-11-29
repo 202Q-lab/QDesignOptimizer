@@ -1350,6 +1350,36 @@ def _result_view(data: dict) -> Any:
             className="qs-muted",
         ),
     ]
+    if res.get("values"):
+        judged = res.get("judged") or {}
+        rows = []
+        for name, item in sorted(res["values"].items()):
+            item = item if isinstance(item, dict) else {"value": item}
+            text = f"{name} = {item.get('value')}"
+            if isinstance(item.get("error"), (int, float)):
+                text += f" ± {item['error']:.3g}"
+            if item.get("unit"):
+                text += f" {item['unit']}"
+            j = judged.get(name)
+            if isinstance(j, dict):
+                if j.get("kind") == "rel":
+                    text += (
+                        f"   {j['deviation'] * 100:+.1f}% "
+                        f"(tol {j['tolerance'] * 100:g}%)"
+                    )
+                else:
+                    text += f"   {j['deviation']:+.4g} (tol {j['tolerance']:.3g})"
+                text += "" if j.get("ok") else " off"
+            rows.append(text)
+        lines.append(
+            html.Div(
+                className="qs-field",
+                children=[
+                    html.Label("analysis"),
+                    html.Pre("\n".join(rows), className="qs-pre"),
+                ],
+            )
+        )
     for key in ("committed", "updates", "outputs"):
         if res.get(key):
             lines.append(

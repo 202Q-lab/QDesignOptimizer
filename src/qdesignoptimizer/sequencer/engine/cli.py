@@ -50,6 +50,8 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
+import yaml
+
 from . import state as st
 from .code_change import CONTINUE, RESTART, decide, not_repointed, waiting
 from .lease import LeaseHeld, release_lease, take_lease
@@ -125,6 +127,12 @@ def main(argv: list[str] | None = None) -> int:
         metavar="FILE",
         help="a JSON file of the study's own design values; with several, "
         "one study per file (the chip is built once)",
+    )
+    p_add.add_argument(
+        "--analysis",
+        default=None,
+        metavar="FILE",
+        help="a YAML file of the study's analysis: function: module:name, args:",
     )
     p_add.add_argument(
         "--simulation-only",
@@ -212,6 +220,17 @@ def main(argv: list[str] | None = None) -> int:
         "(stop ends it)",
     )
     sub.add_parser("stop", help="stop once the current study is done")
+    p_reanalyse = sub.add_parser(
+        "reanalyse",
+        help="run a completed study's analysis again, without solving",
+    )
+    p_reanalyse.add_argument("study", help="a completed folder or a study id")
+    p_reanalyse.add_argument(
+        "--analysis",
+        default=None,
+        metavar="FILE",
+        help="another analysis (a YAML file) for this time",
+    )
     p_re = sub.add_parser("requeue", help="queue a completed study again")
     p_re.add_argument("folder")
     p_add.add_argument(
@@ -269,6 +288,8 @@ def _command(args, workspace: Workspace) -> int:
             return _report(args, workspace)
         if args.command == "add":
             return _add(args, workspace)
+        if args.command == "reanalyse":
+            return _reanalyse(args, workspace)
         if args.command == "sequence":
             if Path(args.sequence).is_file():
                 if not workspace.single:
@@ -405,6 +426,7 @@ def _add(args, workspace: Workspace) -> int:
                 raise QueueError(f"{path}: not a JSON mapping of design values")
             texts.append(text)
     settings = json.loads(args.settings)
+    analysis = _analysis_file(args.analysis)
     ids = []
     for text in texts:
         ids.append(
@@ -418,6 +440,7 @@ def _add(args, workspace: Workspace) -> int:
                 why=args.why,
                 values=text,
                 simulation_only=args.simulation_only,
+                analysis=analysis,
             )
         )
     if args.hold:
@@ -426,6 +449,39 @@ def _add(args, workspace: Workspace) -> int:
     else:
         print("queued " + ", ".join(workspace.added(project, ids)))
     return 0
+
+
+def _analysis_file(path: str | None) -> dict | None:
+    """An analysis from its YAML file (``function:``, ``args:``)."""
+    if not path:
+        return None
+    data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise QueueError(f"{path}: not a mapping of function and args")
+    return data.get("analysis", data)
+
+
+def _reanalyse(args, workspace: Workspace) -> int:
+    """Run a completed study's analysis again and print the outcome."""
+    project, name = workspace.locate(args.study)
+    path = project.queue.completed_dir / name
+    if not path.is_dir():
+        runs = project.runs_of(name)
+        if not runs:
+            raise QueueError(f"{args.study}: no completed run")
+        path = runs[-1]
+    analysed = project.reanalyse(path, _analysis_file(args.analysis))
+    print(f"{path.name}: {'ok' if analysed.get('ok') else 'failed'}")
+    if analysed.get("message"):
+        print(f"  {analysed['message']}")
+    for out, item in sorted((analysed.get("values") or {}).items()):
+        error = item.get("error")
+        print(
+            f"  {out} = {item.get('value')}"
+            + (f" ± {error:.4g}" if isinstance(error, (int, float)) else "")
+            + (f" {item['unit']}" if item.get("unit") else "")
+        )
+    return 0 if analysed.get("ok") else 1
 
 
 def _list(workspace: Workspace) -> int:

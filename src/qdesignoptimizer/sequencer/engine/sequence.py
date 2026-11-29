@@ -45,7 +45,7 @@ _TOP = {
     "notes",
     "campaign",
 }
-_ENTRY = {"settings", "checks", "save", "on_failure", "notes", "needs"}
+_ENTRY = {"settings", "checks", "save", "on_failure", "notes", "needs", "analysis"}
 
 
 class SequenceError(ValueError):
@@ -153,6 +153,14 @@ def parse_sequence(
         ):
             problems.append(f"entry {n}: checks must be a list of names")
             continue
+        analysis = merged.get("analysis")
+        if analysis:
+            from .analysis import spec_problems
+
+            bad = spec_problems(analysis)
+            if bad:
+                problems.extend(f"entry {n}: {x}" for x in bad)
+                continue
         entries.append(
             SequenceEntry(
                 task=str(item[keys[0]]),
@@ -162,6 +170,7 @@ def parse_sequence(
                 on_failure=on_failure,
                 notes=str(merged.get("notes") or ""),
                 needs=tuple(needs) if needs is not None else None,
+                analysis=dict(analysis) if analysis else None,
             )
         )
     if not entries:
