@@ -45,6 +45,9 @@ _STATIC = (
     "path_limit",
     "solver_files",
     "path_limit_note",
+    # The files of a study's own values and parameter targets.
+    "values_file",
+    "params_file",
 )
 _AUTH_ENV = "QDO_SEQUENCER_WORKER_KEY"
 

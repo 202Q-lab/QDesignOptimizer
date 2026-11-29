@@ -1,6 +1,7 @@
 # Plan: sweep studies, analyses, state-relative goals and loops
 
-Status: **final, for building.** 2026-11-29. Made from the hand-run
+Status: **steps 0-3 built** (2026-11-29); step 4 (loops) waits for the V10
+eight-point sweep. Made from the hand-run
 Purcell filter tune-up on PBC V10 branch 1 (campaigns
 `rf1_tuneup/g_sweep` and `rf1_tuneup/g_redo`), six reviews (the last
 four independent, against the code) and the person's decisions, which

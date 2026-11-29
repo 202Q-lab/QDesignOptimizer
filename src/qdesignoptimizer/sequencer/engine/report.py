@@ -49,6 +49,7 @@ uses it.
 from __future__ import annotations
 
 import base64
+import json
 import re
 import shutil
 import time
@@ -198,6 +199,7 @@ def collect(workspace, keys: list[str]) -> list[dict]:
                 "added_by": result.get("added_by", "") or job.get("added_by", ""),
                 "outputs": result.get("outputs") or {},
                 "values": result.get("values") or {},
+                "points": _points(folder),
                 "judged": result.get("judged") or {},
                 "analysis": (job.get("analysis") or {}).get("function", ""),
                 "updates": result.get("updates") or {},
@@ -624,6 +626,23 @@ def full(
                     [[k, _value(run, k, v)] for k, v in sorted(run["outputs"].items())],
                 )
             )
+        if run.get("points"):
+            swept = list((run["points"][0].get("values") or {}).keys())
+            lines += ["", f"{sub}# Sweep points", ""]
+            lines.append(
+                markdown_table(
+                    ["Point", *swept, "Status", "Measured"],
+                    [
+                        [
+                            str(pt.get("point", "")),
+                            *[str((pt.get("values") or {}).get(k, "")) for k in swept],
+                            pt.get("status", ""),
+                            _measured(pt),
+                        ]
+                        for pt in run["points"]
+                    ],
+                )
+            )
         if run.get("values"):
             lines += ["", f"{sub}# Analysis", ""]
             if run.get("analysis"):
@@ -920,6 +939,33 @@ def _outputs_line(run: dict) -> str:
         )[:400]
         or run["message"]
     )
+
+
+def _points(folder: Path) -> list[dict]:
+    """A sweep study's point records (``points.json``), [] for another."""
+    from .sweep import POINTS_FILE
+
+    path = Path(folder) / POINTS_FILE
+    if not path.exists():
+        return []
+    try:
+        data = json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError):
+        return []
+    return data if isinstance(data, list) else []
+
+
+def _measured(point: dict) -> str:
+    """A point's mode frequencies in GHz, or its message when it failed."""
+    if point.get("status") != "done":
+        return str(point.get("message", ""))
+    params = point.get("parameters") or {}
+    freqs = sorted(
+        v
+        for k, v in params.items()
+        if str(k).endswith("_freq") and isinstance(v, (int, float))
+    )
+    return ", ".join(f"{f / 1e9:.5f}" for f in freqs) + (" GHz" if freqs else "")
 
 
 def _with_error(item: Any) -> str:

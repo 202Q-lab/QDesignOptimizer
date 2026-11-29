@@ -348,3 +348,60 @@ def test_the_report_and_the_gui_show_an_analysis(project):
     _, rec = _done(project)
     view = str(_result_view({"result": rec}))
     assert "g = 12.0 ± 0.1 MHz   +1.7% (tol 5%)" in view
+
+
+def test_last_converts_from_the_records_unit():
+    """A value kept in Hz and asked for in GHz is converted, not relabelled."""
+    from qdesignoptimizer.sequencer import analyses
+
+    records = [{"parameters": {"f": 5.16e9}, "units": {"f": "Hz"}}]
+    found = an.run(
+        {
+            "function": "qdesignoptimizer.sequencer.analyses:last",
+            "args": {"parameters": {"f": "GHz"}},
+        },
+        records,
+        {"f": {"unit": "GHz", "error": False, "analysis": True}},
+        ".",
+    )
+    assert found["values"]["f"]["value"] == pytest.approx(5.16)
+    assert analyses.last(records, {"f": "GHz"})["outputs"]["f"]["unit"] == "Hz"
+
+
+def test_a_reanalysis_that_does_not_hold_is_not_read_as_a_result(project):
+    from qdesignoptimizer.sequencer.engine.resolve import outputs_of
+
+    project.add(_task(project), analysis=_fit(scale=12.0))
+    Runner(project).run()
+    folder, _ = _done(project)
+    assert outputs_of(folder, project.words)["g"]["value"] == 12.0
+    project.reanalyse(folder, _fit(fail=True))
+    rec = json.loads((folder / "result.json").read_text("utf-8"))
+    assert rec["analysis_ok"] is False and rec["status"] == "done"
+    assert "g" not in outputs_of(folder, project.words)  # r cannot read it
+    assert project.job is not None
+    kept = yaml.safe_load((folder / "job.yaml").read_text("utf-8"))
+    assert kept["analysis"] == _fit(fail=True)  # readers check against it
+
+
+def test_declarations_are_worked_out_again_when_a_study_starts(project):
+    job_id = project.add(_task(project), analysis=_fit())
+    path = project.queue.folder(job_id) / "job.yaml"
+    raw = yaml.safe_load(path.read_text("utf-8"))
+    raw["analysis"] = {"function": "my_fits:bare"}  # edited after queueing
+    path.write_text(yaml.safe_dump(raw), "utf-8")
+    Runner(project).run()
+    folder, rec = _done(project)
+    assert rec["status"] == "done", rec["message"]
+    assert rec["values"]["n"]["value"] == 1
+    kept = yaml.safe_load((folder / "job.yaml").read_text("utf-8"))
+    assert "n" in kept["declared_outputs"] and "g" not in kept["declared_outputs"]
+
+
+def test_an_exact_requeue_leaves_out_what_the_run_read(project):
+    project.add(_task(project), analysis=_fit())
+    Runner(project).run()
+    folder, _ = _done(project)
+    (folder / "resolved" / "r.json").write_text("{}", "utf-8")
+    again = project.queue.requeue(folder, project.words, exact=True)
+    assert not (project.queue.folder(again) / "r.json").exists()

@@ -25,9 +25,12 @@ for.
   every `add` and `sequence`. The GUI tags the study "by claude"; the
   reason shows on hover and in the study editor.
 - **Never start or stop the runner** unless the person (or the
-  project's `CLAUDE.md`) says you may: `run`
-  solves in Ansys. Queue studies; the person presses Start. A runner
-  already going picks up new studies before its next one.
+  project's `CLAUDE.md`) says you may: `run` solves in Ansys. Queue
+  studies; the person presses Start. A runner already going picks up new
+  studies before its next one. Where you may run it: `run --yes`, in the
+  background (it blocks for as long as the queue takes: hours).
+- **Never start, kill or close Ansys (AEDT) processes**, and never edit
+  files under `out/` or the store (`design_variables*.json`) by hand.
 - **Never touch a study someone is editing.** `write` refuses then
   (exit 1, "being edited by ..."); wait and try again, or ask.
 
@@ -48,6 +51,9 @@ for.
 | Change one file of a queued or held study | `write <id> <file> --from <path>` (or the text on standard input) |
 | Put on hold / queue again | `park <id>` / `unpark <id>` |
 | Check what would stop a queued study (no solve) | `check` |
+| Check every template fills in and builds (no solve) | `check-templates` |
+| Campaigns: list, make one, promote its values a level up | `campaign list` / `campaign new <key> --question "..."` / `campaign promote <key>` (only when the person says) |
+| Stop the runner once the current study (or sweep point) is done | `stop` (only where you may) |
 | Run a completed study again | `requeue <completed folder name>` |
 | Wait for results | `wait <id> [<id> ...] [--timeout S]` |
 | Sequences waiting because the code changed | `decide` (lists them) |
@@ -55,6 +61,12 @@ for.
 
 `write` says afterwards whether the study can still run (exit 2 and the
 problems if not). Fix them before moving on.
+
+**What `add` makes**: `checks: []`, `save: false`, `on_failure: abort` --
+a study that never writes back. For one that does, `write <id>
+job.yaml` with `checks: [converged]` and `save: true`, or queue it from a
+study sequence whose entries say so. `--values` takes several files, so
+name the study before it: `add <study> --values a.json b.json`.
 
 `add` prints the ids last, after whatever building the chip printed.
 `campaign set` refuses a name the store does not have and a value of
@@ -82,6 +94,13 @@ studies instead of finishing on an empty queue.
 - A capacitance study reports in its outputs the capacitances its
   capacitance target entries name, switched on or off (the mutual
   entry and each net's own), read from the matrix.
+- A decay study's MiniStudy (kappa, charge-line T1) is given the mode's
+  **target** frequency (`mode_freq_GHz: "=p['..._freq'] / 1e9"`), not the
+  solved one: its kappa or T1 is at that frequency.
+- **What a converged study writes back** is QDO's proposal for the next
+  iteration (as QDO's own `overwrite_parameters` does), so it differs a
+  little from the values its last iteration simulated (those are in
+  `iterations.json`).
 
 ## Analyses
 
@@ -102,15 +121,54 @@ change).
   `RO1_RF1_g -4.1% ± 3.0% (tol 5%)`); off target does not fail the study.
 - An analysis that does not hold (`ok: false`) fails the study and
   writes nothing back; `retry_with` in the result says how to try again.
+  Nothing applies it for you: `requeue` the study and `write` those
+  settings into the copy's `job.yaml` (once; ask before a second time).
 - The study's records are `iterations.json` (one per iteration: design
-  variables, measured parameters, capacitance matrices). `reanalyse`
-  runs the analysis again on them, keeping the old outputs under
-  `analyses`; the study's status stays its run's.
+  variables, measured parameters and their units, capacitance matrices),
+  a sweep's `points.json`. `reanalyse` runs the analysis again on them,
+  keeping the old outputs under `analyses`; the study's status stays its
+  run's, and if the new analysis does not hold, later studies cannot read
+  its outputs (`r`).
+
+## Sweep studies
+
+A study solved at a list of values: `settings: {sweep: {<variable>:
+[...], ...}}` in its `job.yaml` (or `add <study> --settings '{"sweep":
+{...}}'`, or a sequence entry's settings).
+
+- Lists are stepped together (point i takes entry i of each). An entry
+  may be an `=` expression with units, a whole list
+  `"=linspace(a, b, n)"`; each value is converted to the store's unit of
+  its variable. Give every value its unit (`8100um`): a bare number is
+  refused where the store gives the variable a unit, and a variable the
+  store does not have is refused.
+- A sweep takes **no checks** (`checks: []`, as `add` makes it): its
+  points are not judged, its analysis' outputs are. A sweep with checks
+  is refused.
+- Each point is built from the study's files as queued, with its values
+  on top, so its own `=` values are filled in with them. The project's
+  `solve` must call `optimize_target` once per iteration (the tutorial's
+  and every QDO adapter do): a point's one iteration then only measures.
+- Each point is one solve, one iteration, nothing written back, in
+  `point_NN/` of the study's folder; `points.json` keeps every point's
+  values, status and measured parameters. The study's analysis reads
+  them: `qdesignoptimizer.sequencer.analyses:anticrossing` fits g and
+  the crossing (`var`, `near` the readout's frequency, `output` the
+  name of g); when the crossing is not bracketed it fails and
+  `retry_with` holds the window re-centred.
+- A failed point is marked and the rest run; without an analysis the
+  study then fails. `stop` ends a sweep between points: the study is
+  `stopped` (not failed) and keeps its points; `requeue` it to run it
+  again (every point solves again). The Running section says
+  `point 3/8`; the sweep's own `study.log` has a line per point.
+- An unbracketed anticrossing fails the study; with `on_failure: abort`
+  (the default) that stops the runner. Give a sweep in a queue that
+  should go on `on_failure: continue`.
 
 ## Results of other studies: `r`
 
 Where a value with a unit is set -- a study's `parameter_targets.yaml`
-values (and later sweep lists and loop steps) -- an `=` expression may
+values and sweep lists (later also loop steps) -- an `=` expression may
 read another study's outputs: `r['<name>']['<output>']`, its error
 `err(r[...][...])`, and unit constants (`55*um`, `7*GHz`). `<name>` is a
 needed study's name in its sequence (entries take `name:`, and `needs`
@@ -129,14 +187,25 @@ may list names) or its id.
 - `prop_to` and a MiniStudy's `=` values stay plain numbers: `r` and
   unit names are refused there.
 
+## Study sequences
+
+A study sequence file lists studies in order (`studies:`), with
+`defaults:` for all. Each entry takes `task:` (the study), and
+optionally `name:` (for `r['<name>']` and `needs`), `needs:` (earlier
+entries by number or name; default: every earlier one that writes back),
+`settings:` (a sweep among them), `checks:`, `save:`, `on_failure:`,
+`analysis:`, `simulation_only: true` and `parameter_targets:` (its own
+values; `=` expressions allowed). A sweep entry in a sequence whose
+defaults have `checks: [converged]` must say `checks: []`.
+
 ## Order and dependencies
 
 - A study that uses what another one writes back (`save: true`) lists it
   with `--needs <id>` (repeatable). The runner passes it over until the
   needed study has run successfully, and runs the ones after it
   meanwhile. A study sequence fills this in itself.
-- A need that failed or is missing is a problem the person sees; requeue
-  the failed one (`requeue`) rather than editing `needs` away.
+- A need that failed, was stopped, or is missing is a problem the person
+  sees; requeue that one (`requeue`) rather than editing `needs` away.
 
 ## When the project's code changes
 
@@ -155,9 +224,9 @@ Run `wait <id>` in the background (Bash `run_in_background`): it returns
 when the study has run and prints its status, its folder, the message,
 outputs, the values it wrote back, its checks and its files. You are
 notified when it exits, so you can analyse as soon as the result lands
-instead of polling. Exit codes: 0 done, 1 failed or on hold, 2 unknown
-id, 3 `--timeout` reached. A requeued copy (`<id>_r2`) counts: `wait`
-follows the latest run.
+instead of polling. Exit codes: 0 done, 1 failed, stopped or on hold, 2
+unknown id (1 when several projects are open), 3 `--timeout` reached. A
+requeued copy (`<id>_r2`) counts: `wait` follows the latest run.
 
 ## Reading results
 
@@ -167,7 +236,13 @@ A completed study is `out/completed/<id>_<start time>/`:
   `committed` (what it wrote back to the store), checks;
 - `study.log`, `convergence.png`, the picture of what it simulated;
 - `inputs/` (the files as queued) and `resolved/` (as run, every value
-  filled in).
+  filled in; `resolved/r.json`: what it read of other studies, and from
+  which runs);
+- `iterations.json` (per iteration: design variables, measured
+  parameters, matrices); for a sweep `points.json` and `point_NN/` (each
+  point's own folder, with its `study.log`);
+- an analysis' `values`, `judged` and `retry_with` in `result.json`, and
+  its pictures in the folder.
 
 The store is `design_variables.json`; `design_variables.meta.json` says
 which study wrote each value and when. A campaign's study writes its

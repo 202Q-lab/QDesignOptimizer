@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import json
 import math
 import sys
 from numbers import Real
@@ -45,6 +46,18 @@ ITERATIONS_FILE = "iterations.json"
 
 class AnalysisError(ValueError):
     """An analysis that cannot be named, loaded, declared or run."""
+
+
+def read_records(folder: Path) -> list:
+    """A study's records for its analysis: a sweep's points
+    (``points.json``), else its iterations (``iterations.json``)."""
+    from .sweep import POINTS_FILE
+
+    folder = Path(folder)
+    for name in (POINTS_FILE, ITERATIONS_FILE):
+        if (folder / name).exists():
+            return json.loads((folder / name).read_text("utf-8"))
+    raise AnalysisError(f"{folder.name} has no {ITERATIONS_FILE} to analyse")
 
 
 def spec_problems(analysis: Any) -> list[str]:
@@ -248,12 +261,27 @@ def run(
             "error": error if _number(error) else None,
         }
     folder = Path(folder)
-    pictures = []
+    pictures: list[str] = []
+    notes: list[str] = []
+    # Figures the analysis made (matplotlib), saved into the study's folder.
+    for name, figure in (raw.get("figures") or {}).items():
+        try:
+            figure.savefig(folder / name, dpi=120)
+            pictures.append(str(folder / name))
+        except Exception as exc:  # noqa: BLE001 -- a picture is not the result
+            notes.append(f"no picture {name}: {exc}")
+        finally:
+            try:
+                import matplotlib.pyplot as plt
+
+                plt.close(figure)
+            except Exception:  # noqa: BLE001
+                pass
     for picture in raw.get("pictures") or []:
         path = Path(picture)
         pictures.append(str(path if path.is_absolute() else folder / path))
     ok = bool(raw.get("ok", True)) and not problems
-    message = str(raw.get("message") or "")
+    message = "; ".join([str(raw.get("message") or ""), *notes]).strip("; ")
     if problems:
         message = "; ".join([*problems, *([message] if message else [])])
     retry = raw.get("retry_with")

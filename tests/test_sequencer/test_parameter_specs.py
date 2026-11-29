@@ -88,7 +88,7 @@ def test_bad_specs_are_problems(tiny):
     job_id = project.add("X.freq")
     problems = " | ".join(project.problems(job_id))
     assert "resonator_y_freq is not a parameter target" in problems
-    assert "'um' does not fit its kind (Hz)" in problems
+    assert "unit 'um': QDO keeps this parameter in Hz" in problems
     assert "resonator_x_kappa: tolerance" in problems
     assert "unknown key(s) ['colour']" in problems
 
@@ -105,6 +105,20 @@ def test_a_free_form_parameter_takes_its_unit_from_the_spec(tiny):
     specs = project.backend.parameter_specs()
     assert parameter_unit("RO1_RF1_g", specs) == "Hz"
     assert parameter_unit("RO1_RF1_g", {}) is None
+
+
+def test_a_spec_cannot_rescale_a_qdo_kind(tiny):
+    """QDO keeps frequencies in Hz: "MHz" would put every number 1e6 off."""
+    qdo_project, project = tiny
+    qdo_project.parameter_specs = lambda: {"resonator_x_freq": {"unit": "MHz"}}
+    job_id = project.add("X.freq")
+    assert "QDO keeps this parameter in Hz" in " ".join(project.problems(job_id))
+    assert (
+        parameter_unit("resonator_x_freq", {"resonator_x_freq": {"unit": "MHz"}})
+        == "Hz"
+    )
+    qdo_project.parameter_specs = lambda: {"resonator_x_freq": {"unit": "Hz"}}
+    assert project.problems(job_id) == []
 
 
 def test_kinds_fix_units():

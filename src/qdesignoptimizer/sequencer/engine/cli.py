@@ -5,6 +5,9 @@
     python -m qdesignoptimizer.sequencer <sequencer.py> add <study> [--settings JSON] [--campaign KEY]
         [--needs ID ...] (studies that must have run successfully first)
         [--by NAME] [--why TEXT] (who queues it and why; the GUI shows both)
+        [--hold] (on hold, to fill in first) [--simulation-only] (every target off)
+        [--analysis FILE] (an analysis of its results: function, args)
+        [--values FILE ...] (its own design values; one study per file)
     python -m qdesignoptimizer.sequencer <sequencer.py> sequence <file.yaml or key> [--campaign KEY]
         [--by NAME] [--why TEXT]
     python -m qdesignoptimizer.sequencer <sequencer.py> decide [<sNN> continue|restart]
@@ -12,13 +15,17 @@
         for this; without arguments, lists those that wait)
     python -m qdesignoptimizer.sequencer <sequencer.py> wait <id> [<id> ...] [--timeout S]
         (until each has run; prints its result and folder. Exit 0 all done,
-        1 one failed or is on hold, 2 one is unknown, 3 timed out)
+        1 one failed, was stopped or is on hold, 2 one is unknown, 3 timed out)
+    python -m qdesignoptimizer.sequencer <sequencer.py> reanalyse <id or folder> [--analysis FILE]
+        (a completed study's analysis again, without solving)
+    python -m qdesignoptimizer.sequencer <sequencer.py> report [<id> ...] [--show brief|full|table|tsv]
     python -m qdesignoptimizer.sequencer <sequencer.py> campaign list
     python -m qdesignoptimizer.sequencer <sequencer.py> campaign new <key> [--question TEXT] [--shared]
     python -m qdesignoptimizer.sequencer <sequencer.py> campaign promote <key> [<name> ...]
+    python -m qdesignoptimizer.sequencer <sequencer.py> campaign set [<key>] NAME=VALUE ... --why TEXT
     python -m qdesignoptimizer.sequencer <sequencer.py> check
     python -m qdesignoptimizer.sequencer <sequencer.py> check-templates
-    python -m qdesignoptimizer.sequencer <sequencer.py> run --yes
+    python -m qdesignoptimizer.sequencer <sequencer.py> run --yes [--keep]
     python -m qdesignoptimizer.sequencer <sequencer.py> stop
     python -m qdesignoptimizer.sequencer <sequencer.py> requeue <completed folder name>
     python -m qdesignoptimizer.sequencer <sequencer.py> park <id>     (on hold; unpark <id> queues it)

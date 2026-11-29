@@ -15,6 +15,7 @@ from the GUI.
 from __future__ import annotations
 
 import json
+import math
 import os
 import tempfile
 import threading
@@ -84,6 +85,9 @@ QUEUED, RUNNING, DONE, FAILED = "queued", "running", "done", "failed"
 #: Written just before the store is written back, so a runner that dies
 #: there leaves a record the next one can settle against the store.
 COMMITTING = "committing"
+#: A sweep study stopped between its points (``stop``): it keeps the
+#: points it finished, is not a failure, and does not satisfy ``needs``.
+STUDY_STOPPED = "stopped"
 #: Runner statuses.
 IDLE, BUSY, FINISHED, STOPPED, ABORTED, ERROR = (
     "idle",
@@ -93,6 +97,18 @@ IDLE, BUSY, FINISHED, STOPPED, ABORTED, ERROR = (
     "aborted",
     "error",
 )
+
+
+def finite(data: Any) -> Any:
+    """``data`` with NaN and infinities as None, so the JSON is valid for
+    every reader (a browser's ``JSON.parse`` refuses a bare ``NaN``)."""
+    if isinstance(data, float) and not math.isfinite(data):
+        return None
+    if isinstance(data, dict):
+        return {k: finite(v) for k, v in data.items()}
+    if isinstance(data, (list, tuple)):
+        return [finite(v) for v in data]
+    return data
 
 
 def now() -> str:

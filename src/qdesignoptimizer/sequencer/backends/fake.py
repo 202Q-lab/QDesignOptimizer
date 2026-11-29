@@ -35,6 +35,7 @@ from ..engine.analysis import (
     analyse_folder,
     declare,
     parse_tolerance,
+    read_records,
     store_units,
 )
 from ..engine.backend import (
@@ -51,6 +52,7 @@ from ..engine.backend import (
 from ..engine.job import dump_yaml
 from ..engine.resolve import fill
 from ..engine.sequence import load_sequence_dir
+from ..engine.sweep import points as sweep_points
 from ._store import (
     SwitchableStore,
     read_json,
@@ -62,7 +64,7 @@ from ._store import (
 
 TASK_FILE, VARIABLES = "task.yaml", "design_variables.json"
 PARAMS = "parameter_targets.yaml"
-_TASK_KEYS = {"value", "fail", "converged", "step"}
+_TASK_KEYS = {"value", "fail", "converged", "step", "anticrossing", "fail_above"}
 
 
 class FakeBackend(SwitchableStore):
@@ -256,8 +258,31 @@ class FakeBackend(SwitchableStore):
         if data.get("fail"):
             raise RuntimeError(f"{job.task} failed as asked")
         variables = json.loads((Path(folder) / VARIABLES).read_text(encoding="utf-8"))
+        if data.get("fail_above"):
+            # A sweep point past a value fails (tests).
+            from ..engine.units import parse_quantity
+
+            name, limit = data["fail_above"]
+            if parse_quantity(variables[name])[0] > float(limit):
+                raise RuntimeError(f"{name} {variables[name]} is past {limit}")
         value = float(data.get("value", 1.0))
         key = f"{job.subject}_value"
+        parameters = {"value": value, key: value}
+        toy = data.get("anticrossing")
+        if toy:
+            # Two modes through an anticrossing, and a spurious one: the
+            # readout at f0, the filter falling with the swept variable.
+            from ..engine.units import parse_quantity
+
+            x = parse_quantity(variables[toy["var"]])[0]
+            detuning = -float(toy["slope"]) * (x - float(toy["Lc"]))
+            half = (detuning**2 / 4 + float(toy["g"]) ** 2) ** 0.5
+            mid = float(toy["f0"]) + detuning / 2
+            parameters.update(
+                lower_freq=mid - half,
+                upper_freq=mid + half,
+                spurious_freq=float(toy.get("spur", 4.87e9)),
+            )
         # One record per iteration (one here), for analyses.
         (Path(folder) / ITERATIONS_FILE).write_text(
             json.dumps(
@@ -265,7 +290,10 @@ class FakeBackend(SwitchableStore):
                     {
                         "iteration": 1,
                         "design_variables": variables,
-                        "parameters": {"value": value, key: value},
+                        "parameters": parameters,
+                        "units": {
+                            k: ("Hz" if k.endswith("_freq") else "") for k in parameters
+                        },
                         **({"points": data["points"]} if "points" in data else {}),
                     }
                 ],
@@ -295,13 +323,32 @@ class FakeBackend(SwitchableStore):
             for k, x in own.items()
             if isinstance(x, str) and x.startswith("=")
         ]
-        if not found:
-            return {}
+        if not found and not job.settings.get("sweep"):
+            return {}  # nothing to check: the store is not read
         return {
             "expressions": found,
             "p_units": units,
             "v_units": store_units(self.store_values(job.campaign or None)),
         }
+
+    @uses_job_store
+    def sweep_points(self, folder: Path, job) -> list[dict[str, str]]:
+        """A started sweep study's points (``engine/sweep.py``)."""
+        params_path = Path(folder) / PARAMS
+        params = (
+            yaml.safe_load(params_path.read_text("utf-8")) or {}
+            if params_path.exists()
+            else dict(self.params)
+        )
+        variables = json.loads((Path(folder) / VARIABLES).read_text("utf-8"))
+        return sweep_points(
+            job.settings["sweep"],
+            params,
+            variables,
+            getattr(job, "results", {}) or {},
+            {k: (v or {}).get("unit") for k, v in self.specs.items()},
+            getattr(job, "result_sources", {}) or {},
+        )
 
     def parameter_targets(self) -> dict[str, Any]:
         return dict(self.params)
@@ -325,7 +372,7 @@ class FakeBackend(SwitchableStore):
     def analyse(self, folder: Path, job) -> dict[str, Any]:
         """Run the study's analysis on its ``iterations.json``, judged
         against the parameter targets with their specs' tolerances."""
-        records = json.loads((Path(folder) / ITERATIONS_FILE).read_text("utf-8"))
+        records = read_records(Path(folder))
         params_path = Path(folder) / PARAMS
         params = (
             yaml.safe_load(params_path.read_text("utf-8")) or {}

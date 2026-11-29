@@ -22,7 +22,7 @@ into a queue:
   with their convergence plot, and lets you add, reorder, edit and
   requeue studies.
 
-This folder holds two things:
+This folder holds four things:
 
 | Folder | Ansys? | What it is |
 | --- | --- | --- |
@@ -483,6 +483,29 @@ With several projects open in the GUI, give the agent the same set
 Connecting another project keeps that order: the new project's studies
 come after it.
 
+## Sweeps, analyses and results of other studies
+
+Beyond one study tuning its targets, a study can
+
+- be a **sweep**: `settings: {sweep: {<variable>: [...]}}` solves it at
+  each value (lists stepped together, each value with its unit), one
+  point per `point_NN/` folder, nothing written back;
+- have an **analysis**: a function that turns its results (its
+  iterations, or a sweep's points) into named outputs with units, judged
+  against the parameter target of the same name with its tolerance --
+  `qdesignoptimizer.sequencer.analyses:anticrossing` fits the coupling g
+  and the crossing of two modes swept through each other;
+- **read another study's results** in its parameter targets and sweep
+  lists, `r['<study>']['<output>']`, with units tracked: a goal set
+  relative to what was measured, e.g. a capacitance
+  `"=r['q3d']['C'] * p['g'] / r['sweep']['g']"`.
+
+Each parameter target can have a tolerance and a unit beside its value
+(`PARAM_SPECS` in `parameter_targets.py`). Commands that go with these:
+`add --analysis / --values / --simulation-only`, `reanalyse`,
+`campaign set NAME=VALUE --why`, `run --keep`. The details, for people
+and agents alike: `python -m qdesignoptimizer.sequencer guide`.
+
 ## Where things are kept
 
 - The queue, the studies on hold and the results: `<project>/out/` (`queue/`, `hold/`, `completed/`; git-ignored).
@@ -508,8 +531,10 @@ come after it.
   store, so they never drop each other's values. A hand edit of the
   store in a text editor is not covered, and a value a study tunes
   overwrites a hand edit of the same value.
-- Template `=` expressions drop units without converting them: keep the
-  variables that one expression combines in one unit.
+- A MiniStudy's `=` expressions and `prop_to` drop units without
+  converting them: keep the variables that one expression combines in
+  one unit. (A study's `parameter_targets.yaml` values and sweep lists
+  track and convert units: see below.)
 - Capacitance targets are matched to studies by qiskit-metal's
   conductor names (`<part>_<component>`). Without the built design, a
   component whose name ends another's can be mistaken for it (QDO then

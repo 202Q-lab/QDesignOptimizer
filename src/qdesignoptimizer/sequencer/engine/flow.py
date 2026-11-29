@@ -704,7 +704,8 @@ def _arrow_label(variables: list[str], sep: str) -> str:
 
 
 def _failed(node: dict) -> bool:
-    return node.get("status") not in ("", "done")
+    # A sweep stopped between its points is not a failure.
+    return node.get("status") not in ("", "done", "stopped")
 
 
 def _escape(text: str) -> str:

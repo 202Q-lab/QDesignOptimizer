@@ -422,7 +422,10 @@ def runner_banner(snap: dict) -> Any:
         parts.append(f"  -- now on {runner['current']}")
     if runner.get("stop_requested"):
         parts.append("  -- stop requested")
-    if runner.get("message"):
+    if runner.get("message") and (
+        runner.get("alive") or status in ("error", "aborted")
+    ):
+        # A finished runner's last "waiting for ..." is history, not news.
         parts.append(f"  ({runner['message']})")
     if not runner.get("alive") and runner.get("finished"):
         parts.append(html.Span(f"  ended {runner['finished']}", className="qs-muted"))
@@ -1164,13 +1167,18 @@ def details(data: dict | None, words: dict, editing: bool = False) -> Any:
 
 
 def _setting_names(job: dict, keys) -> list[str]:
-    return list(keys or []) + sorted(
-        k for k in (job.get("settings") or {}) if k not in (keys or [])
-    )
+    # "sweep" is the engine's own setting: any study can be made one.
+    keys = [*(keys or []), *([] if "sweep" in (keys or []) else ["sweep"])]
+    return list(keys) + sorted(k for k in (job.get("settings") or {}) if k not in keys)
 
 
 def _setting_text(value) -> str:
-    return "" if value is None else str(value)
+    """A setting as YAML that reads back the same (a list or mapping in
+    flow style; text such as "on" quoted, not read back as true)."""
+    if value is None:
+        return ""
+    text = yaml.safe_dump(value, default_flow_style=True, width=10**6).strip()
+    return text[: -len("...")].strip() if text.endswith("...") else text
 
 
 def _mode_bar(data: dict, editing: bool) -> Any:
@@ -1256,9 +1264,32 @@ def _job_form(job: dict, keys=(), campaigns=None, disabled: bool = False) -> Any
         )
         for name in _setting_names(job, keys)
     ]
+    extra = []
+    if job.get("analysis"):
+        analysis = job["analysis"]
+        declared = job.get("declared_outputs") or {}
+        extra.append(
+            html.Div(
+                className="qs-field",
+                children=[
+                    html.Label("analysis (edit it in job.yaml)"),
+                    html.Pre(
+                        f"{analysis.get('function', '')}  {analysis.get('args') or {}}\n"
+                        + "\n".join(
+                            f"  {name}: {spec.get('unit') or ('flag' if spec.get('unit') is None else 'no unit')}"
+                            + (" ± error" if spec.get("error") else "")
+                            for name, spec in sorted(declared.items())
+                            if spec.get("analysis")
+                        ),
+                        className="qs-pre",
+                    ),
+                ],
+            )
+        )
     return html.Div(
         [
             html.Div([html.B("How it is solved"), *rows], className="qs-form"),
+            *extra,
             html.Div(
                 className="qs-bar",
                 children=[
@@ -1338,6 +1369,54 @@ def _job_form(job: dict, keys=(), campaigns=None, disabled: bool = False) -> Any
     )
 
 
+def _points_table(points: list) -> Any:
+    """A sweep's points: the swept values, the status, the modes measured."""
+    swept = list((points[0].get("values") or {}).keys())
+    rows = []
+    for pt in points:
+        params = pt.get("parameters") or {}
+        freqs = sorted(
+            v
+            for k, v in params.items()
+            if str(k).endswith("_freq") and isinstance(v, (int, float))
+        )
+        measured = (
+            ", ".join(f"{f / 1e9:.5f}" for f in freqs) + " GHz"
+            if freqs and pt.get("status") == "done"
+            else str(pt.get("message") or "")
+        )
+        rows.append(
+            html.Tr(
+                [
+                    html.Td(str(pt.get("point", ""))),
+                    *[html.Td(str((pt.get("values") or {}).get(k, ""))) for k in swept],
+                    html.Td(pt.get("status", "")),
+                    html.Td(measured),
+                ]
+            )
+        )
+    return html.Div(
+        className="qs-field",
+        children=[
+            html.Label(f"sweep points ({len(points)})"),
+            html.Table(
+                [
+                    html.Tr(
+                        [
+                            html.Th("point"),
+                            *[html.Th(k) for k in swept],
+                            html.Th("status"),
+                            html.Th("measured"),
+                        ]
+                    ),
+                    *rows,
+                ],
+                className="qs-table",
+            ),
+        ],
+    )
+
+
 def _result_view(data: dict) -> Any:
     res = data.get("result") or {}
     lines = [
@@ -1350,6 +1429,29 @@ def _result_view(data: dict) -> Any:
             className="qs-muted",
         ),
     ]
+    if data.get("points"):
+        lines.append(_points_table(data["points"]))
+    analysis = (data.get("job") or {}).get("analysis") or {}
+    if analysis:
+        lines.append(
+            html.Div(
+                className="qs-bar",
+                children=[
+                    html.Span(
+                        f"analysis {analysis.get('function', '')} "
+                        f"{analysis.get('args') or ''}",
+                        className="qs-muted",
+                    ),
+                    html.Button(
+                        "Reanalyse",
+                        id="btn-reanalyse",
+                        className="qs-btn qs-btn-small",
+                        title="run its analysis again on its records, without "
+                        "solving (the old outputs are kept in result.json)",
+                    ),
+                ],
+            )
+        )
     if res.get("values"):
         judged = res.get("judged") or {}
         rows = []

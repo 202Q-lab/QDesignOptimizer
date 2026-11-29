@@ -1099,7 +1099,7 @@ class QDOBackend(SwitchableStore):
         try:
             study = self._load_study(
                 texts[MINISTUDY],
-                {**self.project.parameter_targets(), **(params or {})},
+                {**self.project.parameter_targets(), **_plain(params or {})},
                 {**self.store_values(), **variables},
             )
             if not hasattr(study, "qiskit_component_names"):
@@ -1515,7 +1515,7 @@ class QDOBackend(SwitchableStore):
         from ..engine import analysis as an
 
         folder = Path(folder)
-        records = json.loads((folder / an.ITERATIONS_FILE).read_text("utf-8"))
+        records = an.read_records(folder)
         params = yaml.safe_load((folder / PARAMS).read_text("utf-8")) or {}
         specs = self.parameter_specs()
         tolerances = {
@@ -1550,8 +1550,8 @@ class QDOBackend(SwitchableStore):
             for k, x in params.items()
             if isinstance(x, str) and x.startswith("=")
         ]
-        if not found:
-            return {}
+        if not found and not job.settings.get("sweep"):
+            return {}  # nothing to check: the store is not read
         specs = self.parameter_specs()
         base = {**self.project.parameter_targets(), **params}
         variables = {
@@ -1566,6 +1566,24 @@ class QDOBackend(SwitchableStore):
             "p_units": {k: parameter_unit(k, specs) for k in base},
             "v_units": store_units(variables),
         }
+
+    def sweep_points(self, folder: Path, job) -> list[dict[str, str]]:
+        """A started sweep study's points, from its resolved files: each
+        value in its variable's unit in the store (``engine/sweep.py``)."""
+        from ..engine import sweep as sw
+
+        folder = Path(folder)
+        specs = self.parameter_specs()
+        params = yaml.safe_load((folder / PARAMS).read_text("utf-8")) or {}
+        variables = json.loads((folder / VARIABLES).read_text("utf-8"))
+        return sw.points(
+            job.settings[sw.SETTING],
+            params,
+            variables,
+            getattr(job, "results", {}) or {},
+            {k: parameter_unit(k, specs) for k in params},
+            getattr(job, "result_sources", {}) or {},
+        )
 
     def parameter_specs(self) -> dict[str, dict]:
         """The project's parameter specs (its optional
@@ -1662,7 +1680,9 @@ class QDOBackend(SwitchableStore):
             yaml.safe_load((folder / MINISTUDY).read_text("utf-8")),
             {
                 **self.project.parameter_targets(),
-                **self._partial(folder / PARAMS, ignored, json_file=False),
+                # A "=" target not yet filled in (a queued study's) stands
+                # at the project's value until the study starts.
+                **_plain(self._partial(folder / PARAMS, ignored, json_file=False)),
             },
             {
                 **self.store_values(),
@@ -1859,7 +1879,6 @@ class QDOBackend(SwitchableStore):
             return CheckResult(True, "checked every iteration")
         return CheckResult(False, f"no check named {name!r}")
 
-    @uses_job_store
     # -- reports (engine.report) -------------------------------------------
 
     def report_targets(self, folder: Path) -> list[dict]:
@@ -2304,11 +2323,14 @@ def kind_unit(parameter: str) -> str | None:
 
 
 def parameter_unit(parameter: str, specs: dict | None) -> str | None:
-    """A parameter's unit: its spec's, else its kind's, else None."""
+    """A parameter's unit: its kind's when QDO fixes one (QDO keeps every
+    frequency in Hz, every capacitance in fF: a spec cannot change the
+    unit the numbers are in), else its spec's, else None."""
+    implied = kind_unit(parameter)
+    if implied is not None:
+        return implied
     spec = (specs or {}).get(parameter) or {}
-    if spec.get("unit") is not None:
-        return str(spec["unit"])
-    return kind_unit(parameter)
+    return str(spec["unit"]) if spec.get("unit") is not None else None
 
 
 def spec_tolerance(specs: dict | None, parameter: str):
@@ -2377,12 +2399,17 @@ def spec_problems(specs: dict, known_params) -> list[str]:
                 problems.append(f"{where}: {bad}")
                 continue
             implied = kind_unit(name)
-            if implied is not None and not units.parse_unit(
-                spec["unit"]
-            ).same_dimension(units.parse_unit(implied)):
+            given = units.parse_unit(spec["unit"])
+            expected = units.parse_unit(implied) if implied is not None else None
+            if expected is not None and not (
+                given.same_dimension(expected)
+                and abs(given.scale / expected.scale - 1) < 1e-12
+            ):
+                # QDO keeps the numbers in the kind's unit: another unit,
+                # even of the same dimension (MHz for Hz), would scale them.
                 problems.append(
-                    f"{where}: unit {spec['unit']!r} does not fit its kind "
-                    f"({implied or 'dimensionless'})"
+                    f"{where}: unit {spec['unit']!r}: QDO keeps this parameter "
+                    f"in {implied or 'no unit'}; give that or leave unit out"
                 )
     return problems
 
@@ -2596,6 +2623,7 @@ def _write_iterations(folder: Path, results: list, entries) -> None:
     target entries name), its capacitance matrices -- for analyses and
     ``reanalyse``. Never fails the study."""
     from ..engine.analysis import ITERATIONS_FILE
+    from ..engine.state import finite as st_finite
 
     records = []
     for n, item in enumerate(results or [], 1):
@@ -2612,6 +2640,10 @@ def _write_iterations(folder: Path, results: list, entries) -> None:
                     "iteration": n,
                     "design_variables": dict(item.get("design_variables") or {}),
                     "parameters": parameters,
+                    # The units the numbers are in: QDO's, by kind.
+                    "units": {
+                        k: kind_unit(k) for k in parameters if kind_unit(k) is not None
+                    },
                     "capacitance_matrices": [
                         m.to_dict() if hasattr(m, "to_dict") else m
                         for m in item.get("capacitance_matrix") or []
@@ -2622,7 +2654,11 @@ def _write_iterations(folder: Path, results: list, entries) -> None:
             log.warning("iteration %s: no record", n, exc_info=True)
     try:
         (Path(folder) / ITERATIONS_FILE).write_text(
-            json.dumps(records, indent=2, default=_jsonable), encoding="utf-8"
+            json.dumps(
+                st_finite(json.loads(json.dumps(records, default=_jsonable))),
+                indent=2,
+            ),
+            encoding="utf-8",
         )
     except Exception:  # noqa: BLE001
         log.warning("%s: no %s", Path(folder).name, ITERATIONS_FILE, exc_info=True)
@@ -2657,7 +2693,8 @@ def _named_capacitances(entries, results) -> dict[str, float]:
                 pairs += [tuple(nets), (nets[0], nets[0]), (nets[1], nets[1])]
     out: dict[str, float] = {}
     for a, b in pairs:
-        for matrix in matrices:
+        # The last capacitance study that has the pair, as QDO takes it.
+        for matrix in reversed(matrices):
             try:
                 value = float(matrix.loc[a, b])
             except Exception:  # noqa: BLE001 -- not in this matrix
@@ -2722,6 +2759,16 @@ def _returns_one_target(fn) -> bool:
         else getattr(annotation, "__name__", str(annotation))
     )
     return str(text).split(".")[-1] == "OptTarget"
+
+
+def _plain(params: dict) -> dict:
+    """Parameter targets without the ``=`` expressions still to be filled
+    in when the study starts."""
+    return {
+        k: v
+        for k, v in params.items()
+        if not (isinstance(v, str) and v.startswith("="))
+    }
 
 
 def study_local_param(name: str, ministudy) -> bool:

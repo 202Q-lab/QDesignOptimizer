@@ -49,7 +49,15 @@ def results_for(project, job) -> tuple[dict, dict]:
                     except (OSError, ValueError):
                         variables = {}
                     break
-        sources[name] = {"run": run.name, "design_variables": variables}
+        try:
+            swept = sorted(load_job(run, project.words).settings.get("sweep") or {})
+        except Exception:  # noqa: BLE001
+            swept = []
+        sources[name] = {
+            "run": run.name,
+            "design_variables": variables,
+            "swept": swept,
+        }
     return results, sources
 
 
@@ -62,11 +70,15 @@ def outputs_of(run: Path, words) -> dict[str, dict]:
         declared = load_job(run, words).declared_outputs
     except Exception:  # noqa: BLE001 -- a run from before declarations
         declared = {}
-    values = dict(record.get("values") or {})
+    # An analysis that did not hold (a reanalysis, say) is not a result.
+    values = dict(record.get("values") or {}) if record.get("analysis_ok", True) else {}
     outputs = record.get("outputs") or {}
+    held = record.get("analysis_ok", True)
     for name, spec in declared.items():
         if name in values or name not in outputs:
             continue
+        if spec.get("analysis") and not held:
+            continue  # the analysis' own outputs, from a run that did not hold
         values[name] = {
             "value": outputs[name],
             "unit": spec.get("unit", ""),
@@ -119,10 +131,16 @@ def same_values(expression: Expression, sources: dict, swept=()) -> None:
     base = (sources.get(first) or {}).get("design_variables") or {}
     for other in rest:
         values = (sources.get(other) or {}).get("design_variables") or {}
+        # A sweep's own variables differ by point: not compared.
+        skip = (
+            set(swept)
+            | set((sources.get(first) or {}).get("swept") or [])
+            | set((sources.get(other) or {}).get("swept") or [])
+        )
         differ = sorted(
             k
             for k in set(base) & set(values)
-            if k not in swept and str(base[k]) != str(values[k])
+            if k not in skip and str(base[k]) != str(values[k])
         )
         if differ:
             shown = ", ".join(f"{k}: {base[k]} / {values[k]}" for k in differ[:5])

@@ -14,6 +14,7 @@ adapter's code. ``add_sequence`` queues every study of one.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from dataclasses import replace
@@ -27,6 +28,7 @@ from . import state as st
 from .backend import Backend, SequenceSpec
 from .job import (
     CUSTOM,
+    JOB_FILE,
     Job,
     JobError,
     completed_name,
@@ -45,6 +47,11 @@ from .sequence import (
     load_sequence_dir,
     save_sequence,
 )
+from .sweep import SETTING as SWEEP
+from .sweep import count as sweep_count
+from .sweep import expressions as sweep_expressions
+from .sweep import point_dir
+from .sweep import problems as sweep_problems
 
 #: ``check_templates``' entry for problems of the templates
 #: themselves, which belong to no one study.
@@ -297,6 +304,8 @@ class Project:
         runs = self.runs_of(need)
         if any(st.result_of(p).get("status") == st.DONE for p in runs):
             return "done"
+        if runs and st.result_of(runs[-1]).get("status") == st.STUDY_STOPPED:
+            return "stopped"
         return "failed" if runs else "missing"
 
     def runs_of(self, job_id: str) -> list[Path]:
@@ -354,12 +363,18 @@ class Project:
                 return [f"needs {need}, which is not queued, on hold or completed"]
             if where == "failed":
                 return [f"needs {need}, whose runs failed; requeue it"]
+            if where == "stopped":
+                return [
+                    f"needs {need}, which was stopped between its points; "
+                    "requeue it to run it again"
+                ]
         catalog = self.backend.catalog()
         problems = []
         if catalog.task(job.task) is None and not is_custom(job.task):
             problems.append(f"unknown {self.words.task} {job.task!r}")
             return problems
-        bad = sorted(set(job.settings) - set(self.backend.settings_keys()))
+        # "sweep" is the engine's own setting: every backend's studies take it.
+        bad = sorted(set(job.settings) - set(self.backend.settings_keys()) - {SWEEP})
         if bad:
             problems.append(
                 f"unknown setting(s) {bad}; allowed: "
@@ -372,6 +387,18 @@ class Project:
                     f"this project's backend keeps no campaign stores; "
                     f"campaign {job.campaign!r} cannot be used"
                 )
+            if problems:
+                return problems
+        if job.settings.get(SWEEP) is not None:
+            problems.extend(sweep_problems(job.settings[SWEEP]))
+            if job.checks:
+                # A sweep's points only measure: nothing is there to judge.
+                problems.append(
+                    f"a sweep is not judged: set checks: [] (it has "
+                    f"{list(job.checks)}); judge its analysis' outputs instead"
+                )
+            if not problems:
+                problems.extend(self._sweep_store_problems(folder, job))
             if problems:
                 return problems
         known_checks = set(self.backend.check_names())
@@ -387,6 +414,50 @@ class Project:
             problems.extend(self._expression_problems(folder, job))
         return problems
 
+    def _sweep_store_problems(self, folder: Path, job: Job) -> list[str]:
+        """A sweep's variables against the store the study runs with:
+        each must be one of its design variables (a misspelt name would
+        add a new one and solve the same chip N times), and a bare number
+        is refused where the store gives the variable a unit (``8100``
+        against ``8.2 mm`` would be 8100 mm)."""
+        from . import units
+
+        try:
+            store = dict(self.store_values(job.campaign))
+        except Exception:  # noqa: BLE001 -- the backend's own check says so
+            return []
+        name = getattr(self.backend, "values_file", None)
+        if name and (folder / name).is_file():
+            try:
+                store.update(json.loads((folder / name).read_text("utf-8")))
+            except (OSError, ValueError):
+                pass
+        problems = []
+        for var, entry in job.settings[SWEEP].items():
+            if var not in store:
+                problems.append(
+                    f"sweep: {var} is not a design variable of the store "
+                    f"this study runs with"
+                )
+                continue
+            try:
+                _, unit = units.parse_quantity(store[var])
+            except units.UnitError:
+                continue
+            if unit.dimensionless or not isinstance(entry, list):
+                continue
+            bare = [
+                x
+                for x in entry
+                if isinstance(x, (int, float)) and not isinstance(x, bool)
+            ]
+            if bare:
+                problems.append(
+                    f"sweep: {var}: {bare[0]} has no unit, and the store gives "
+                    f"{var} in {unit.name}: write {bare[0]}{unit.name}"
+                )
+        return problems
+
     def _expression_problems(self, folder: Path, job: Job) -> list[str]:
         """The study's expressions with units, checked before anything
         runs: each ``r[...]`` one of a needed study's declared outputs,
@@ -397,8 +468,13 @@ class Project:
         hook = getattr(self.backend, "unit_expressions", None)
         if hook is None:
             return []
-        found = hook(folder, job) or {}
-        if not found.get("expressions"):
+        found = dict(hook(folder, job) or {})
+        found["expressions"] = list(found.get("expressions") or [])
+        if job.settings.get(SWEEP):
+            found["expressions"] += sweep_expressions(
+                job.settings[SWEEP], found.get("v_units") or {}
+            )
+        if not found["expressions"]:
             return []
         r_units = declared_units(self, job)
         problems = []
@@ -437,6 +513,19 @@ class Project:
                 job_id, _LONGEST_STAMP
             )
             longest = max(files, key=len)
+            try:
+                swept = load_job(self.queue.folder(job_id), self.words).settings.get(
+                    SWEEP
+                )
+                if swept:
+                    # Each point solves in point_NN/ of the study's folder.
+                    try:
+                        points = sweep_count(swept)
+                    except Exception:  # noqa: BLE001
+                        points = 99
+                    longest = f"{point_dir(max(points, 99))}/{longest}"
+            except Exception:  # noqa: BLE001
+                pass
             length = len(str(folder / longest))
         except Exception:  # noqa: BLE001 -- a warning never breaks a study
             return []
@@ -596,9 +685,7 @@ class Project:
             ) from exc
         files = self._own_files(files, simulation_only, values, parameter_targets)
         merged = {**self.backend.default_settings(task), **(settings or {})}
-        declared = (
-            self._declared(task, analysis, merged, campaign, files) if analysis else {}
-        )
+        declared = self._declared(task, analysis, merged, campaign, files)
         job_id = queue.new_id(task)
         job = Job(
             id=job_id,
@@ -620,6 +707,26 @@ class Project:
         )
         queue.add(job, files, self.words)
         return job_id
+
+    def redeclare(self, folder: Path, job: Job) -> Job:
+        """``job`` with its declared outputs worked out again from the
+        files in ``folder`` (its targets or analysis may have been edited
+        since it was queued), written back to its ``job.yaml`` when they
+        changed. Returns the job as it now is."""
+        files = {
+            f.name: (Path(folder) / f.name).read_text("utf-8")
+            for f in self.backend.files()
+            if (Path(folder) / f.name).is_file()
+        }
+        declared = self._declared(
+            job.task, job.analysis or None, job.settings, job.campaign, files
+        )
+        if declared != job.declared_outputs:
+            job = replace(job, declared_outputs=declared)
+            (Path(folder) / JOB_FILE).write_text(
+                dump_yaml(job.to_raw(self.words)), encoding="utf-8"
+            )
+        return job
 
     def _own_files(
         self,
@@ -677,12 +784,15 @@ class Project:
         """
         from .analysis import spec_problems
 
-        problems = spec_problems(analysis)
-        if problems:
-            raise QueueError("; ".join(problems))
+        if analysis:
+            problems = spec_problems(analysis)
+            if problems:
+                raise QueueError("; ".join(problems))
         declare = getattr(self.backend, "declared_outputs", None)
         if declare is None:
-            raise QueueError(f"this backend runs no analyses ({task})")
+            if analysis:
+                raise QueueError(f"this backend runs no analyses ({task})")
+            return {}
         try:
             return dict(
                 declare(
@@ -732,11 +842,18 @@ class Project:
                 "analysis": record.get("analysis") or {},
                 **{
                     k: record.get(k)
-                    for k in ("values", "judged", "retry_with", "message")
+                    for k in (
+                        "values",
+                        "judged",
+                        "retry_with",
+                        "message",
+                        "analysis_ok",
+                    )
                 },
             }
         )
         record["analysis"] = dict(job.analysis)
+        record["analysis_ok"] = bool(analysed.get("ok"))
         record["values"] = dict(analysed.get("values") or {})
         record["judged"] = dict(analysed.get("judged") or {})
         record["retry_with"] = analysed.get("retry_with")
@@ -749,6 +866,11 @@ class Project:
         state = "" if analysed.get("ok") else "failed: "
         record["message"] = f"reanalysed {state}{analysed.get('message', '')}".rstrip()
         st.write_json(completed / st.RESULT_FILE, record, 30.0)
+        if analysis:
+            # Readers of its results (r) check against this declaration.
+            (completed / JOB_FILE).write_text(
+                dump_yaml(job.to_raw(self.words)), encoding="utf-8"
+            )
         return analysed
 
     def add_blank(self, study: str = "", hold: bool = True, campaign: str = "") -> str:
@@ -874,11 +996,7 @@ class Project:
         # Declared before the lock, like the files: the analysis' module
         # is imported, and a refusal leaves the queue as it was.
         declared = [
-            (
-                self._declared(e.task, e.analysis, {**d, **e.settings}, campaign, files)
-                if e.analysis
-                else {}
-            )
+            self._declared(e.task, e.analysis, {**d, **e.settings}, campaign, files)
             for e, (files, _), d in zip(spec.entries, generated, defaults)
         ]
         # Id and folders under one lock: a sequence queued elsewhere at

@@ -705,6 +705,8 @@ class Bridge:
                 # Cut off with its runner; the next runner records it
                 # failed. Until then say so, not "running".
                 status = "interrupted"
+            elif status == st.FAILED and res.get("interrupted"):
+                status = "interrupted"  # cut off with its runner, settled
             completed.append(
                 {
                     "name": self._key(project, path.name),
@@ -724,6 +726,24 @@ class Bridge:
         # it is shown as running, not among the completed.
         running = [c for c in completed if c["status"] in (st.RUNNING, st.COMMITTING)]
         completed = [c for c in completed if c not in running]
+        if alive and runner.current and not running:
+            # Taken from the queue, its folder not made yet (the chip is
+            # being built): say so, rather than "nothing is running".
+            running.append(
+                {
+                    "name": runner.current,
+                    "project": "",
+                    "id": runner.current.rsplit("/", 1)[-1],
+                    "status": "starting",
+                    "task": "",
+                    "started": "",
+                    "finished": "",
+                    "message": "starting",
+                    "committed": {},
+                    "campaign": "",
+                    "added_by": "",
+                }
+            )
         problems = []
         for name, project in workspace.projects.items():
             for problem in getattr(project.backend, "catalog_problems", []) or []:
@@ -1059,6 +1079,7 @@ class Bridge:
             "job_text": job_text,
             "files": files,
             "result": st.result_of(folder) if kind == "completed" else {},
+            "points": _points_of(folder) if kind == "completed" else [],
             "has_inputs": (folder / INPUTS).is_dir(),
             "has_resolved": (folder / RESOLVED).is_dir(),
             "settings_keys": sorted(project.backend.settings_keys()),
@@ -1486,6 +1507,18 @@ class Bridge:
         except QueueError as exc:
             raise GuiError(str(exc)) from exc
         return f"queued {self.workspace.added(project, [new_id])[0]}"
+
+    def reanalyse(self, folder_name: str) -> str:
+        """Run a completed study's analysis again, without solving."""
+        project, local = self._study(folder_name)
+        try:
+            analysed = project.reanalyse(project.queue.completed_dir / local)
+        except QueueError as exc:
+            raise GuiError(str(exc)) from exc
+        verdict = "held" if analysed.get("ok") else "did not hold"
+        return f"reanalysed {local}: {verdict}; {analysed.get('message', '')}".rstrip(
+            "; "
+        )
 
     # -- the editor: templates, study sequences, campaigns ----------------
 
@@ -2339,3 +2372,15 @@ def _warned(project, ids) -> str:
             extra = f" (and {more} more)" if more > 0 else ""
             return f" -- warning, {job_id}{extra}: {found[0]}"
     return ""
+
+
+def _points_of(folder: Path) -> list[dict]:
+    """A completed sweep's point records (``points.json``), [] for
+    another study."""
+    from ..engine.sweep import POINTS_FILE
+
+    path = Path(folder) / POINTS_FILE
+    if not path.is_file():
+        return []
+    data = st.read_json(path)
+    return data if isinstance(data, list) else []

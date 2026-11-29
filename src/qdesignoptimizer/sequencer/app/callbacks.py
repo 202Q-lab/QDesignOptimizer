@@ -523,11 +523,15 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
             action = "unpark"
         shown = (selected or {}).get("key") == job_id
         follow = no_update
-        if shown and action in ("park", "unpark"):
+        if shown and action in ("park", "unpark", "remove"):
             dirty = _edited(*edits)
             if dirty:
                 # Moving the study redraws the editor: its edits would go.
-                verb = "putting it on hold" if action == "park" else "queueing it"
+                verb = {
+                    "park": "putting it on hold",
+                    "unpark": "queueing it",
+                    "remove": "removing it",
+                }[action]
                 return (
                     no_update,
                     _msg(
@@ -872,6 +876,24 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         if not _clicked():
             return no_update, no_update, no_update
         return _requeue_one(ctx.triggered_id["index"], rev)
+
+    @app.callback(
+        Output("rev", "data", allow_duplicate=True),
+        Output("message", "data", allow_duplicate=True),
+        Input("btn-reanalyse", "n_clicks"),
+        State("selected", "data"),
+        State("rev", "data"),
+        prevent_initial_call=True,
+    )
+    def _reanalyse(n, selected, rev):
+        """A completed study's analysis again, on its records."""
+        if not n or not selected or selected.get("kind") != "completed":
+            return no_update, no_update
+        try:
+            text = bridge.reanalyse(selected["key"])
+        except GuiError as exc:
+            return no_update, _msg(str(exc), False)
+        return (rev or 0) + 1, _msg(text, "did not hold" not in text)
 
     # Its own callback: the button exists only while a completed study
     # is selected, and a callback whose static input is absent from the

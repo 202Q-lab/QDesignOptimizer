@@ -509,7 +509,8 @@ class FolderQueue:
         files = {
             p.name: p.read_text(encoding="utf-8")
             for p in source.iterdir()
-            if p.is_file() and p.name != JOB_FILE
+            # r.json is what that run read of other studies, not an input.
+            if p.is_file() and p.name not in (JOB_FILE, "r.json")
         }
         self.add(old, files, words)
         return new_id

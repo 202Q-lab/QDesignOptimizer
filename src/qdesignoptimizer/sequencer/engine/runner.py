@@ -54,6 +54,7 @@ lock of every project it runs.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import sys
@@ -75,6 +76,7 @@ from .lease import describe, read_lease
 from .project import Project
 from .queue import INPUTS, QueueError, load_job_from
 from .resolve import results_for, write_record
+from .sweep import SETTING as SWEEP
 from .workspace import Workspace, user_home
 
 log = logging.getLogger("qdesignoptimizer.sequencer.run")
@@ -270,8 +272,12 @@ class Runner:
                 except Exception:  # noqa: BLE001 -- the project's store
                     campaign = ""
                 # The store the study wrote: its campaign's.
-                store = self.project.store_values(campaign)
-                if all(store.get(k) == v for k, v in updates.items()):
+                try:
+                    store = self.project.store_values(campaign)
+                except Exception:  # noqa: BLE001 -- cannot tell: not recovered
+                    log.warning("%s: the store cannot be read", path.name)
+                    store = {}
+                if store and all(store.get(k) == v for k, v in updates.items()):
                     record["status"] = st.DONE
                     record["committed"] = dict(updates)
                     self._note_recovered(record, path)
@@ -284,6 +290,8 @@ class Runner:
                     log.warning("%s: %s", path.name, record["message"])
                     continue
             record["status"] = st.FAILED
+            # A crash, not a failure of the study: a loop tells them apart.
+            record["interrupted"] = True
             record["message"] = (
                 "interrupted: the runner stopped while this "
                 "study ran; nothing was written back"
@@ -563,6 +571,10 @@ class Runner:
                 # picked: it goes back, and runs once the edit is done.
                 self.queue.release(claimed, job_id)
                 continue
+            # Taken: say so while it is checked and its chip built, before
+            # its folder (and its "running" record) exists.
+            self.state.current = shown
+            self.state.save(out)
             try:
                 problems = self.project.problems(job_id, deep=True, folder=claimed)
                 if problems:
@@ -604,6 +616,82 @@ class Runner:
                 self.state.message = f"{shown} failed (on_failure: abort)"
                 return
 
+    def _run_sweep(self, folder: Path, job, shown: str) -> tuple[StepResult, bool]:
+        """Solve a sweep study's points one after another, each in its
+        ``point_NN/``; ``points.json`` after every point. Returns the
+        study's result and whether a stop request ended it between
+        points."""
+        from dataclasses import replace
+
+        from . import sweep as sw
+
+        out = self.workspace.state_dir
+        values = self.backend.sweep_points(folder, job)
+        settings = {k: v for k, v in job.settings.items() if k != sw.SETTING}
+        if "iterations" in settings or "iterations" in self.backend.settings_keys():
+            settings["iterations"] = 1
+        point_job = replace(job, settings=settings, save=False)
+        log.info(
+            "%s: a sweep of %d points, one iteration each, nothing written back",
+            shown,
+            len(values),
+        )
+        records: list[dict] = []
+        failed: list[str] = []
+        stopped = False
+        current = self.state.current
+        for n, point_values in enumerate(values, 1):
+            if n > 1 and st.stop_requested(out):
+                stopped = True
+                log.info("%s: stopped after point %d/%d", shown, n - 1, len(values))
+                break
+            self.state.current = f"{current} · point {n}/{len(values)}"
+            self.state.save(out)
+            record: dict = {"point": n, "values": dict(point_values)}
+            try:
+                make = getattr(self.backend, "point_inputs", None)
+                if make is not None:
+                    place = Path(make(folder, n, point_values, point_job))
+                else:
+                    place = sw.make_point(
+                        folder,
+                        n,
+                        point_values,
+                        [f.name for f in self.backend.files()],
+                        getattr(self.backend, "values_file", "") or "",
+                    )
+                self.backend.resolve_inputs(place, point_job)
+                self.backend.before_step(point_job)
+                step = self.backend.run(place, point_job)
+                record.update(status=st.DONE, message=step.message)
+                record.update(_last_iteration(place))
+                record["outputs"] = dict(step.outputs)
+            except Exception as exc:  # noqa: BLE001 -- the point fails, the rest run
+                log.exception("%s: point %d raised", shown, n)
+                record.update(status=st.FAILED, message=f"{type(exc).__name__}: {exc}")
+                failed.append(f"point {n} failed: {record['message']}")
+            records.append(record)
+            sw.write_points(folder, records)
+            _sweep_log(
+                folder,
+                f"point {n}/{len(values)} {record['status']}: {point_values}"
+                + (f" -- {record['message']}" if record["status"] != st.DONE else ""),
+            )
+        self.state.current = current
+        done = sum(1 for r in records if r.get("status") == st.DONE)
+        message = f"{done}/{len(values)} points solved"
+        if stopped:
+            message += f"; stopped after point {len(records)} (requeue to run again)"
+        result = StepResult(
+            outputs={
+                "points": len(values),
+                "points_done": done,
+                "_failed_points": failed,
+            },
+            message=message,
+        )
+        return result, stopped
+
     @staticmethod
     def _take_analysis(record: dict, result: StepResult, analysed: dict) -> list:
         """Put an analysis' outputs into the study's record and result;
@@ -612,6 +700,7 @@ class Runner:
 
         values = dict(analysed.get("values") or {})
         record["values"] = values
+        record["analysis_ok"] = bool(analysed.get("ok", False))
         record["judged"] = dict(analysed.get("judged") or {})
         if analysed.get("retry_with"):
             record["retry_with"] = dict(analysed["retry_with"])
@@ -660,16 +749,29 @@ class Runner:
 
         result: StepResult | None = None
         failures: list[str] = []
+        stopped = False  # a sweep stopped between its points
         try:
             # What it reads of the studies it needs (r), for the backend
             # to fill its "=" values with; kept in resolved/r.json.
+            # Declared anew: its targets or analysis may have been edited
+            # since it was queued, and readers check against this.
+            if getattr(self.backend, "declared_outputs", None) is not None:
+                job = self.project.redeclare(folder, job)
+            if job.analysis:
+                record["analysis"] = dict(job.analysis)
             job.results, job.result_sources = results_for(self.project, job)
             self.backend.resolve_inputs(folder, job)
             self.queue.snapshot_resolved(folder)
             write_record(folder, job.results, job.result_sources)
-            self.backend.before_step(job)
-            result = self.backend.run(folder, job)
-            if job.analysis:
+            if job.settings.get(SWEEP):
+                result, stopped = self._run_sweep(folder, job, shown)
+                if not job.analysis and not stopped:
+                    failures.extend(result.outputs.pop("_failed_points", []))
+                result.outputs.pop("_failed_points", None)
+            else:
+                self.backend.before_step(job)
+                result = self.backend.run(folder, job)
+            if job.analysis and not stopped:
                 # After the run, before the checks and the write-back: a
                 # failing analysis writes nothing back.
                 analyse = getattr(self.backend, "analyse", None)
@@ -685,7 +787,7 @@ class Runner:
             record["outputs"] = dict(result.outputs)
             record["updates"] = dict(result.updates)
             record["files"] = list(result.files)
-            for name in job.checks:
+            for name in [] if stopped else job.checks:
                 try:
                     verdict = self.backend.check(name, job, result)
                 except Exception as exc:  # noqa: BLE001
@@ -697,7 +799,7 @@ class Runner:
                 }
                 if not verdict.ok:
                     failures.append(f"{name}: {verdict.message or 'failed'}")
-            if not failures and job.save and result.updates:
+            if not failures and not stopped and job.save and result.updates:
                 # Say "committing" first: if the runner dies between the
                 # write-back and the final record, the next runner checks
                 # the store and records what really happened.
@@ -755,6 +857,8 @@ class Runner:
         record["message"] = (
             "; ".join(failures) if failures else (result.message if result else "")
         )
+        if stopped and ok:
+            record["status"] = st.STUDY_STOPPED
         record["finished"] = st.now()
         # Up to 30 s: a scanner holding result.json must not turn a
         # written-back study into a crashed runner.
@@ -824,3 +928,35 @@ def configure_console_logging() -> None:
     root = logging.getLogger("qdesignoptimizer.sequencer")
     root.addHandler(handler)
     root.setLevel(logging.INFO)
+
+
+def _sweep_log(folder: Path, line: str) -> None:
+    """One line of a sweep's own ``study.log`` (each point has its own in
+    ``point_NN/``); never fails the sweep."""
+    try:
+        with open(Path(folder) / "study.log", "a", encoding="utf-8") as handle:
+            handle.write(f"{st.now()} {line}\n")
+    except OSError:
+        pass
+
+
+def _last_iteration(folder: Path) -> dict:
+    """A point's last iteration record (``iterations.json``): its
+    parameters, capacitance matrices and design variables."""
+    from .analysis import ITERATIONS_FILE
+
+    path = Path(folder) / ITERATIONS_FILE
+    if not path.exists():
+        return {}
+    try:
+        records = json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not records:
+        return {}
+    last = records[-1]
+    return {
+        k: last[k]
+        for k in ("parameters", "units", "capacitance_matrices", "design_variables")
+        if k in last
+    }

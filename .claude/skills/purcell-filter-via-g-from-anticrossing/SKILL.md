@@ -1,6 +1,6 @@
 ---
 name: purcell-filter-via-g-from-anticrossing
-description: Tune up a Purcell filter's coupling g via the g anticrossing, with the QDO simulation sequencer -- measure the readout-filter coupling g by sweeping the filter's length through the anticrossing with the readout, correct the coupling capacitor in a Q3D capacitance-matrix inner loop calibrated on that g, and place the filter's bare frequency from the crossing. Use when asked to tune up, check or reproduce a Purcell filter, find g between a readout resonator and its filter, or measure an anticrossing.
+description: Tune up a Purcell filter's coupling g via the g anticrossing, with the QDO simulation sequencer -- measure the readout-filter coupling g with one sweep study of the filter's length through the anticrossing with the readout (the anticrossing analysis fits it), correct the coupling (a direct proportional step, or a Q3D capacitance study whose goal is computed from the sweep), and place the filter's bare frequency from the crossing. Use when asked to tune up, check or reproduce a Purcell filter, find g between a readout resonator and its filter, or measure an anticrossing.
 ---
 
 # Purcell filter tune-up: g from the anticrossing
@@ -19,9 +19,12 @@ modes. So:
 > the filter's bare frequency equals the readout's in the real geometry).
 
 This follows PBC V10's procedure (`3_1main_Readout_Filter.ipynb`, step
-5, and `markdown/_g_ro_rf_optimization_summary.md`) and two runs of
-this skill on V10's branch 1 (2026-11-28/29, campaigns
-`rf1_tuneup/g_sweep` and `g_redo`), with their lessons built in.
+5, and `markdown/_g_ro_rf_optimization_summary.md`) and three runs on
+V10's branch 1 (2026-11-28/29, campaigns `rf1_tuneup/g_sweep`, `g_redo`
+and `sweep_check`), with their lessons built in. The sequencer now does
+the sweep and the fit itself: one **sweep study** with the
+**`anticrossing` analysis** (see the guide's "Sweep studies" and
+"Analyses").
 
 ## Before you start
 
@@ -34,12 +37,15 @@ this skill on V10's branch 1 (2026-11-28/29, campaigns
 3. Know, for the branch: the swept variable (`design_var_length_resonator_RF<g>`),
    the coupling variable (`design_var_coupl_length_RO_RF_<g>`), the
    targets: g, the readout frequency, the bare detuning
-   `Delta = f_RO - f_RF` (V10: g = 11.795 MHz, Delta = +20 MHz).
+   `Delta = f_RO - f_RF` (V10: g = 11.795 MHz, Delta = +20 MHz). g needs a
+   parameter target (`RO<g>_RF<g>_g`) with a spec giving its unit and
+   tolerance (`PARAM_SPECS`: `{"tolerance": 0.05, "unit": "Hz"}`); if the
+   project has none, ask the person to add it (it is their code).
 4. kappa of the filter (its coupling to the feedline) is a separate
    tune-up (`rf_kappa`). Skip it when the person says it is correct.
 5. **Cost**: a coupled solve is 18-30 min (V10, 4 modes, 15 passes), a
-   sweep of eight ~3-4 h, a Q3D round (calibrate + tune) ~40 min. A full
-   tune-up is 1-3 sweeps: 3-12 h (V10 RF1 was on target after one). Say so before
+   sweep of eight ~3-4 h, a Q3D study a few minutes. A full tune-up is
+   1-3 sweeps: 3-12 h (V10 RF1 was on target after one). Say so before
    queueing, and agree on a budget.
 
 ## The two studies
@@ -67,15 +73,15 @@ shifts g and the readout). No ports. 15 passes with `delta_f: 1e-6`, so
 every point runs all 15 (V10 checked that g needs 15).
 
 - **Modes: one more than you expect.** List the filter, the readout, the
-  qubit, *and* one spare: V10 has a spurious 4.88 GHz mode with no
+  qubit, *and* a dummy mode: V10 has a spurious 4.88 GHz mode with no
   junction participation that took a slot, so with three modes the
-  filter was never solved. The sequencer only accepts mode names the
-  project has targets for; name the spare after a mode that has one and
-  sorts lowest (V10: `cavity_1`), and say so in the header. Check the
-  first point's modes before queueing the rest. (Once study-local
-  parameter targets exist, a dummy mode is a study-local name with a
-  frequency to sort by, `spare_1` and `spare_1_freq: 4.9e9`, instead of
-  borrowing a real mode's name.)
+  filter was never solved. QDO names the solved modes by sorting their
+  target frequencies, so the dummy needs a frequency where the spurious
+  mode sits: list `spare_1` in the MiniStudy's modes and give it a
+  study-local target, `spare_1_freq: 4.9e9`, in the study's
+  `parameter_targets.yaml` (a study may set the frequency of any mode its
+  MiniStudy lists). It is measured, never judged. Check the first
+  point's modes in `points.json` once it has solved.
 - **The spurious mode is probably the model's, not the chip's.** V10's
   coupled template sets `hfss_wire_bond_threshold: 100mm`, which places
   no wire bonds (the threshold is the shortest segment that gets one;
@@ -104,7 +110,11 @@ lengths. Two things V10's function does not carry over:
   without it the default wire bonds span the meanders and Q3D Analyze
   fails (COM error).
 
-Q3D studies may leave cuts open (the study check exempts them).
+Its `opt_targets.yaml` needs an entry for the coupling capacitance
+(below, 5b): the study reports the capacitances its capacitance entries
+name, switched on or off (the mutual entry and each net's own), and
+nothing else. Q3D studies may leave cuts open (the study check exempts
+them).
 
 ## Steps
 
@@ -115,10 +125,11 @@ readout and filter from their own studies). Do not sweep around it:
 V10's coupled model put the filter ~90 MHz higher, and a window around
 `Lc0` missed the crossing by 115 um.
 
-Run **one coupled solve at `Lc0`** (1 iteration, simulation only, see
-step 3). From its pair (the two modes nearest the readout's frequency),
-splitting `d`, and the slope `s` (take f/L as a start: V10 measured
-0.77-0.88 MHz/um where f/L gave 0.86):
+Run **one coupled solve at `Lc0`**: a sweep of one point, or
+`add <B>.ro_rf --simulation-only --values one.json`. From its pair (the
+two modes nearest the readout's frequency), splitting `d`, and the slope
+`s` (take f/L as a start: V10 measured 0.77-0.88 MHz/um where f/L gave
+0.86):
 
 ```
 Lc ≈ Lc0 ± sqrt(d**2 - (2 g_target)**2) / s
@@ -128,11 +139,8 @@ the sign towards the filter-like mode's side (the filter mode above the
 readout: the filter is too short, so +). The names in `result.json` do
 not say which is which (modes are labelled in frequency order): the
 readout-like mode is the one with the larger junction participation
-(V10: ~5e-3 against 1e-4 away from the crossing).
-
-This is an estimate (V10: 28 um off with a poor slope). Queue the sweep
-point nearest it first; that solve and this one give the slope and a
-better Lc. Centre the sweep there.
+(V10: ~5e-3 against 1e-4 away from the crossing). This is an estimate
+(V10: 28 um off with a poor slope).
 
 ### 2. Size the window
 
@@ -145,93 +153,89 @@ points gave 6-10%. Use **eight**: six within `±1.5 g/s` of Lc (about
 ±0.25, ±0.75, ±1.5 g/s) and the two far ones. A g whose error exceeds
 the tolerance is *unresolved*, not on target: add points near Lc.
 
-### 3. Queue one study per length
+### 3. Queue one sweep study
 
-Write one JSON file per length with only the study's own values,
-`{"design_var_length_resonator_RF<g>": "<L> um"}` (on top of the
-campaign store; any other variable can go in the same file, so sweeps
-at several coupling lengths can queue together without touching the
-store), then queue them all in one call (the chip is built once; the
-ids are printed last):
+The analysis, in a file `anticrossing.yaml`:
 
-```
-add <B>.ro_rf --campaign <c> --simulation-only --values p1.json ... p8.json     --settings '{"iterations": 1}' --why "g sweep <n>: L_RF <L1>..<L8> um"
+```yaml
+function: qdesignoptimizer.sequencer.analyses:anticrossing
+args: {var: design_var_length_resonator_RF<g>, near: <f_RO in Hz>, output: RO<g>_RF<g>_g}
 ```
 
-`--simulation-only` switches **every** target off, keeping the entries:
-the study reports what it measured and is not judged (left on, the
-report judges the dressed modes against the bare frequency targets,
-"off"). A generated `job.yaml` has `save: false` and `checks: []`. One
-failed point stops the runner (`on_failure: abort`) unless you set
-`on_failure: continue` with `write <id> job.yaml`. `check` must say all
-can run.
-
-Same passes for every point. Then the runner (if allowed) and `wait` in
-the background. A study's completed folder exists from the moment it
-starts; trust only `status: done` in its `result.json`.
-
-### 4. Fit
+and the study, all eight lengths in one (each with its unit; a bare
+number is refused):
 
 ```
-python .claude/skills/purcell-filter-via-g-from-anticrossing/fit_anticrossing.py <project> <id> ... \
-    --var design_var_length_resonator_RF<g> --near <f_RO in Hz> --g-target <Hz> \
-    --plot <campaign>/g_sweep_<n>.png --json <campaign>/g_sweep_<n>.json
+add <B>.ro_rf --campaign <c> --simulation-only --analysis anticrossing.yaml --settings "{\"iterations\": 1, \"sweep\": {\"design_var_length_resonator_RF<g>\": [\"<L1>um\", ..., \"<L8>um\"]}}" --why "g sweep <n>: 8 points around Lc <Lc> um"
 ```
 
-It takes the two modes nearest `--near` (safer than dropping the lowest:
-spurious modes), fits the splitting itself by least squares, and prints
-Lc, g with its uncertainty, the slope, the noise, and the bound any
-single point puts on g (`g <= d_min / 2`), and the pair's mean
-frequency at the crossing. Points still running are skipped and named.
-The step-1 solve can be given as a seventh, far point.
+- `--simulation-only` switches every target off, keeping the entries:
+  the points report what they measured and are not judged.
+- A sweep takes no checks (`checks: []`, as `add` makes it); a sweep with
+  checks is refused.
+- To sweep at another coupling length without touching the store, put
+  that value in the study's own design values (`--values one.json` with
+  `{"design_var_coupl_length_RO_RF_<g>": "<L> um"}`).
+- `check` must say all can run. Then the runner (if allowed) and `wait`
+  in the background. The Running section shows `point 3/8`; a failed
+  point is marked and the rest run.
 
-**Trust it only when it says so** (exit 0): Lc inside the window with at
-least two points on each side, and no measured splitting clearly below
-the fitted 2g. Exit 3: shift the window to the fitted Lc and sweep
-**once** more -- never an open-ended search. Quote g with its
-uncertainty; a g whose uncertainty is larger than the tolerance is not
-on target, whatever its value.
+### 4. Read the fit
 
-### 5. Correct the coupling capacitance: a Q3D inner loop
+When the study is done, its `result.json` has, under `values`:
+`RO<g>_RF<g>_g` (Hz, with its error), `Lc` (in the swept variable's
+unit, with its error), `slope` (Hz per that unit), `f0` (the pair's mean
+at the crossing) and `bracketed`; under `judged`, g against its target
+and tolerance ("RO1_RF1_g +3.1% ± 3.1% (tol 5%)"); and the plot
+`anticrossing.png` in its folder. `points.json` has every point.
 
-**Skip this step when g is on target** within the agreed tolerance and
-its uncertainty (V10 RF1: +3.1% ± 3.1% as designed); go to step 6.
+- **Trust it only when it holds**: the study is *done* only when the
+  crossing is bracketed (Lc inside the window, two points or more on each
+  side, no splitting clearly below 2g). Otherwise the study *failed* with
+  "not bracketed", and its `retry_with` is the same window re-centred on
+  the fitted Lc: `requeue` it and `write` that window into the copy's
+  `job.yaml` -- **once**, never an open-ended search.
+- Quote g with its error. A g whose error is larger than the tolerance is
+  not on target, whatever its value.
+- Another fit of the same points (other `near`, another pair) needs no
+  solve: `reanalyse <id> --analysis other.yaml`.
 
-For a small correction of a capacitor whose g follows the tuned
-variable in proportion, the direct step is enough and needs no Q3D
-(V10: g ∝ coupling length, exponent 1.06 ± 0.14 over 90-132 um):
-`L_new = L0 * g_target / g_sweep`, written to the campaign store, then
-5c. Use the Q3D loop when the variable does not act in proportion (a
-gap, a finger count) or the step is large.
+### 5. Correct the coupling
 
-The sweep is the truth for g but costs hours; a Q3D capacitance matrix
-costs minutes and gets the *relative* change right. Q3D's absolute g is
-off (V10: ~40% low), so calibrate it on the sweep:
+**Skip this step when g is on target** within the tolerance and its
+error (V10 RF1: +3.1% ± 3.1% as designed); go to step 6.
 
-```
-Cg_target = Cg(L0) * g_target / g_sweep(L0)
-```
+**5a. The direct step**, for a small correction of a capacitor whose g
+follows the coupling length in proportion (V10: exponent 1.06 ± 0.14 over
+90-132 um): `L_new = L0 * g_target / g_sweep`, written with
+`campaign set <c> design_var_coupl_length_RO_RF_<g>=<L_new>um --why "..."`,
+then a new sweep (step 3) around the last Lc.
 
-with L0 the coupling length the trusted sweep ran with.
+**5b. The Q3D correction**, where the variable does not act in
+proportion (a gap, a finger count) or the step is large. The sweep is the
+truth for g but costs hours; Q3D costs minutes and gets the *relative*
+change right (its absolute g is 25-32% low on V10). So the goal is set
+relative to the measured state, with two studies after the sweep, each
+reading the ones it needs by id (`r['<id>']`):
 
-**5a. Calibrate.** Queue the Q3D study once at L0 (simulation only: every
-target off). Read the matrix:
+1. `add <B>.ro_rf_cap --campaign <c> --simulation-only --needs <sweep id> --why "C_old for the g correction"`
+   -- call its id `<q3d id>`: it measures the coupling capacitance as the
+   design stands.
+2. `add <B>.ro_rf_cap --campaign <c> --needs <sweep id> --needs <q3d id> --settings "{\"iterations\": 4}" --why "g correction via Q3D"`
+   -- call it `<correct id>`; then `write <correct id> job.yaml` with
+   `checks: [converged]` and `save: true`, and `write <correct id>
+   parameter_targets.yaml` with
 
-```
-python .claude/skills/purcell-filter-via-g-from-anticrossing/read_cap_matrix.py <completed folder>
-python .claude/skills/purcell-filter-via-g-from-anticrossing/read_cap_matrix.py <completed folder> \
-    --pair <readout net> <filter net> --g-sweep <Hz> --g-target <Hz>
-```
+   ```yaml
+   <A>_to_<B>_capacitance: "=r['<q3d id>']['<A>_to_<B>_capacitance'] * p['RO<g>_RF<g>_g'] / r['<sweep id>']['RO<g>_RF<g>_g']"
+   ```
 
-Pick the nets: ground has the largest self-capacitance (it may be named
-after a qubit pad shorted to it: V10 `comb_0_name_qubit_1_`); the
-readout's net carries the qubit comb it is wired to (V10
-`comb_3_name_qubit_1_`); the filter's is the tap capacitor's inner pad
-(V10 `inner_pad_1RF_ref_line_1`). Mutual entries are negative (Maxwell
-form): keep the sign. The second call prints `Cg_target`.
+   (`check` verifies every `r[...]` and unit before anything runs.)
 
-**5b. Tune.** Queue the Q3D study again with an explicit capacitance
-target in its `opt_targets.yaml`:
+The goal `C_goal = C_old * g_target / g_measured` is filled in when
+`correct` starts (fF, Maxwell sign kept), and ANMod converges on it. The
+capacitance is the study's own parameter target (no project code
+change). Its target entry in the Q3D template's `opt_targets.yaml`:
 
 ```yaml
 - name: RO1_RF1_Cg
@@ -244,33 +248,27 @@ target in its `opt_targets.yaml`:
   tolerance: 0.01
 ```
 
-and the goal `<A>_to_<B>_capacitance: <Cg_target>` (fF; names sorted, as
-QDO's `param_capacitance`). The sequencer only accepts a parameter
-target the project has: if it lacks this one, add it to the project's
-parameter targets (tell the person: it is a code change, and studies
-after it record a new code version), then set the calibrated value in
-the study's own `parameter_targets.yaml`.
-
-`settings: {iterations: 4}`, `checks: [converged]`, `save: true`: it
-writes the coupling length to the campaign store only when Cg is on
-target. The constraint is the clamp that keeps a bad step from breaking
-the capacitor (V10 once got a 3 um capacitor from an unbracketed g).
+Pick the nets from a first Q3D run (`read_cap_matrix.py <completed
+folder>` prints the matrices): ground has the largest self-capacitance
+(it may be named after a qubit pad shorted to it: V10
+`comb_0_name_qubit_1_`); the readout's net carries the qubit comb it is
+wired to (V10 `comb_3_name_qubit_1_`); the filter's is the tap
+capacitor's inner pad (V10 `inner_pad_1RF_ref_line_1`). The constraint is
+the clamp that keeps a bad step from breaking the capacitor (V10 once got
+a 3 um capacitor from an unbracketed g). `correct` writes the coupling
+length to the campaign store only when the capacitance is on target.
 
 **5c. Confirm with a sweep** around the last Lc (it moves little: V10
 8226.6 -> 8223.4 um). Within tolerance: done.
 
-**When the sweep disagrees with Q3D.** First suspect the sweeps: two
-of them, each good to 3-10%, cannot measure how g follows C. (V10's
-first run read "Cg -11.7%, g -32%" from two noisy sweeps; three clean
-ones gave g ∝ Cg^1.25±0.16, proportional within the errors, and Q3D's
-lumped g 25-32% low with a factor drifting from 1.33 to 1.46 over 90-132
-um.) Recalibrate `Cg_target` on the latest trusted sweep and run 5b and
-5c once more; a proportional step of 20% leaves a few %. If g is still
-off after that, stop and report both sweeps with their uncertainties.
-Write a value worked out outside a study only with
-`campaign set <c> NAME=VALUE --why "..."`: it refuses a name the store
-does not have or a value of another dimension, and records who and why
-in `design_variables.meta.json`.
+**When the sweep disagrees with the correction.** First suspect the
+sweeps: two of them, each good to 3-10%, cannot measure how g follows C.
+(V10's first run read "Cg -11.7%, g -32%" from two noisy sweeps; three
+clean ones gave g ∝ Cg^1.25±0.16, proportional within the errors, and
+Q3D's lumped g 25-32% low with a factor drifting from 1.33 to 1.46 over
+90-132 um.) Correct once more from the latest trusted sweep; a
+proportional step of 20% leaves a few %. If g is still off after that,
+stop and report both sweeps with their errors.
 
 ### 6. Place the filter
 
@@ -282,14 +280,20 @@ L_RF = Lc + Delta / s
 ```
 
 (f falls with L: a filter below the readout is longer than Lc). Write it
-to the campaign store with `campaign set` (as above). Optionally confirm
-with one coupled run at `L_RF`: the pair should sit at
-`mean ± sqrt((Delta/2)**2 + g**2)` (V10's `PARAM_TARGETS_DRESSED`).
+with `campaign set <c> design_var_length_resonator_RF<g>=<L_RF>um --why
+"Lc + Delta/s from <sweep id>"`. Optionally confirm with one coupled run
+at `L_RF`: the pair should sit at `mean ± sqrt((Delta/2)**2 + g**2)`
+(V10's `PARAM_TARGETS_DRESSED`).
 
 ### 7. Report
 
-In the campaign `README.md`: the sweeps (study ids, the fit's table, g ±
-error, Lc), the Q3D rounds (Cg, target, the coupling lengths), the final
-`coupl_length_RO_RF` and `length_resonator_RF` and which were written by
-hand, and studies left on hold. Send the plots to the person. Promote
-the campaign (`campaign promote`) only when the person says so.
+In the campaign `README.md`: the sweeps (study ids, g ± error, Lc, the
+judged line), any correction (the goal, the coupling lengths), the final
+`coupl_length_RO_RF` and `length_resonator_RF` and how each was written
+(`campaign set`, or a study's write-back), and studies left on hold. Show
+the `anticrossing.png` plots in your report to the person. Promote the
+campaign (`campaign promote`) only when the person says so.
+
+The scripts beside this file (`fit_anticrossing.py`, `read_cap_matrix.py`)
+read runs from before sweep studies existed (one study per point), and
+print a Q3D study's matrices.
