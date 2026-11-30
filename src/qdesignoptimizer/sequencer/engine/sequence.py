@@ -44,6 +44,7 @@ _TOP = {
     "studies",
     "notes",
     "campaign",
+    "repeat",
 }
 _ENTRY = {
     "settings",
@@ -112,11 +113,21 @@ def parse_sequence(
     if not isinstance(campaign, str):
         problems.append("campaign must be a campaign's name")
         campaign = ""
-    studies = raw.get("studies") or []
+    repeat = raw.get("repeat")
+    if repeat is not None:
+        # A loop: the round's studies are in repeat:, with the loop's keys.
+        if not isinstance(repeat, dict):
+            raise SequenceError([f"{path.name}: repeat must be a mapping"])
+        if raw.get("studies"):
+            problems.append("a loop lists its studies under repeat:, not studies:")
+        studies = repeat.get("studies") or []
+    else:
+        studies = raw.get("studies") or []
     if not isinstance(studies, list):
         problems.append("studies must be a list")
         studies = []
     entries = []
+    loop_entry_needs: dict[str, list[str]] = {}
     for n, item in enumerate(studies, 1):
         if isinstance(item, str):
             item = {words.task: item}
@@ -147,6 +158,16 @@ def parse_sequence(
         if save is not None and not isinstance(save, bool):
             problems.append(f"entry {n}: save must be true or false")
         name = item.get("name") or ""
+        if repeat is not None and not name:
+            # A loop's entries are read by name: one from the study.
+            name = (
+                re.sub(r"\W+", "_", str(item[keys[0]]).rsplit(".", 1)[-1])
+                .strip("_")
+                .lower()
+                or f"entry{n}"
+            )
+            while name in names:
+                name += "_2"
         if name:
             if not isinstance(name, str) or not name.isidentifier():
                 problems.append(
@@ -160,6 +181,16 @@ def parse_sequence(
             else:
                 names[name] = n
         needs = item.get("needs")  # per entry: the numbers differ by entry
+        loop_needs = None
+        if repeat is not None:
+            # A loop's entries need others by name (any entry of the loop,
+            # read from the latest round that ran it) or a study by id.
+            if needs is not None and not (
+                isinstance(needs, list) and all(isinstance(k, str) for k in needs)
+            ):
+                problems.append(f"entry {n}: needs must list names or study ids")
+            loop_needs = tuple(needs or ())
+            needs = None
         if isinstance(needs, list):
             # An earlier entry by its name is that entry's number.
             needs = [names.get(k, k) if isinstance(k, str) else k for k in needs]
@@ -213,8 +244,16 @@ def parse_sequence(
                 parameter_targets=dict(own_params) or None,
             )
         )
+        if loop_needs is not None:
+            loop_entry_needs[entries[-1].name] = list(loop_needs)
     if not entries:
         problems.append(f"{path.name} lists no studies")
+    loop = None
+    if repeat is not None and entries:
+        from .loop import parse_repeat
+
+        loop, bad = parse_repeat(repeat, entries, loop_entry_needs)
+        problems.extend(bad)
     if problems:
         raise SequenceError([f"{path.name}: {p}" for p in problems])
     return SequenceSpec(
@@ -224,6 +263,7 @@ def parse_sequence(
         why_ordered=str(raw.get("why_ordered") or ""),
         source=source,
         campaign=campaign.replace("\\", "/").strip("/"),
+        loop=loop,
     )
 
 

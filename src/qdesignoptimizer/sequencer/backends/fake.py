@@ -88,6 +88,9 @@ class FakeBackend(SwitchableStore):
         #: judging an analysis' outputs.
         self.params: dict[str, Any] = {}
         self.specs: dict[str, dict] = {}
+        #: A toy anticrossing every study solves when its task.yaml has
+        #: none (tests of loops, whose studies are generated).
+        self.toy: dict | None = None
 
     @property
     def default_store(self) -> Path:
@@ -273,7 +276,7 @@ class FakeBackend(SwitchableStore):
         value = float(data.get("value", 1.0))
         key = f"{job.subject}_value"
         parameters = {"value": value, key: value}
-        toy = data.get("anticrossing")
+        toy = data.get("anticrossing") or self.toy
         if toy:
             # Two modes through an anticrossing, and a spurious one: the
             # readout at f0, the filter falling with the swept variable.
@@ -281,7 +284,11 @@ class FakeBackend(SwitchableStore):
 
             x = parse_quantity(variables[toy["var"]])[0]
             detuning = -float(toy["slope"]) * (x - float(toy["Lc"]))
-            half = (detuning**2 / 4 + float(toy["g"]) ** 2) ** 0.5
+            g = float(toy["g"])
+            if toy.get("g_var"):
+                # g in proportion to a coupling variable (a loop's step).
+                g *= parse_quantity(variables[toy["g_var"]])[0] / float(toy["g_ref"])
+            half = (detuning**2 / 4 + g**2) ** 0.5
             mid = float(toy["f0"]) + detuning / 2
             parameters.update(
                 lower_freq=mid - half,
@@ -360,6 +367,10 @@ class FakeBackend(SwitchableStore):
 
     def parameter_specs(self) -> dict[str, dict]:
         return {k: dict(v) for k, v in self.specs.items()}
+
+    def parameter_units(self) -> dict[str, str | None]:
+        """Each parameter target's unit, for a loop's ``set:``."""
+        return {k: (v or {}).get("unit") for k, v in self.specs.items()}
 
     def declared_outputs(
         self, task: str, entry: dict, campaign: str = "", files=None

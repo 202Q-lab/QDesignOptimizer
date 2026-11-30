@@ -27,8 +27,7 @@ def results_for(project, job) -> tuple[dict, dict]:
     successful run of every study it needs (by its name in
     ``needs_named``, and by its id); ``sources`` is ``{name: {"run":
     folder name, "design_variables": {...}}}``."""
-    names = {need: need for need in job.needs}
-    names.update(job.needs_named or {})
+    names = _names(project, job)
     values_file = getattr(project.backend, "values_file", None)
     results: dict[str, dict] = {}
     sources: dict[str, dict] = {}
@@ -61,6 +60,22 @@ def results_for(project, job) -> tuple[dict, dict]:
     return results, sources
 
 
+def _names(project, job) -> dict[str, str]:
+    """``{name: study id}`` a study reads: its needs by id and by name;
+    a needed loop (``L03``) gives its latest run of each entry as
+    ``L03.<entry>``."""
+    from .loop import is_loop_id, results
+
+    names = {}
+    for need in job.needs:
+        if is_loop_id(need):
+            names.update(results(project, need))
+        else:
+            names[need] = need
+    names.update(job.needs_named or {})
+    return names
+
+
 def outputs_of(run: Path, words) -> dict[str, dict]:
     """A completed run's declared outputs with their values: an
     analysis' from ``values``, the solve's from ``outputs`` in the unit
@@ -91,8 +106,7 @@ def declared_units(project, job) -> dict[str, dict[str, Any]]:
     """``{name: {output: unit}}`` of every study ``job`` needs, from
     their declarations -- queued, on hold or run -- for checking ``r``
     before anything runs."""
-    names = {need: need for need in job.needs}
-    names.update(job.needs_named or {})
+    names = _names(project, job)
     out = {}
     for name, need in names.items():
         declared = None

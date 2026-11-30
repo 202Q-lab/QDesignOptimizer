@@ -102,6 +102,10 @@ class SequenceSpec:
     source: str = ""
     #: The campaign its studies are queued in, "" for none.
     campaign: str = ""
+    #: A loop (``repeat:`` in the file): its ``until``, ``set``,
+    #: ``max_rounds`` ... (``engine/loop.py``); None for a plain sequence.
+    #: Its entries are the round's studies, each with a name.
+    loop: dict | None = None
 
 
 @dataclass(frozen=True)

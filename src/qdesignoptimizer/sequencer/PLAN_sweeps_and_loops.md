@@ -1,7 +1,9 @@
 # Plan: sweep studies, analyses, state-relative goals and loops
 
-Status: **steps 0-3 built** (2026-11-29); step 4 (loops) waits for the V10
-eight-point sweep. Made from the hand-run
+Status: **steps 0-4 built** (steps 0-3 2026-11-29; step 4, loops --
+engine, GUI row and buttons, report section, editor form -- 2026-11-30).
+Step 5 (the skill queues the loop, run on PBC V10) is not done: the
+skill describes the loop, but no loop has run in Ansys yet. Made from the hand-run
 Purcell filter tune-up on PBC V10 branch 1 (campaigns
 `rf1_tuneup/g_sweep` and `rf1_tuneup/g_redo`), six reviews (the last
 four independent, against the code) and the person's decisions, which

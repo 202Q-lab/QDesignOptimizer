@@ -462,7 +462,13 @@ class FolderQueue:
             ):
                 shutil.copy2(path, resolved / path.name)
 
-    def requeue(self, completed: Path, words, exact: bool = False) -> str:
+    def requeue(
+        self,
+        completed: Path,
+        words,
+        exact: bool = False,
+        position: int | None = None,
+    ) -> str:
         """Put a completed study back at the end of the queue as a fresh
         copy. Returns the new id.
 
@@ -517,7 +523,7 @@ class FolderQueue:
             # r.json is what that run read of other studies, not an input.
             if p.is_file() and p.name not in (JOB_FILE, "r.json")
         }
-        self.add(old, files, words)
+        self.add(old, files, words, position=position)
         return new_id
 
 

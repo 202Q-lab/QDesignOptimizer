@@ -299,6 +299,10 @@ class Project:
         -- even if an earlier run succeeded: a study requeued to run again
         is needed as it will be, not as it was -- else ``done`` (a
         successful run), ``failed`` (its runs all failed) or ``missing``."""
+        from . import loop as lp
+
+        if lp.is_loop_id(need):
+            return lp.need_state(self, need)
         pending = self.pending_state(need)
         if pending:
             return pending
@@ -658,6 +662,9 @@ class Project:
         analysis: dict | None = None,
         parameter_targets: dict | None = None,
         needs_named: dict[str, str] | None = None,
+        job_id: str = "",
+        loop: dict | None = None,
+        position: int | None = None,
     ) -> str:
         """Generate one study and queue it. Returns its id.
 
@@ -678,6 +685,9 @@ class Project:
                 folder, with ``hold``) by default.
             campaign: The campaign it belongs to, "" for none.
             hold: Make it on hold (``out/hold/``) rather than in the queue.
+            job_id: Its id (a loop's ``L03-sweep-r2a1``); else a fresh one.
+            loop: A loop's tag ``{id, round, entry, attempt}``.
+            position: Where in the queue (0: first); else at the end.
 
         Raises:
             QueueError: For an unknown key, or files that cannot be made.
@@ -696,7 +706,7 @@ class Project:
         files = self._own_files(files, simulation_only, values, parameter_targets)
         merged = {**self.backend.default_settings(task), **(settings or {})}
         declared = self._declared(task, analysis, merged, campaign, files)
-        job_id = queue.new_id(task)
+        job_id = job_id or queue.new_id(task)
         job = Job(
             id=job_id,
             task=task,
@@ -715,8 +725,9 @@ class Project:
             added_by=added_by,
             why=why,
             simulation_only=bool(simulation_only),
+            loop=dict(loop or {}),
         )
-        queue.add(job, files, self.words)
+        queue.add(job, files, self.words, position=position)
         return job_id
 
     def redeclare(self, folder: Path, job: Job) -> Job:
@@ -1041,6 +1052,35 @@ class Project:
                 scratch.remove(job_id)
         return found
 
+    def add_loop(
+        self, spec: SequenceSpec, added_by: str = "", why: str = "", workspace=None
+    ) -> str:
+        """Start a loop (a study sequence with ``repeat:``,
+        ``engine/loop.py``). Returns its id (``L03``); its first study is
+        queued at the top at once, or it waits for the loop running here.
+
+        Raises:
+            QueueError: For an unknown study, or a loop that cannot judge
+                when it is done.
+        """
+        from . import loop as lp
+
+        catalog = self.backend.catalog()
+        missing = [e.task for e in spec.entries if catalog.task(e.task) is None]
+        if missing:
+            raise QueueError(f"{spec.key}: unknown {self.words.task}(s) {missing}")
+        try:
+            return lp.start(
+                self,
+                spec,
+                self._campaign_key(spec.campaign),
+                added_by,
+                why,
+                workspace,
+            )
+        except lp.LoopError as exc:
+            raise QueueError(str(exc)) from exc
+
     def add_sequence(
         self, spec: SequenceSpec, added_by: str = "", why: str = ""
     ) -> list[str]:
@@ -1051,6 +1091,8 @@ class Project:
         All studies are made before any is queued, so one failing
         half-way leaves the queue as it was.
         """
+        if spec.loop:
+            raise QueueError(f"{spec.key} is a loop (repeat:): start it with add_loop")
         campaign = self._campaign_key(spec.campaign)
         catalog = self.backend.catalog()
         missing = [e.task for e in spec.entries if catalog.task(e.task) is None]
@@ -1134,6 +1176,7 @@ class Project:
                         campaign=campaign,
                         created=st.now(),
                         generated_by=by,
+                        simulation_only=bool(entry.simulation_only),
                     )
                     self.queue.add(job, files, self.words)
                     ids.append(job.id)

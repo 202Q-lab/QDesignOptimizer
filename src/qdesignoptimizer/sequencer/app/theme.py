@@ -9,6 +9,14 @@ STATUS_COLORS = {
     "failed": ("#b71c1c", "#ffcdd2"),
     "interrupted": ("#e65100", "#ffe0b2"),
     "committing": ("#0d47a1", "#bbdefb"),
+    # Loops (engine/loop.py)
+    "applying step": ("#0d47a1", "#bbdefb"),
+    "waiting": ("#37474f", "#eceff1"),
+    "converged": ("#1b5e20", "#c8e6c9"),
+    "unresolved": ("#e65100", "#ffe0b2"),
+    "max rounds reached": ("#e65100", "#ffe0b2"),
+    "stopped": ("#37474f", "#eceff1"),
+    "not met": ("#b71c1c", "#ffcdd2"),
 }
 
 RUN_COLORS = {

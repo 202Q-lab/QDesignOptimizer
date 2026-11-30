@@ -620,6 +620,7 @@ class Bridge:
                     "notes": job.notes,
                     "added_by": job.added_by,
                     "simulation_only": job.simulation_only,
+                    "loop": _loop_tag(job.loop),
                     "why": job.why,
                     "campaign": job.campaign,
                     "problems": problems,
@@ -672,6 +673,7 @@ class Bridge:
                         "notes": job.notes,
                         "added_by": job.added_by,
                         "simulation_only": job.simulation_only,
+                        "loop": _loop_tag(job.loop),
                         "why": job.why,
                         "campaign": job.campaign,
                         "problems": problems,
@@ -727,6 +729,7 @@ class Bridge:
                     "campaign": res.get("campaign", ""),
                     "added_by": res.get("added_by", ""),
                     "simulation_only": bool(res.get("simulation_only")),
+                    "loop": _loop_tag(res.get("loop") or {}),
                 }
             )
         # A study's folder is in completed/ from its start: until it ends,
@@ -781,6 +784,7 @@ class Bridge:
                     "key": workspace.key(name, c.key),
                     "label": prefix + c.label,
                     "count": len(c.entries),
+                    "loop": bool(c.loop),
                     # The file, or "" for one built in the adapter's code.
                     "source": (
                         _relative(workspace.projects[name], c.source)
@@ -832,9 +836,76 @@ class Bridge:
                 "elsewhere": elsewhere,
             },
             "catalog": catalog_rows,
+            "loops": self.loops(),
             "campaigns": self.campaigns(),
             "code": {"rev": self._code_rev, "note": self._code_note},
         }
+
+    # -- loops -----------------------------------------------------------
+
+    def loops(self) -> list[dict[str, Any]]:
+        """Every loop, running ones first, newest first, as its row shows it."""
+        from ..engine import loop as lp
+
+        rows = []
+        for name, project in self.workspace.projects.items():
+            for state in lp.all_loops(project):
+                rows.append(_loop_row(self.workspace.key(name, state["id"]), state))
+        return sorted(rows, key=lambda r: (r["active"], r["created"]), reverse=True)
+
+    def _loop(self, key: str):
+        from ..engine import loop as lp
+
+        project, loop_id = self.workspace.locate(key)
+        try:
+            return project, loop_id, lp.load(project, loop_id)
+        except lp.LoopError as exc:
+            raise GuiError(str(exc)) from exc
+
+    def loop_view(self, key: str) -> dict[str, Any]:
+        """A loop for the editor pane: its row, every round, and its
+        values that Edit may change (as YAML)."""
+        from ..engine import loop as lp
+
+        _, _, state = self._loop(key)
+        spec = state["spec"]
+        editable = {k: spec[k] for k in sorted(lp.EDITABLE - {"entries"}) if k in spec}
+        editable["entries"] = {
+            e["name"]: {k: e[k] for k in sorted(lp.EDITABLE_ENTRY) if k in e}
+            for e in spec["entries"]
+        }
+        return {
+            **_loop_row(key, state),
+            "rounds": _loop_rounds(state),
+            "edit_yaml": yaml.safe_dump(editable, sort_keys=False, width=100),
+            "spec_yaml": yaml.safe_dump(spec, sort_keys=False, width=100),
+        }
+
+    def loop_act(self, key: str, action: str) -> str:
+        """A loop's button (``engine/loop.py`` ``act``)."""
+        from ..engine import loop as lp
+
+        project, loop_id, _ = self._loop(key)
+        try:
+            return lp.act(project, loop_id, action, self.workspace)
+        except lp.LoopError as exc:
+            raise GuiError(str(exc)) from exc
+
+    def loop_edit(self, key: str, text: str) -> str:
+        """Edit a loop's values from the YAML the editor shows."""
+        from ..engine import loop as lp
+
+        project, loop_id, _ = self._loop(key)
+        try:
+            changes = yaml.safe_load(text or "") or {}
+        except yaml.YAMLError as exc:
+            raise GuiError(f"not valid YAML: {exc}") from exc
+        if not isinstance(changes, dict):
+            raise GuiError("the changes must be a mapping")
+        try:
+            return lp.edit(project, loop_id, changes)
+        except lp.LoopError as exc:
+            raise GuiError(str(exc)) from exc
 
     # -- code changes ----------------------------------------------------
 
@@ -1189,6 +1260,9 @@ class Bridge:
                     "simulation only is for one study; a sequence's entries "
                     "say it themselves (simulation_only: true)"
                 )
+            if spec.loop:
+                loop_id = project.add_loop(spec, why=why, workspace=self.workspace)
+                return f"started loop {loop_id}: {spec.label}"
             ids = project.add_sequence(spec, why=why)
             self.workspace.added(project, ids)
             return (
@@ -1629,16 +1703,26 @@ class Bridge:
         words = target.words
         catalog = target.backend.catalog()
         studies = []
-        for item in raw.get("studies") or []:
+        repeat = raw.get("repeat") if isinstance(raw.get("repeat"), dict) else None
+        listed = (repeat or {}).get("studies") if repeat else raw.get("studies")
+        for item in listed or []:
             if isinstance(item, str):
                 item = {words.task: item}
             item = dict(item) if isinstance(item, dict) else {}
             task = str(item.pop(words.task, None) or item.pop("task", None) or "")
+            needs = item.pop("needs", None)
             studies.append(
                 {
                     "task": task,
                     "settings": _flow(item.pop("settings", None)),
                     "notes": str(item.pop("notes", "") or ""),
+                    "name": str(item.pop("name", "") or ""),
+                    "needs": (
+                        ", ".join(str(n) for n in needs)
+                        if isinstance(needs, list)
+                        else ""
+                    ),
+                    "analysis": _flow(item.pop("analysis", None)),
                     # Per-study checks, save, on_failure: kept as written.
                     "extra": item,
                 }
@@ -1658,6 +1742,7 @@ class Bridge:
             "campaign",
             "defaults",
             "studies",
+            "repeat",
         }
         shown_defaults = {"settings", "checks", "save", "on_failure"}
         keep = {
@@ -1679,6 +1764,8 @@ class Bridge:
                 "on_failure": defaults.get("on_failure") or "abort",
             },
             "studies": studies,
+            "loop": _loop_fields(repeat),
+            "outputs": _loop_outputs(target),
             "keep": keep,
             "tasks": [
                 {"value": t.key, "label": f"{t.label} ({t.key})"} for t in catalog.tasks
@@ -1723,6 +1810,18 @@ class Bridge:
                 if row_settings:
                     item["settings"] = row_settings
                 item.update(row.get("extra") or {})
+                if row.get("name"):
+                    item["name"] = row["name"].strip()
+                needs = [
+                    x.strip() for x in (row.get("needs") or "").split(",") if x.strip()
+                ]
+                if needs:
+                    # By name (or a study id): a plain sequence's numbers
+                    # stay numbers.
+                    item["needs"] = [int(x) if x.isdigit() else x for x in needs]
+                analysis = _mapping(row.get("analysis"), f"study {n}'s analysis")
+                if analysis:
+                    item["analysis"] = analysis
                 if row.get("notes"):
                     item["notes"] = row["notes"]
                 studies.append(item)
@@ -1738,7 +1837,14 @@ class Bridge:
             raw["campaign"] = form["campaign"]
         raw.update(keep.get("top") or {})
         raw["defaults"] = {**defaults, **(keep.get("defaults") or {})}
-        raw["studies"] = studies
+        loop = form.get("loop") or {}
+        if loop.get("on"):
+            try:
+                raw["repeat"] = {"studies": studies, **_repeat_from(loop)}
+            except ValueError as exc:
+                raise GuiError(str(exc)) from exc
+        else:
+            raw["studies"] = studies
         renamed = ""
         try:
             if rename_from and rename_from != key:
@@ -1749,6 +1855,56 @@ class Bridge:
         except QueueError as exc:
             raise GuiError(renamed + str(exc)) from exc
         return f"{renamed}saved {_relative(target, path)}"
+
+    def loop_check(self, form: dict, project: str = "") -> dict[str, Any]:
+        """A loop being made in the editor, checked as ``check`` would:
+        ``{"problems", "notes", "insert", "yaml"}`` -- ``insert`` the
+        results its expressions can read (``r['sweep']['Lc']``, with
+        units), ``yaml`` the file it would save."""
+        from ..engine import loop as lp
+        from ..engine.sequence import SequenceError, parse_sequence
+
+        target = self._project_for(project)
+        words = target.words
+        rows = []
+        try:
+            for n, row in enumerate(form.get("studies") or [], 1):
+                if not row.get("task"):
+                    continue
+                item: dict[str, Any] = {words.task: row["task"]}
+                for key, label in (("settings", "settings"), ("analysis", "analysis")):
+                    value = _mapping(row.get(key), f"study {n}'s {label}")
+                    if value:
+                        item[key] = value
+                if row.get("name"):
+                    item["name"] = row["name"].strip()
+                needs = [
+                    x.strip() for x in (row.get("needs") or "").split(",") if x.strip()
+                ]
+                if needs:
+                    item["needs"] = needs
+                rows.append(item)
+            repeat = {"studies": rows, **_repeat_from(form.get("loop") or {})}
+        except ValueError as exc:
+            return {"problems": [str(exc)], "notes": [], "insert": [], "yaml": ""}
+        raw = {"version": 1, "name": form.get("name") or "loop", "repeat": repeat}
+        text = yaml.safe_dump(raw, sort_keys=False, width=100)
+        try:
+            spec = parse_sequence(raw, form.get("key") or "loop", words)
+        except SequenceError as exc:
+            return {"problems": exc.problems, "notes": [], "insert": [], "yaml": text}
+        problems, notes = lp.check(target, spec.loop, form.get("campaign") or "")
+        insert = [
+            {
+                "label": f"r['{entry}']['{name}']" + (f" ({unit})" if unit else ""),
+                "value": f"r['{entry}']['{name}']",
+            }
+            for entry, outs in lp.declared(
+                target, spec.loop, form.get("campaign") or ""
+            ).items()
+            for name, unit in sorted(outs.items())
+        ]
+        return {"problems": problems, "notes": notes, "insert": insert, "yaml": text}
 
     # -- reports --------------------------------------------------------
 
@@ -2460,3 +2616,185 @@ def _settings_text(value) -> str:
     if isinstance(value, (dict, list)):
         return yaml.safe_dump(value, default_flow_style=True, width=10**6).strip()
     return str(value)
+
+
+def _loop_tag(loop: dict) -> str:
+    """``L03 round 2`` for a loop's study, "" for any other."""
+    if not loop:
+        return ""
+    return f"{loop.get('id', '')} round {loop.get('round', '?')}"
+
+
+def _loop_actions(state: dict) -> list[str]:
+    """The buttons a loop's row offers in its status."""
+    from ..engine import loop as lp
+
+    status = state.get("status")
+    out = []
+    if status in lp.ACTIVE and not (state.get("flags") or {}).get("stop_after_round"):
+        out.append("stop-after-round")
+    if status in (lp.STOPPED, lp.FAILED):
+        out.append("resume")
+    if status in (lp.MAX_ROUNDS, lp.UNRESOLVED):
+        out.append("more")
+    if state.get("untaken") and status in lp.ENDED:
+        out.append("apply-step")
+    return out
+
+
+def _loop_row(key: str, state: dict) -> dict[str, Any]:
+    from ..engine import loop as lp
+
+    return {
+        "key": key,
+        "id": state["id"],
+        "label": state.get("label", ""),
+        "summary": lp.summary(state),
+        "status": state.get("status", ""),
+        "message": state.get("message", ""),
+        "current": state.get("current", ""),
+        "round": state.get("round", 1),
+        "max_rounds": (state.get("spec") or {}).get("max_rounds", 1),
+        "untaken": bool(state.get("untaken")),
+        "pending": state.get("pending"),
+        "campaign": state.get("campaign", ""),
+        "why": state.get("why", ""),
+        "added_by": state.get("added_by", ""),
+        "created": state.get("created", ""),
+        "active": state.get("status") in lp.ACTIVE,
+        "stop_after_round": bool((state.get("flags") or {}).get("stop_after_round")),
+        "actions": _loop_actions(state),
+        "until": (state.get("spec") or {}).get("until", {}),
+    }
+
+
+def _loop_rounds(state: dict) -> list[dict[str, Any]]:
+    """Per round: the until quantity, the verdict, the step and its runs."""
+    from ..engine import loop as lp
+
+    rows = []
+    for one in state.get("history") or []:
+        judged = one.get("until") or {}
+        step = one.get("step") or {}
+        notes = step.get("notes") or {}
+        rows.append(
+            {
+                "round": one.get("round"),
+                "verdict": one.get("verdict", ""),
+                "until": (
+                    lp._line(judged) if judged.get("deviation") is not None else ""
+                ),
+                "deviation": judged.get("deviation"),
+                "error": judged.get("error"),
+                "tolerance": judged.get("tolerance"),
+                "kind": judged.get("kind"),
+                "value": judged.get("value"),
+                "unit": judged.get("unit"),
+                "step": {
+                    name: {
+                        "value": value,
+                        "before": (notes.get(name) or {}).get("before"),
+                        "clamped": bool((notes.get(name) or {}).get("clamped")),
+                    }
+                    for name, value in (step.get("values") or {}).items()
+                },
+                "writes": one.get("writes") or [],
+                "runs": one.get("runs") or {},
+                "retries": one.get("retries") or [],
+                "restarted": one.get("restarted", 0),
+            }
+        )
+    return rows
+
+
+def _loop_fields(repeat: dict | None) -> dict[str, Any]:
+    """A loop's keys as the sequence editor's fields."""
+    repeat = repeat or {}
+    until = repeat.get("until") or {}
+
+    def text(value) -> str:
+        return (
+            yaml.safe_dump(value, sort_keys=False, width=100).strip() if value else ""
+        )
+
+    return {
+        "on": bool(repeat),
+        "until_after": str(until.get("after") or ""),
+        "until_output": str(until.get("output") or ""),
+        "set": text(repeat.get("set")),
+        "max_rounds": repeat.get("max_rounds", 3),
+        "step_after_last_round": bool(repeat.get("step_after_last_round")),
+        "analysis_retries": repeat.get("analysis_retries", 1),
+        "first": text(repeat.get("first")),
+        "finally": text((repeat.get("finally") or {}).get("set")),
+    }
+
+
+def _repeat_from(loop: dict) -> dict[str, Any]:
+    """The editor's loop fields as a ``repeat:`` block (its studies apart).
+
+    Raises:
+        ValueError: For a field that is not a YAML mapping, or a number
+            that is not one.
+    """
+
+    def block(name: str) -> dict:
+        text = loop.get(name) or ""
+        if not str(text).strip():
+            return {}
+        try:
+            value = yaml.safe_load(text)
+        except yaml.YAMLError as exc:
+            raise ValueError(f"{name}: not valid YAML: {exc}") from exc
+        if not isinstance(value, dict):
+            raise ValueError(f"{name}: write a mapping (name: ...)")
+        return value
+
+    def number(name: str, default: int) -> int:
+        value = loop.get(name)
+        if value in (None, ""):
+            return default
+        try:
+            return int(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"{name.replace('_', ' ')} must be a whole number"
+            ) from exc
+
+    out: dict[str, Any] = {
+        "until": {
+            k: v
+            for k, v in (
+                ("after", loop.get("until_after") or ""),
+                ("output", loop.get("until_output") or ""),
+            )
+            if v
+        },
+        "max_rounds": number("max_rounds", 3),
+        "analysis_retries": number("analysis_retries", 1),
+    }
+    if loop.get("step_after_last_round"):
+        out["step_after_last_round"] = True
+    for name in ("set", "first"):
+        value = block(name)
+        if value:
+            out[name] = value
+    final = block("finally")
+    if final:
+        out["finally"] = {"set": final}
+    return out
+
+
+def _loop_outputs(target) -> list[dict[str, str]]:
+    """The parameter targets a loop can stop on (they have a tolerance),
+    each with its tolerance shown."""
+    hook = getattr(target.backend, "parameter_specs", None)
+    specs = dict(hook() or {}) if hook else {}
+    out = []
+    for name, spec in sorted(specs.items()):
+        tol = (spec or {}).get("tolerance")
+        if tol is None:
+            continue
+        shown = f"{tol * 100:g}%" if isinstance(tol, (int, float)) else str(tol)
+        out.append({"label": f"{name} (tolerance {shown})", "value": name})
+    return out

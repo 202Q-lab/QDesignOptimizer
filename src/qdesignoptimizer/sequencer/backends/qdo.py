@@ -1603,6 +1603,15 @@ class QDOBackend(SwitchableStore):
             getattr(job, "result_sources", {}) or {},
         )
 
+    def parameter_targets(self) -> dict[str, Any]:
+        """The project's parameter targets (``p`` in a loop's ``set:``)."""
+        return dict(self.project.parameter_targets())
+
+    def parameter_units(self) -> dict[str, str | None]:
+        """Each parameter target's unit (its spec's, else its kind's)."""
+        specs = self.parameter_specs()
+        return {k: parameter_unit(k, specs) for k in self.project.parameter_targets()}
+
     def parameter_specs(self) -> dict[str, dict]:
         """The project's parameter specs (its optional
         ``parameter_specs`` hook): ``{param: {"tolerance": ..., "unit":

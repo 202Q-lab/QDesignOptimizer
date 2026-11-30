@@ -273,9 +273,12 @@ class Workspace:
         seen = set(order)
         return order + [k for k in present if k not in seen]
 
-    def added(self, project: Project, ids: Iterable[str]) -> list[str]:
+    def added(
+        self, project: Project, ids: Iterable[str], first: bool = False
+    ) -> list[str]:
         """Put studies just queued in ``project`` at the end of the
-        shared order; returns their keys.
+        shared order (``first``: at its top, a loop's study); returns
+        their keys.
 
         Without this a new study would sit with its own project's
         unlisted ones rather than at the bottom where it was added.
@@ -285,7 +288,7 @@ class Workspace:
         if not self.single:
             with st.order_guard():
                 listed = [k for k in self.ids() if k not in keys]
-                self._write_order(listed + keys)
+                self._write_order(keys + listed if first else listed + keys)
         return keys
 
     def _write_order(self, keys: list[str]) -> None:

@@ -537,6 +537,9 @@ class Runner:
                 self.state.status = st.STOPPED
                 self.state.message = "stopped on request between studies"
                 return
+            # Loops queue their next study (or judge, or step) between
+            # studies: at the start, after each, before finishing.
+            self._advance_loops()
             keys = self.workspace.ids()
             if not keys:
                 if self.keep:
@@ -659,6 +662,19 @@ class Runner:
                 self.state.status = st.ABORTED
                 self.state.message = f"{shown} failed (on_failure: abort)"
                 return
+
+    def _advance_loops(self) -> None:
+        from . import loop as lp
+
+        for name, project in self.workspace.projects.items():
+            try:
+                if lp.advance(project, self.workspace):
+                    for state in lp.all_loops(project):
+                        if state.get("status") not in lp.ACTIVE:
+                            continue
+                        log.info("loop %s", lp.summary(state))
+            except Exception:  # noqa: BLE001 -- a loop's fault, not the runner's
+                log.exception("%s: advancing its loops failed", name)
 
     def _reusable_points(self, folder: Path, job, version: str) -> dict:
         """Points an earlier run of this study already solved, with the
@@ -849,6 +865,7 @@ class Runner:
             **({"campaign": job.campaign} if job.campaign else {}),
             **({"added_by": job.added_by} if job.added_by else {}),
             **({"simulation_only": True} if job.simulation_only else {}),
+            **({"loop": dict(job.loop)} if job.loop else {}),
             **({"code": version} if version else {}),
             "status": st.RUNNING,
             "started": st.now(),

@@ -123,3 +123,90 @@ def test_the_campaign_set_callback_writes_the_store(bridge):
     finally:
         context_value.reset(token)
     assert msg["ok"] and rev == 1, msg
+
+
+# -- loops ---------------------------------------------------------------------
+
+
+@pytest.fixture
+def loop_bridge(tmp_path):
+    from .test_loops import TOY
+
+    made = make_project(tmp_path / "p")
+    made.backend.store_path.write_text(
+        '{"A_value": "8000um", "B_value": "120um"}', "utf-8"
+    )
+    made.backend.params = {"RO1_RF1_g": 11.795e6, "RO1_RF1_delta": 20e6}
+    made.backend.specs = {
+        "RO1_RF1_g": {"tolerance": 0.05, "unit": "Hz"},
+        "RO1_RF1_delta": {"unit": "Hz"},
+    }
+    made.backend.toy = dict(TOY)
+    return Bridge(project=made)
+
+
+def test_a_loop_shows_its_row_its_studies_and_its_buttons(loop_bridge):
+    from .test_loops import _spec
+
+    loop_bridge.project.add_loop(_spec(max_rounds=1), why="tune g")
+    snap = loop_bridge.snapshot()
+    (row,) = snap["loops"]
+    assert row["key"] == "L01" and row["actions"] == ["stop-after-round"]
+    assert snap["rows"][0]["loop"] == "L01 round 1"
+    assert "L01" in str(layout.loops_table(snap, None))
+    assert layout.loops_title(snap) == "Loops (1 running, 1 in all)"
+    Runner(loop_bridge.project).run()
+    snap = loop_bridge.snapshot()
+    (row,) = snap["loops"]
+    assert row["status"] == "max rounds reached"
+    assert row["actions"] == ["more", "apply-step"]
+    assert snap["completed"][0]["loop"] == "L01 round 1"
+    view = loop_bridge.loop_view("L01")
+    assert view["rounds"][0]["verdict"] == "not met"
+    drawn = str(layout.loop_view(view))
+    assert "One more round" in drawn and "Apply step" in drawn
+
+
+def test_the_loop_buttons_and_edit_go_through_the_bridge(loop_bridge):
+    from .test_loops import _spec
+
+    loop_bridge.project.add_loop(_spec(max_rounds=1))
+    Runner(loop_bridge.project).run()
+    app = build_app(project=loop_bridge.project)
+    loop_act = _callback(app, "_loop_act")
+    token = _triggered(
+        '{"action":"apply-step","index":"L01","type":"loopact"}.n_clicks'
+    )
+    try:
+        rev, msg, again = loop_act([1], 0, {"kind": "loop", "key": "L01"})
+    finally:
+        context_value.reset(token)
+    assert msg["ok"], msg
+    assert again["kind"] == "loop" and again["redraw"] == 1
+    loop_save = _callback(app, "_loop_save")
+    token = _triggered('{"index":"L01","type":"loopsave"}.n_clicks')
+    try:
+        rev, msg = loop_save([1], "max_rounds: 4\n", 0)
+        assert msg["ok"], msg
+        rev, msg = loop_save([1], "max_rounds: [\n", 0)
+        assert not msg["ok"] and "YAML" in msg["text"]
+    finally:
+        context_value.reset(token)
+    assert loop_bridge.loop_view("L01")["max_rounds"] == 4
+
+
+def test_a_loop_is_added_from_the_add_menu(loop_bridge, tmp_path):
+    import yaml as _yaml
+
+    from .test_loops import _repeat
+
+    folder = loop_bridge.project.backend.sequence_dir
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "tune_g.yaml").write_text(
+        _yaml.safe_dump({"version": 1, "name": "Tune g", "repeat": _repeat()}), "utf-8"
+    )
+    snap = loop_bridge.snapshot()
+    options = {o["value"]: o["label"] for o in layout.add_options(snap)}
+    assert options["sequence:tune_g"].startswith("loop: Tune g")
+    text = loop_bridge.add("sequence", "tune_g", why="from the menu")
+    assert "started loop L01" in text

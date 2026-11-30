@@ -58,7 +58,8 @@ for.
 | Set a value worked out outside a study, with a record | `campaign set [<campaign>] NAME=VALUE --why "..."` |
 | Queue a study with an analysis of its results | `add <study> --analysis fit.yaml --why "..."` |
 | Run a completed study's analysis again (no solve) | `reanalyse <id or folder> [--analysis other.yaml]` |
-| Queue a study sequence | `sequence <name or file.yaml> --why "..."` |
+| Queue a study sequence (one with `repeat:` starts a loop) | `sequence <name or file.yaml> --why "..."` |
+| Loops: list, show one, press a button, edit | `loop` / `loop L01` / `loop L01 stop-after-round\|resume\|more\|apply-step` (only when the person says) / `loop L01 edit --from changes.yaml` |
 | Reorder | `move <id> --first / --last / --to N / --before <id> / --after <id>` |
 | Change one file of a queued or held study | `write <id> <file> --from <path>` (or the text on standard input) |
 | Put on hold / queue again | `park <id>` / `unpark <id>` |
@@ -231,6 +232,62 @@ entries by number or name; default: every earlier one that writes back),
 values; `=` expressions allowed). A sweep entry in a sequence whose
 defaults have `checks: [converged]` must say `checks: []`.
 
+## Loops
+
+A study sequence file with `repeat:` instead of `studies:` is a loop:
+its studies (the round) run again until an output is on target. Queue
+it with `sequence <file or name>`; it becomes `L01` (`out/loops/L01/
+loop.json`) and queues one study at a time, at the top of the queue,
+with ids `L01-<entry>-r<round>a<attempt>` and `loop:` in their
+`job.yaml`. The runner moves it on between studies.
+
+```yaml
+version: 1
+name: Tune RO1-RF1 coupling g
+repeat:
+  studies:
+  - name: sweep
+    study: B1.ro_rf
+    settings: {sweep: {L_RF1: "=linspace(r['sweep']['Lc'] - 55*um, r['sweep']['Lc'] + 55*um, 8)"}}
+    analysis: {function: qdesignoptimizer.sequencer.analyses:anticrossing,
+               args: {var: L_RF1, near: 7.0e9, output: RO1_RF1_g}}
+  until: {after: sweep, output: RO1_RF1_g}   # judged with RO1_RF1_g's tolerance
+  set:                                       # the step, when until is not met
+    L_coupl: {value: "=v['L_coupl'] * p['RO1_RF1_g'] / r['sweep']['RO1_RF1_g']", range: [55um, 220um]}
+  max_rounds: 3
+  first: {sweep: {settings: {sweep: {L_RF1: [8167um, 8187um, ...]}}}}  # round 1
+  finally: {set: {L_RF1: {value: "=r['sweep']['Lc'] + p['RO1_RF1_delta'] / r['sweep']['slope']"}}}
+```
+
+- Every entry has a `name` (made from its study if left out); `needs`
+  lists names (or a study id from before the loop). `r['<name>']` reads
+  the latest run of that entry in the loop; round 1 cannot read a run
+  that does not exist yet: give it `first:` keys.
+- `until`'s output must have a tolerance (`PARAM_SPECS`). Verdicts:
+  **converged** (within tolerance, its error too), **unresolved**
+  (within tolerance, its error larger: add points and One more round),
+  or not met: then the step -- the entries after `until`'s, then
+  `set:`, each value clamped to its `range`, written to the loop's store.
+  `v` in `set:` is the value `until`'s run used; if the store moved
+  since, the loop stops.
+- The last allowed round does not take its step unless
+  `step_after_last_round: true`: the loop ends *max rounds reached* with
+  the step *untaken* (Apply step takes it). `analysis_retries` (default
+  1): an unbracketed sweep is queued again with its window re-centred.
+- Its studies run with `on_failure: continue`: a failed one fails the
+  loop, not the runner. One cut off (crash, `stop --now`) is requeued.
+  One loop runs per project; a second *waits*.
+- After a loop: `add <study> --needs L01` waits until it has converged
+  and reads its results as `r['L01.sweep'][...]`.
+- `check` (and adding it) refuses a loop whose expressions read an
+  output its studies do not give, or give the wrong unit.
+- The buttons (GUI and `loop L01 <button>`) are the person's: Stop
+  after this round, Resume, One more round, Apply step, and Edit (its
+  values only: `until`, `set`, `max_rounds`, `step_after_last_round`,
+  `analysis_retries`, the entries' `settings` and `analysis`).
+- The report has a section per loop: each round's fit, plot, verdict
+  and step, and what it wrote.
+
 ## Order and dependencies
 
 - A study that uses what another one writes back (`save: true`) lists it
@@ -248,8 +305,10 @@ used (`code` in `result.json`). A study sequence that ran in part on the
 old code is held back ("code changed: continue or restart?" in the GUI)
 until it is decided: `decide <sNN> continue` (the rest runs on the new
 code) or `decide <sNN> restart` (the whole sequence is queued again as a
-new `sNN`, the rest of the old one goes on hold). That decision is the
-person's unless they told you otherwise: tell them what changed and ask.
+new `sNN`, the rest of the old one goes on hold). A loop is decided the
+same way (`decide L01 continue|restart`); restart starts its current
+round again, earlier rounds stand. That decision is the person's unless
+they told you otherwise: tell them what changed and ask.
 
 ## Waiting for results
 

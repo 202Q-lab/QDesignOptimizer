@@ -156,6 +156,47 @@ points gave 6-10%. Use **eight**: six within `±1.5 g/s` of Lc (about
 ±0.25, ±0.75, ±1.5 g/s) and the two far ones. A g whose error exceeds
 the tolerance is *unresolved*, not on target: add points near Lc.
 
+### The whole tune-up as one loop
+
+Steps 3-6 with the direct step (5a) can run as one **loop** (the
+guide's "Loops"): a study sequence file in the chip's
+`study_sequences/`, e.g. `tune_g_B<g>.yaml`:
+
+```yaml
+version: 1
+name: Tune RO<g>-RF<g> coupling g
+campaign: <c>
+repeat:
+  studies:
+  - name: sweep
+    study: <B>.ro_rf
+    simulation_only: true
+    settings:
+      sweep: {design_var_length_resonator_RF<g>: "=linspace(r['sweep']['Lc'] - 55*um, r['sweep']['Lc'] + 55*um, 8)"}
+    analysis: {function: qdesignoptimizer.sequencer.analyses:anticrossing,
+               args: {var: design_var_length_resonator_RF<g>, near: <f_RO in Hz>, output: RO<g>_RF<g>_g}}
+  until: {after: sweep, output: RO<g>_RF<g>_g}
+  set:
+    design_var_coupl_length_RO_RF_<g>:
+      value: "=v['design_var_coupl_length_RO_RF_<g>'] * p['RO<g>_RF<g>_g'] / r['sweep']['RO<g>_RF<g>_g']"
+      range: [<0.5 x L0>um, <2 x L0>um]
+  max_rounds: 3
+  first:                      # round 1: the window from step 2
+    sweep: {settings: {sweep: {design_var_length_resonator_RF<g>: [<L1>um, ..., <L8>um]}}}
+  finally:                    # step 6, once converged
+    set:
+      design_var_length_resonator_RF<g>: {value: "=r['sweep']['Lc'] + p['RO<g>_RF<g>_delta'] / r['sweep']['slope']"}
+```
+
+`RO<g>_RF<g>_delta` must be a parameter target with unit Hz (ask the
+person to add it to `PARAM_SPECS`). Queue it with `sequence
+tune_g_B<g> --by claude --why "..."` (it becomes `L01`); `check` and
+adding it refuse an expression that reads an output the sweep does not
+give. Follow it with `loop L01`; its buttons (Resume, One more round,
+Apply step) are the person's. The report's "Tune-ups" section shows
+every round. No loop has run in Ansys yet: watch the first round's
+`points.json` and plot before the loop steps.
+
 ### 3. Queue one sweep study
 
 The analysis, in a file `anticrossing.yaml`:

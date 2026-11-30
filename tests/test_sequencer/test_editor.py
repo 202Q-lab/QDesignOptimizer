@@ -316,6 +316,7 @@ def test_an_untouched_sequence_editor_is_not_unsaved(bridge):
             "d_checks": view["defaults"]["checks"],
             "d_save": ["save"],
             "d_on_failure": view["defaults"]["on_failure"],
+            **layout.loop_field_values(view["loop"]),
         },
         [dict(r) for r in view["studies"]],
     )
@@ -426,3 +427,96 @@ def test_validate_says_what_would_stop_a_study(bridge, project):
     path = project.queue.folder(job_id) / "job.yaml"
     path.write_text(path.read_text("utf-8") + "checks: 5\n", "utf-8")
     assert bridge.validate(job_id)
+
+
+# -- a loop made in the editor (engine/loop.py) --------------------------------
+
+
+def _loop_bridge(tmp_path):
+    from qdesignoptimizer.sequencer.app.queue_state import Bridge
+
+    from .helpers import make_project
+    from .test_loops import TOY
+
+    made = make_project(tmp_path / "loop")
+    made.backend.store_path.write_text(
+        '{"A_value": "8000um", "B_value": "120um"}', "utf-8"
+    )
+    made.backend.params = {"RO1_RF1_g": 11.795e6, "RO1_RF1_delta": 20e6}
+    made.backend.specs = {
+        "RO1_RF1_g": {"tolerance": 0.05, "unit": "Hz"},
+        "RO1_RF1_delta": {"unit": "Hz"},
+    }
+    made.backend.toy = dict(TOY)
+    return Bridge(project=made)
+
+
+def _loop_form(**loop):
+    return {
+        "name": "Tune g",
+        "defaults": {},
+        "studies": [
+            {
+                "task": "A.calibrate",
+                "name": "sweep",
+                "settings": "sweep: {A_value: \"=linspace(r['sweep']['Lc'] - 55*um, "
+                "r['sweep']['Lc'] + 55*um, 8)\"}",
+                "analysis": "function: qdesignoptimizer.sequencer.analyses:anticrossing, "
+                "args: {var: A_value, near: 7.0e9, output: RO1_RF1_g, plot: false}",
+                "notes": "",
+                "needs": "",
+                "extra": {},
+            }
+        ],
+        "loop": {
+            "on": True,
+            "until_after": "sweep",
+            "until_output": "RO1_RF1_g",
+            "set": "B_value: {value: \"=v['B_value'] * p['RO1_RF1_g'] / "
+            "r['sweep']['RO1_RF1_g']\", range: [50um, 200um]}",
+            "max_rounds": 3,
+            "analysis_retries": 1,
+            "first": "sweep: {settings: {sweep: {A_value: [8167um, 8187um, 8207um, "
+            "8217um, 8227um, 8237um, 8257um, 8277um]}}}",
+            "finally": "",
+            **loop,
+        },
+    }
+
+
+def test_a_loop_is_made_in_the_editor_and_reads_back(tmp_path):
+    bridge = _loop_bridge(tmp_path)
+    assert bridge.loop_check(_loop_form())["problems"] == []
+    bridge.save_sequence("tune_g", _loop_form(), overwrite=False)
+    view = bridge.sequence_view("tune_g")
+    assert view["loop"]["on"] and view["loop"]["until_output"] == "RO1_RF1_g"
+    assert view["studies"][0]["name"] == "sweep"
+    assert "anticrossing" in view["studies"][0]["analysis"]
+    assert view["outputs"] == [
+        {"label": "RO1_RF1_g (tolerance 5%)", "value": "RO1_RF1_g"}
+    ]
+    spec = bridge.project.backend.catalog().sequence("tune_g")
+    assert spec.loop["set"]["B_value"]["range"] == ["50um", "200um"]
+
+
+def test_the_editor_checks_a_loop_as_it_is_typed(tmp_path):
+    bridge = _loop_bridge(tmp_path)
+    found = bridge.loop_check(_loop_form())
+    assert "set: B_value -> um" in found["notes"]
+    assert {"label": "r['sweep']['Lc'] (um)", "value": "r['sweep']['Lc']"} in found[
+        "insert"
+    ]
+    assert "repeat:" in found["yaml"]
+    # A result the study does not give, a value in the wrong unit.
+    bad = bridge.loop_check(
+        _loop_form(
+            set="B_value: {value: \"=r['sweep']['nope'] * 1\", range: [50um, 200um]}"
+        )
+    )
+    assert any("nope" in x for x in bad["problems"])
+    bad = bridge.loop_check(
+        _loop_form(set="B_value: {value: 7GHz, range: [50um, 200um]}")
+    )
+    assert any("not in um" in x for x in bad["problems"])
+    bad = bridge.loop_check(_loop_form(until_output="RO1_RF1_delta"))
+    assert any("no tolerance" in x for x in bad["problems"])

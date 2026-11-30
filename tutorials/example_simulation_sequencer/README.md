@@ -503,6 +503,15 @@ Beyond one study tuning its targets, a study can
   relative to what was measured, e.g. a capacitance
   `"=r['q3d']['C'] * p['g'] / r['sweep']['g']"`.
 
+A study sequence can also be a **loop** (`repeat:` instead of
+`studies:`): its studies run again, round after round, until an output
+is within its target's tolerance; between rounds a step (`set:`, each
+value clamped to a range) moves the design. A loop has its own row in
+the GUI (Stop after this round, Resume, One more round, Apply step,
+Edit) and its own section in the report; it is made in the study
+sequence editor (Repeat as a loop) or as a file, and listed with
+`loop`.
+
 Each parameter target can have a tolerance and a unit beside its value
 (`PARAM_SPECS` in `parameter_targets.py`). Commands that go with these:
 `add --analysis / --values / --simulation-only`, `reanalyse`,

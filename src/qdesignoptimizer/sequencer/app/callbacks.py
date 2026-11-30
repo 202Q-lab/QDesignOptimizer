@@ -82,6 +82,68 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         return target, _msg(text)
 
     @app.callback(
+        Output("title-loops", "children"),
+        Output("title-loops", "style"),
+        Output("loops-table", "children"),
+        Input("snapshot", "data"),
+        Input("selected", "data"),
+    )
+    def _loops(snap, selected):
+        snap = snap or {}
+        title = layout.loops_title(snap)
+        return (
+            title,
+            {} if title else {"display": "none"},
+            layout.loops_table(snap, selected),
+        )
+
+    @app.callback(
+        Output("rev", "data", allow_duplicate=True),
+        Output("message", "data", allow_duplicate=True),
+        Output("selected", "data", allow_duplicate=True),
+        Input({"type": "loopact", "action": ALL, "index": ALL}, "n_clicks"),
+        State("rev", "data"),
+        State("selected", "data"),
+        prevent_initial_call=True,
+    )
+    def _loop_act(_clicks, rev, selected):
+        """A loop's button: Stop after this round, Resume, One more round,
+        Apply step."""
+        if not _clicked():
+            raise PreventUpdate
+        trig = ctx.triggered_id
+        try:
+            text = bridge.loop_act(trig["index"], trig["action"])
+        except GuiError as exc:
+            return (rev or 0) + 1, _msg(str(exc), False), no_update
+        # An open loop view is drawn again with what changed.
+        again = (
+            {**selected, "redraw": (selected.get("redraw") or 0) + 1}
+            if (selected or {}).get("kind") == "loop"
+            and selected.get("key") == trig["index"]
+            else no_update
+        )
+        return (rev or 0) + 1, _msg(text), again
+
+    @app.callback(
+        Output("rev", "data", allow_duplicate=True),
+        Output("message", "data", allow_duplicate=True),
+        Input({"type": "loopsave", "index": ALL}, "n_clicks"),
+        State("loop-edit", "value"),
+        State("rev", "data"),
+        prevent_initial_call=True,
+    )
+    def _loop_save(_clicks, text, rev):
+        """Edit: the loop's values from the YAML in its view."""
+        if not _clicked():
+            raise PreventUpdate
+        try:
+            msg = bridge.loop_edit(ctx.triggered_id["index"], text or "")
+        except GuiError as exc:
+            return no_update, _msg(str(exc), False)
+        return (rev or 0) + 1, _msg(msg)
+
+    @app.callback(
         Output("title-queue", "children"),
         Output("title-hold", "children"),
         Output("title-completed", "children"),
@@ -261,6 +323,7 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         Input("btn-open-new-blank", "n_clicks"),
         Input("btn-open-new-fromtpl", "n_clicks"),
         Input("btn-open-report", "n_clicks"),
+        Input({"type": "lrow", "index": ALL}, "n_clicks"),
         State("new-project", "value"),
         *_EDIT_STATES,
         State("pending-select", "data"),
@@ -269,7 +332,7 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         prevent_initial_call=True,
     )
     def _select(*args):
-        project, *edits, pending, current, tab = args[13:]
+        project, *edits, pending, current, tab = args[14:]
         del pending  # asked again whenever the edits are still there
         if not _clicked():
             return no_update, no_update, no_update, no_update, no_update
@@ -302,7 +365,12 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         elif trig["type"] == "brow":
             target = {"kind": trig["kind"], "key": trig["index"]}
         else:
-            kind = {"qrow": "queue", "crow": "completed", "hrow": "hold"}[trig["type"]]
+            kind = {
+                "qrow": "queue",
+                "crow": "completed",
+                "hrow": "hold",
+                "lrow": "loop",
+            }[trig["type"]]
             target = {"kind": kind, "key": trig["index"]}
         hidden = {"display": "none"}
         same = (target.get("kind"), target.get("key")) == (
@@ -498,6 +566,8 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
                 }
             if kind == "template":
                 return layout.template_view(bridge.template_view(key)), None
+            if kind == "loop":
+                return layout.loop_view(bridge.loop_view(key)), None
             if kind == "campaign":
                 project, _, local = key.rpartition("::")
                 multi = not bridge.workspace.single
@@ -1653,6 +1723,55 @@ def register_editor_callbacks(app, bridge) -> None:
         )
 
     @app.callback(
+        Output("loop-check", "children"),
+        Output("loop-insert", "options"),
+        Output({"type": "seq", "name": "loop_until_after"}, "options"),
+        Input({"type": "seq", "name": ALL}, "value"),
+        Input({"type": "seqrow", "field": ALL, "index": ALL}, "value"),
+        State({"type": "seq", "name": ALL}, "id"),
+        State({"type": "seqrow", "field": ALL, "index": ALL}, "data"),
+        State({"type": "seqrow", "field": ALL, "index": ALL}, "id"),
+        State("seq-meta", "data"),
+    )
+    def _loop_check(values, rvalues, ids, rdatas, rids, meta):
+        """A loop being made, checked as it is typed: what stops it, what
+        each value gives, what its expressions can read."""
+        form = {i["name"]: v for i, v in zip(ids or [], values or [])}
+        rows = _rows_from(rvalues, rdatas, rids)
+        names = [r["name"] for r in rows if r.get("name")]
+        if not form.get("loop_on"):
+            return "", [], names
+        multi = not bridge.workspace.single
+        try:
+            result = bridge.loop_check(
+                {
+                    "key": form.get("key") or "",
+                    "name": form.get("name") or "",
+                    "campaign": form.get("campaign") or "",
+                    "studies": rows,
+                    "loop": layout.loop_from_form(form),
+                },
+                (meta or {}).get("project") or "" if multi else "",
+            )
+        except GuiError as exc:
+            result = {"problems": [str(exc)]}
+        return layout.loop_check_view(result), result.get("insert") or [], names
+
+    @app.callback(
+        Output({"type": "seq", "name": "loop_set"}, "value"),
+        Output("loop-insert", "value"),
+        Input("loop-insert", "value"),
+        State({"type": "seq", "name": "loop_set"}, "value"),
+        prevent_initial_call=True,
+    )
+    def _loop_insert(picked, text):
+        """Insert result: the picked ``r['entry']['output']`` at the end
+        of the step."""
+        if not picked:
+            raise PreventUpdate
+        return (text or "") + picked, None
+
+    @app.callback(
         Output("seq-rows-view", "children"),
         Input({"type": "seqact", "action": ALL, "index": ALL}, "n_clicks"),
         Input("btn-seq-add", "n_clicks"),
@@ -1671,7 +1790,17 @@ def register_editor_callbacks(app, bridge) -> None:
         if trig == "btn-seq-add":
             if not add_task:
                 return no_update
-            rows.append({"task": add_task, "settings": "", "notes": "", "extra": {}})
+            rows.append(
+                {
+                    "task": add_task,
+                    "settings": "",
+                    "notes": "",
+                    "name": "",
+                    "needs": "",
+                    "analysis": "",
+                    "extra": {},
+                }
+            )
         else:
             n, action = trig["index"], trig["action"]
             if action == "remove":
@@ -1738,6 +1867,7 @@ def register_editor_callbacks(app, bridge) -> None:
                 "on_failure": form.get("d_on_failure") or "abort",
             },
             "studies": _rows_from(rvalues, rdatas, rids),
+            "loop": layout.loop_from_form(form),
         }
         overwrite = not meta.get("new") and not meta.get("from_code")
         # A file template whose file name was changed: renamed, then saved.
@@ -1760,7 +1890,16 @@ def _rows_from(values, datas, ids) -> list[dict]:
     rows: dict[int, dict] = {}
     for value, data, i in zip(values or [], datas or [], ids or []):
         row = rows.setdefault(
-            i["index"], {"task": "", "settings": "", "notes": "", "extra": {}}
+            i["index"],
+            {
+                "task": "",
+                "settings": "",
+                "notes": "",
+                "name": "",
+                "needs": "",
+                "analysis": "",
+                "extra": {},
+            },
         )
         row[i["field"]] = data if i["field"] == "extra" else (value or "")
     return [rows[n] for n in sorted(rows)]

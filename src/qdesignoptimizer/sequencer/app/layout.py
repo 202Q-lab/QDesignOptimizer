@@ -159,6 +159,8 @@ def _queue_area() -> Any:
             html.Div(id="queue-jump", className="qs-jump"),
             html.H3("Running", id="title-running", className="qs-h"),
             html.Div(id="running-table"),
+            html.H3("Loops", id="title-loops", className="qs-h"),
+            html.Div(id="loops-table"),
             html.H3("Queue", id="title-queue", className="qs-h"),
             html.Div(id="queue-table"),
             html.Div(
@@ -693,6 +695,7 @@ def queue_table(snap: dict, selected: dict | None) -> Any:
                             *_campaign_tag(row.get("campaign")),
                             *_by_tag(row),
                             *_measure_tag(row),
+                            *_loop_study_tag(row),
                             *_editing_tag(row),
                             *_waits_tag(row),
                             *_code_tag(row),
@@ -794,6 +797,7 @@ def held_table(snap: dict, selected: dict | None) -> Any:
                             *_campaign_tag(row.get("campaign")),
                             *_by_tag(row),
                             *_measure_tag(row),
+                            *_loop_study_tag(row),
                             *_editing_tag(row),
                             *_waits_tag(row),
                         ],
@@ -870,6 +874,7 @@ def completed_table(snap: dict, selected: dict | None, running: bool = False) ->
                             *_campaign_tag(row.get("campaign")),
                             *_by_tag(row),
                             *_measure_tag(row),
+                            *_loop_study_tag(row),
                         ],
                         id={"type": "crow", "index": row["name"]},
                         className="qs-pick",
@@ -1079,6 +1084,11 @@ def add_options(snap: dict) -> list[dict]:
                 f"{sequence_word}: {item['label']} "
                 f"({item['count']} {plural(words.get('task', 'task'))})"
             )
+            if item.get("loop"):
+                label = (
+                    f"loop: {item['label']} ({item['count']} "
+                    f"{plural(words.get('task', 'task'))} a round)"
+                )
         options.append({"label": label, "value": f"{item['kind']}:{item['key']}"})
     return options
 
@@ -2594,6 +2604,7 @@ def sequence_editor(view: dict) -> Any:
                 id="seq-rows-view",
                 children=seq_rows(view.get("studies") or [], view.get("tasks") or []),
             ),
+            loop_form(view),
             html.Div(
                 className="qs-bar",
                 children=[
@@ -2672,6 +2683,35 @@ def seq_rows(rows: list[dict], tasks: list[dict]) -> Any:
                                 placeholder="notes",
                                 style={"flex": "1", "minWidth": "140px"},
                             ),
+                        ],
+                    ),
+                    html.Div(
+                        className="qs-bar",
+                        children=[
+                            dcc.Input(
+                                id={"type": "seqrow", "field": "name", "index": n},
+                                value=r.get("name", ""),
+                                className="qs-input",
+                                placeholder="name (r['name'] reads it)",
+                                style={"flex": "1", "minWidth": "120px"},
+                                debounce=True,
+                            ),
+                            dcc.Input(
+                                id={"type": "seqrow", "field": "needs", "index": n},
+                                value=r.get("needs", ""),
+                                className="qs-input",
+                                placeholder="needs: names or numbers, comma-separated",
+                                style={"flex": "1", "minWidth": "140px"},
+                                debounce=True,
+                            ),
+                            dcc.Input(
+                                id={"type": "seqrow", "field": "analysis", "index": n},
+                                value=r.get("analysis", ""),
+                                className="qs-input",
+                                placeholder="analysis: function: module:name, args: {...}",
+                                style={"flex": "2", "minWidth": "200px"},
+                                debounce=True,
+                            ),
                             # Per-study checks, save, on_failure, as written
                             # in the file: kept as they are.
                             dcc.Store(
@@ -2723,6 +2763,7 @@ def sequence_fields(view: dict) -> dict:
             "d_checks": d.get("checks", ""),
             "d_save": ["save"] if d.get("save") else [],
             "d_on_failure": d.get("on_failure", "abort"),
+            **loop_field_values(view.get("loop") or {}),
         },
         view.get("studies") or [],
     )
@@ -2734,7 +2775,10 @@ def seq_state(fields: dict, rows: list[dict]) -> dict:
     return {
         "fields": {k: (v if v not in (None, "") else "") for k, v in fields.items()},
         "rows": [
-            [r.get("task") or "", r.get("settings") or "", r.get("notes") or ""]
+            [
+                r.get(k) or ""
+                for k in ("task", "settings", "notes", "name", "needs", "analysis")
+            ]
             for r in rows
         ],
     }
@@ -3101,3 +3145,473 @@ def study_picker(components: list[dict], study: dict, sel: dict, index: int) -> 
             dcc.Loading(html.Div(id="pins-pictures"), type="dot"),
         ],
     )
+
+
+# -- loops (engine/loop.py) ------------------------------------------------
+
+#: A loop's buttons: action -> (text, hover).
+LOOP_BUTTONS = {
+    "stop-after-round": (
+        "Stop after this round",
+        "when this round is not met, stop before its step (the step is kept, "
+        "untaken)",
+    ),
+    "resume": ("Resume", "go on where it stopped; a pending write is made first"),
+    "more": ("One more round", "allow one more round (an untaken step is taken first)"),
+    "apply-step": (
+        "Apply step",
+        "take the step the last round worked out but did not take: its studies "
+        "and its writes",
+    ),
+}
+
+
+def _loop_study_tag(row: dict) -> list:
+    """``L03 round 2`` on a loop's study."""
+    if not row.get("loop"):
+        return []
+    return [
+        html.Span(
+            row["loop"],
+            className="qs-tag qs-tag-by",
+            title="a study of this loop and round",
+        )
+    ]
+
+
+def loops_title(snap: dict) -> Any:
+    rows = snap.get("loops") or []
+    running = sum(1 for r in rows if r.get("active"))
+    if not rows:
+        return ""
+    return f"Loops ({running} running, {len(rows)} in all)"
+
+
+def loop_buttons(row: dict) -> list:
+    return [
+        html.Button(
+            LOOP_BUTTONS[action][0],
+            id={"type": "loopact", "action": action, "index": row["key"]},
+            className="qs-btn",
+            title=LOOP_BUTTONS[action][1],
+            n_clicks=0,
+        )
+        for action in row.get("actions") or []
+        if action in LOOP_BUTTONS
+    ]
+
+
+def loops_table(snap: dict, selected: dict | None) -> Any:
+    """A row per loop: what it is at, its current study and its buttons."""
+    rows = snap.get("loops") or []
+    if not rows:
+        return html.Div()
+    picked = (
+        (selected or {}).get("key") if (selected or {}).get("kind") == "loop" else None
+    )
+    body = []
+    for row in rows:
+        lines = [
+            html.Span(
+                [chip(row["status"]), " ", html.B(row["id"]), f"  {row['label']}"],
+                id={"type": "lrow", "index": row["key"]},
+                className="qs-pick",
+                n_clicks=0,
+                title="open its rounds and Edit",
+            ),
+            html.Span(
+                f"  round {row['round']}/{row['max_rounds']}", className="qs-muted"
+            ),
+        ]
+        detail = []
+        if row.get("message"):
+            detail.append(html.Span(row["message"], className="qs-small"))
+        if row.get("current") and row.get("active"):
+            detail.append(
+                html.Span(f"  now: {row['current']}", className="qs-small qs-muted")
+            )
+        if row.get("stop_after_round"):
+            detail.append(html.Span("  stops after this round", className="qs-small"))
+        if row.get("pending"):
+            detail.append(
+                html.Span(
+                    "  a write is pending (Resume makes it)", className="qs-small"
+                )
+            )
+        body.append(
+            html.Div(
+                className="qs-loop",
+                style={
+                    "padding": "6px 8px",
+                    "margin": "4px 0",
+                    "border": "1px solid #cfd8dc",
+                    "borderRadius": "6px",
+                    **(
+                        {"background": theme.SELECTED_BG}
+                        if row["key"] == picked
+                        else {}
+                    ),
+                },
+                children=[
+                    html.Div(lines),
+                    html.Div(detail),
+                    html.Div(loop_buttons(row), className="qs-bar"),
+                ],
+            )
+        )
+    return html.Div(body)
+
+
+def _loop_figure(rounds: list[dict]) -> dict:
+    """The until quantity against round, with its error and the tolerance
+    band: a plain plotly figure (no import)."""
+    shown = [r for r in rounds if r.get("deviation") is not None]
+    if not shown:
+        return {}
+    rel = shown[0].get("kind") == "rel"
+    scale = 100.0 if rel else 1.0
+    x = [r["round"] for r in shown]
+    y = [r["deviation"] * scale for r in shown]
+    err = [(r.get("error") or 0) * scale for r in shown]
+    tol = (shown[-1].get("tolerance") or 0) * scale
+    return {
+        "data": [
+            {
+                "x": x,
+                "y": y,
+                "error_y": {"type": "data", "array": err, "visible": True},
+                "mode": "lines+markers",
+                "name": "deviation",
+            },
+        ],
+        "layout": {
+            "height": 220,
+            "margin": {"l": 50, "r": 10, "t": 10, "b": 40},
+            "xaxis": {"title": "round", "dtick": 1},
+            "yaxis": {
+                "title": "deviation (%)" if rel else "deviation",
+                "zeroline": True,
+            },
+            "shapes": [
+                {
+                    "type": "rect",
+                    "xref": "paper",
+                    "x0": 0,
+                    "x1": 1,
+                    "y0": -tol,
+                    "y1": tol,
+                    "fillcolor": "#c8e6c9",
+                    "opacity": 0.4,
+                    "line": {"width": 0},
+                }
+            ],
+            "showlegend": False,
+        },
+    }
+
+
+def loop_view(data: dict) -> Any:
+    """A loop in the editor pane: its rounds, a plot of the until
+    quantity, its buttons, and Edit (its values, as YAML)."""
+    until = data.get("until") or {}
+    table_rows = []
+    for one in data.get("rounds") or []:
+        step = "; ".join(
+            f"{name}: {item.get('before', '?')} -> {item['value']}"
+            + (" (clamped)" if item.get("clamped") else "")
+            for name, item in (one.get("step") or {}).items()
+        )
+        runs = "; ".join(
+            f"{entry}: {', '.join(names)}"
+            for entry, names in (one.get("runs") or {}).items()
+        )
+        retries = len(one.get("retries") or [])
+        table_rows.append(
+            html.Tr(
+                [
+                    html.Td(str(one.get("round", ""))),
+                    html.Td(chip(one.get("verdict") or "running")),
+                    html.Td(one.get("until", "")),
+                    html.Td(
+                        step or ("" if one.get("verdict") != "not met" else "not taken")
+                    ),
+                    html.Td(
+                        runs + (f" ({retries} retry)" if retries else ""),
+                        className="qs-small",
+                    ),
+                ]
+            )
+        )
+    figure = _loop_figure(data.get("rounds") or [])
+    return html.Div(
+        [
+            html.H3(
+                [chip(data["status"]), " ", data["id"], " ", data.get("label", "")],
+                className="qs-h",
+            ),
+            html.Div(
+                f"until {until.get('output', '')} after {until.get('after', '')}; "
+                f"round {data['round']} of {data['max_rounds']}",
+                className="qs-muted",
+            ),
+            html.Div(data.get("message", ""), className="qs-small"),
+            *(
+                [html.Div(f"why: {data['why']}", className="qs-small qs-muted")]
+                if data.get("why")
+                else []
+            ),
+            html.Div(loop_buttons(data), className="qs-bar"),
+            html.Table(
+                className="qs-table",
+                children=[
+                    html.Thead(
+                        html.Tr(
+                            [
+                                html.Th("round"),
+                                html.Th("verdict"),
+                                html.Th(until.get("output", "until")),
+                                html.Th("step"),
+                                html.Th("studies"),
+                            ]
+                        )
+                    ),
+                    html.Tbody(table_rows),
+                ],
+            ),
+            *(
+                [dcc.Graph(figure=figure, config={"displayModeBar": False})]
+                if figure
+                else []
+            ),
+            html.Details(
+                [
+                    html.Summary("Edit its values"),
+                    html.Div(
+                        "until, set (each with value and range), max_rounds, "
+                        "step_after_last_round, analysis_retries, and each entry's "
+                        "settings and analysis; applies from the next study it "
+                        "queues. Entries cannot be added or removed.",
+                        className="qs-small qs-muted",
+                    ),
+                    dcc.Textarea(
+                        id="loop-edit",
+                        value=data.get("edit_yaml", ""),
+                        style={
+                            "width": "100%",
+                            "height": "260px",
+                            "fontFamily": "monospace",
+                        },
+                        disabled=data["status"] == "converged",
+                    ),
+                    html.Button(
+                        "Save changes",
+                        id={"type": "loopsave", "index": data["key"]},
+                        className="qs-btn",
+                        n_clicks=0,
+                        disabled=data["status"] == "converged",
+                    ),
+                ]
+            ),
+            html.Details(
+                [
+                    html.Summary("The whole loop as it runs"),
+                    html.Pre(data.get("spec_yaml", ""), className="qs-small"),
+                ]
+            ),
+        ]
+    )
+
+
+# -- the loop form of the sequence editor (engine/loop.py) ---------------------
+
+
+def loop_field_values(loop: dict) -> dict[str, Any]:
+    """The loop form's fields as drawn (``seq`` ids ``loop_*``)."""
+    return {
+        "loop_on": ["on"] if loop.get("on") else [],
+        "loop_until_after": loop.get("until_after") or None,
+        "loop_until_output": loop.get("until_output") or None,
+        "loop_set": loop.get("set", ""),
+        "loop_max_rounds": loop.get("max_rounds", 3),
+        "loop_step_after": ["on"] if loop.get("step_after_last_round") else [],
+        "loop_retries": loop.get("analysis_retries", 1),
+        "loop_first": loop.get("first", ""),
+        "loop_finally": loop.get("finally", ""),
+    }
+
+
+def loop_from_form(form: dict) -> dict[str, Any]:
+    """The loop form's fields as ``save_sequence`` and ``loop_check``
+    take them."""
+    return {
+        "on": bool(form.get("loop_on")),
+        "until_after": form.get("loop_until_after") or "",
+        "until_output": form.get("loop_until_output") or "",
+        "set": form.get("loop_set") or "",
+        "max_rounds": form.get("loop_max_rounds"),
+        "step_after_last_round": bool(form.get("loop_step_after")),
+        "analysis_retries": form.get("loop_retries"),
+        "first": form.get("loop_first") or "",
+        "finally": form.get("loop_finally") or "",
+    }
+
+
+def loop_form(view: dict) -> Any:
+    """Repeat as a loop: until which output, the step, how many rounds,
+    round 1's values and what is set once converged; checked as typed."""
+    values = loop_field_values(view.get("loop") or {})
+    names = [r.get("name") for r in view.get("studies") or [] if r.get("name")]
+
+    def row(label, child, hint=""):
+        return html.Div(
+            className="qs-frow",
+            title=hint,
+            children=[html.Label(label), child],
+        )
+
+    def area(name, placeholder, height="70px"):
+        return dcc.Textarea(
+            id={"type": "seq", "name": name},
+            value=values[name],
+            placeholder=placeholder,
+            className="qs-input",
+            style={"height": height, "fontFamily": "monospace", "width": "100%"},
+        )
+
+    return html.Details(
+        open=bool(values["loop_on"]),
+        style={"marginTop": "8px"},
+        children=[
+            html.Summary(html.B("Repeat as a loop")),
+            dcc.Checklist(
+                id={"type": "seq", "name": "loop_on"},
+                options=[
+                    {
+                        "label": " repeat these studies until an output is on target "
+                        "(each needs a name)",
+                        "value": "on",
+                    }
+                ],
+                value=values["loop_on"],
+            ),
+            row(
+                "until, after",
+                dcc.Dropdown(
+                    id={"type": "seq", "name": "loop_until_after"},
+                    options=names,
+                    value=values["loop_until_after"],
+                    placeholder="the study whose output decides (default: the last)",
+                ),
+            ),
+            row(
+                "its output",
+                dcc.Dropdown(
+                    id={"type": "seq", "name": "loop_until_output"},
+                    options=view.get("outputs") or [],
+                    value=values["loop_until_output"],
+                    placeholder="a parameter target with a tolerance",
+                ),
+                "judged with its parameter target's tolerance, set in the "
+                "project's parameter specs (PARAM_SPECS)",
+            ),
+            row(
+                "step (set:)",
+                area(
+                    "loop_set",
+                    "B_value: {value: \"=v['B_value'] * p['g'] / r['sweep']['g']\", "
+                    "range: [50um, 200um]}",
+                ),
+                "design variables worked out from the round, each clamped to its range",
+            ),
+            html.Div(
+                className="qs-bar",
+                children=[
+                    html.Div(
+                        dcc.Dropdown(
+                            id="loop-insert",
+                            options=[],
+                            placeholder="Insert result into the step ...",
+                        ),
+                        style={"minWidth": "280px"},
+                        title="what the studies declare, with units: added at the "
+                        "end of the step",
+                    ),
+                ],
+            ),
+            html.Div(
+                className="qs-bar",
+                children=[
+                    html.Label("max rounds"),
+                    dcc.Input(
+                        id={"type": "seq", "name": "loop_max_rounds"},
+                        value=values["loop_max_rounds"],
+                        type="number",
+                        min=1,
+                        className="qs-input",
+                        style={"width": "70px"},
+                    ),
+                    html.Label("analysis retries"),
+                    dcc.Input(
+                        id={"type": "seq", "name": "loop_retries"},
+                        value=values["loop_retries"],
+                        type="number",
+                        min=0,
+                        className="qs-input",
+                        style={"width": "70px"},
+                    ),
+                    dcc.Checklist(
+                        id={"type": "seq", "name": "loop_step_after"},
+                        options=[
+                            {
+                                "label": " take the step after the last round",
+                                "value": "on",
+                            }
+                        ],
+                        value=values["loop_step_after"],
+                        inline=True,
+                    ),
+                ],
+            ),
+            row(
+                "first round",
+                area(
+                    "loop_first",
+                    "sweep: {settings: {sweep: {A_value: [8167um, 8187um, ...]}}}",
+                ),
+                "round 1's keys for an entry, where its expressions read a run "
+                "that does not exist yet",
+            ),
+            row(
+                "when converged",
+                area(
+                    "loop_finally",
+                    "A_value: {value: \"=r['sweep']['Lc'] + p['delta'] / r['sweep']['slope']\"}",
+                ),
+                "design variables set once, when the loop has converged",
+            ),
+            html.Div(id="loop-check", className="qs-small"),
+        ],
+    )
+
+
+def loop_check_view(result: dict) -> Any:
+    """What the live check of a loop says, and the YAML it saves."""
+    problems = result.get("problems") or []
+    notes = result.get("notes") or []
+    parts: list[Any] = []
+    if problems:
+        parts.append(
+            html.Div(
+                [html.B("Cannot run yet:"), html.Ul([html.Li(x) for x in problems])],
+                style={"color": "#b71c1c"},
+            )
+        )
+    else:
+        parts.append(html.Div("The loop can run.", style={"color": "#1b5e20"}))
+    if notes:
+        parts.append(html.Ul([html.Li(x) for x in notes], className="qs-muted"))
+    if result.get("yaml"):
+        parts.append(
+            html.Details([html.Summary("The file it saves"), html.Pre(result["yaml"])])
+        )
+    return parts

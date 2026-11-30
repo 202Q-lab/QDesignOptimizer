@@ -13,6 +13,8 @@
     python -m qdesignoptimizer.sequencer <sequencer.py> decide [<sNN> continue|restart]
         (a study sequence half run when the project's code changed waits
         for this; without arguments, lists those that wait)
+    python -m qdesignoptimizer.sequencer <sequencer.py> loop [<L03> [show|stop-after-round|resume|more|apply-step|edit --from FILE]]
+        (a study sequence with repeat: starts a loop when queued with ``sequence``)
     python -m qdesignoptimizer.sequencer <sequencer.py> wait <id> [<id> ...] [--timeout S]
         (until each has run; prints its result and folder. Exit 0 all done,
         1 one failed, was stopped or is on hold, 2 one is unknown, 3 timed out)
@@ -199,6 +201,32 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_decide.add_argument("sequence", nargs="?", default="")
     p_decide.add_argument("choice", nargs="?", choices=[CONTINUE, RESTART])
+    p_loop = sub.add_parser(
+        "loop",
+        help="list loops, show one, or press one of its buttons "
+        "(stop-after-round, resume, more, apply-step) or edit it",
+    )
+    p_loop.add_argument("loop", nargs="?", default="", help="the loop (L03)")
+    p_loop.add_argument(
+        "action",
+        nargs="?",
+        default="",
+        choices=[
+            "",
+            "show",
+            "stop-after-round",
+            "resume",
+            "more",
+            "apply-step",
+            "edit",
+        ],
+    )
+    p_loop.add_argument(
+        "--from",
+        dest="source",
+        default=None,
+        help="edit: a YAML file of the changes (until, set, max_rounds, ...)",
+    )
     p_wait = sub.add_parser(
         "wait", help="wait until studies have run; print where their results are"
     )
@@ -388,6 +416,12 @@ def _command(args, workspace: Workspace) -> int:
                 spec = found
             if args.campaign is not None:
                 spec = replace(spec, campaign=args.campaign)
+            if spec.loop:
+                loop_id = project.add_loop(
+                    spec, added_by=args.by, why=args.why, workspace=workspace
+                )
+                print(f"started loop {loop_id}: {spec.label}")
+                return 0
             ids = workspace.added(
                 project, project.add_sequence(spec, added_by=args.by, why=args.why)
             )
@@ -471,6 +505,8 @@ def _command(args, workspace: Workspace) -> int:
             return _wait(args, workspace)
         if args.command == "decide":
             return _decide(args, workspace)
+        if args.command == "loop":
+            return _loop(args, workspace)
         if args.command == "move":
             order = workspace.move(
                 args.id,
@@ -864,6 +900,57 @@ def _write(args, workspace: Workspace) -> int:
             print(f"  - {problem}")
         return 2
     return 0
+
+
+def _loop(args, workspace: Workspace) -> int:
+    """List loops, show one, press a button or edit it."""
+    from . import loop as lp
+
+    if not args.loop:
+        found = False
+        for name, project in workspace.projects.items():
+            for state in lp.all_loops(project):
+                found = True
+                prefix = "" if workspace.single else f"{name}/"
+                print(
+                    prefix
+                    + lp.summary(state)
+                    + (f" -- {state['message']}" if state.get("message") else "")
+                )
+        if not found:
+            print("no loops")
+        return 0
+    project, loop_id = workspace.locate(args.loop)
+    try:
+        if args.action in ("", "show"):
+            state = lp.load(project, loop_id)
+            print(lp.summary(state))
+            if state.get("message"):
+                print(f"  {state['message']}")
+            for one in state.get("history") or []:
+                line = f"  round {one['round']}: {one.get('verdict', '...')}"
+                judged = one.get("until") or {}
+                if judged.get("deviation") is not None:
+                    line += f" ({lp._line(judged)})"
+                step = (one.get("step") or {}).get("values")
+                if step:
+                    line += f"; step {lp._values_text(step)}"
+                print(line)
+            if state.get("current"):
+                print(f"  current study: {state['current']}")
+            return 0
+        if args.action == "edit":
+            if not args.source:
+                print("edit takes --from <changes.yaml>", file=sys.stderr)
+                return 2
+            changes = yaml.safe_load(Path(args.source).read_text("utf-8")) or {}
+            print(lp.edit(project, loop_id, changes))
+            return 0
+        print(lp.act(project, loop_id, args.action, workspace))
+        return 0
+    except lp.LoopError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
 
 
 def _decide(args, workspace: Workspace) -> int:

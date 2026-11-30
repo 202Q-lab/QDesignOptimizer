@@ -173,11 +173,21 @@ def collect(workspace, keys: list[str]) -> list[dict]:
                 str(path).lower().endswith((".png", ".jpg", ".svg"))
                 and Path(path).exists()
                 and result.get("values")
-                and path not in [str(p) for p in pictures or []]
+                and str(path) not in [str(p.get("path")) for p in pictures or []]
             ):
-                pictures = list(pictures or []) + [path]
+                # Shaped like the backend's: a title, the path, a caption.
+                pictures = list(pictures or []) + [
+                    {
+                        "title": f"Analysis: {Path(path).stem.replace('_', ' ')}",
+                        "path": str(path),
+                        "caption": "",
+                        "analysis": True,
+                    }
+                ]
         simulation = _hook_dict(backend, "report_simulation", folder)
         ran_with = _hook_dict(backend, "report_inputs", folder)
+        loop = job.get("loop") if isinstance(job.get("loop"), dict) else {}
+        loop_state = _loop_state(project, loop.get("id", "")) if loop else None
         out.append(
             {
                 "key": key,
@@ -209,10 +219,229 @@ def collect(workspace, keys: list[str]) -> list[dict]:
                 "pictures": pictures,
                 "simulation": simulation,
                 "ran_with": ran_with,
+                "loop": loop,
+                "_loop_state": loop_state,
                 "_backend": backend,
             }
         )
     return out
+
+
+def _loop_state(project, loop_id: str) -> dict | None:
+    from . import loop as lp
+
+    try:
+        return lp.load(project, loop_id)
+    except lp.LoopError:
+        return None
+
+
+def loops_of(runs: list[dict]) -> list[dict]:
+    """The loops the runs belong to, in the order their first run comes:
+    each ``{"state", "runs": {run id: run}}``."""
+    found: dict[tuple[str, str], dict] = {}
+    for run in runs:
+        state = run.get("_loop_state")
+        if not state:
+            continue
+        key = (run["project"], state["id"])
+        entry = found.setdefault(
+            key, {"state": state, "runs": {}, "project": run["project"]}
+        )
+        entry["runs"][run["folder"].name] = run
+    return list(found.values())
+
+
+def _readable(value: Any, unit: Any, error: Any = None) -> str:
+    """``14.592 ± 0.012 MHz``: a frequency in MHz (GHz above 1 GHz), any
+    other value with 5 significant digits and its unit."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return str(value)
+    scale, shown = 1.0, str(unit or "")
+    if shown == "Hz":
+        scale, shown = (1e9, "GHz") if abs(value) >= 1e9 else (1e6, "MHz")
+    if shown == "Hz/um":
+        scale, shown = 1e6, "MHz/um"
+    text = f"{value / scale:.5g}"
+    if isinstance(error, (int, float)) and not isinstance(error, bool):
+        text += f" ± {abs(error) / scale:.2g}"
+    return f"{text} {shown}".strip()
+
+
+def _loop_headline(state: dict) -> str:
+    rounds = state.get("round", 1)
+    status = state.get("status", "")
+    if status == "converged":
+        return f"converged in {rounds} round{'s' if rounds != 1 else ''}"
+    return f"{status} after {rounds} round{'s' if rounds != 1 else ''}"
+
+
+def _loop_brief(found: list[dict], level: str) -> list[str]:
+    """One line per loop: where it ended and what it wrote."""
+    from . import loop as lp
+
+    if not found:
+        return []
+    rows = []
+    for item in found:
+        state = item["state"]
+        last = next(
+            (
+                r.get("until")
+                for r in reversed(state.get("history") or [])
+                if (r.get("until") or {}).get("deviation") is not None
+            ),
+            None,
+        )
+        written = {}
+        for one in state.get("history") or []:
+            for write in one.get("writes") or []:
+                written.update(write.get("values") or {})
+        rows.append(
+            [
+                state["id"],
+                state.get("label", ""),
+                _loop_headline(state),
+                lp._line(last) if last else "",
+                ", ".join(f"{k} = {v}" for k, v in sorted(written.items())),
+            ]
+        )
+    return [
+        "",
+        f"{level} Tune-ups (loops)",
+        "",
+        markdown_table(["Loop", "What", "Ended", "Last measured", "Written"], rows),
+    ]
+
+
+def _loop_full(found: list[dict], level: str, pictures: bool) -> list[str]:
+    """Per loop: each round's measurement (its analysis, points and
+    plot), its verdict and its step, then the result and every write."""
+    from . import loop as lp
+
+    lines: list[str] = []
+    if not found:
+        return lines
+    sub = level + "#"
+    lines += ["", f"{level} Tune-ups (loops)", ""]
+    lines.append(
+        "Each loop measures, judges against the target's tolerance, and steps "
+        "the design until the measurement is on target."
+    )
+    for item in found:
+        state = item["state"]
+        spec = state.get("spec") or {}
+        until = spec.get("until") or {}
+        lines += ["", f"{sub} {state['id']} {state.get('label', '')}", ""]
+        facts = [
+            (
+                "Ended",
+                _loop_headline(state)
+                + (
+                    f" ({state['message']})"
+                    if state.get("message") and state.get("status") != "converged"
+                    else ""
+                ),
+            ),
+            (
+                "Until",
+                f"{until.get('output', '')} after {until.get('after', '')}, "
+                "within its tolerance and its error",
+            ),
+            (
+                "Step",
+                ", ".join(
+                    f"{k} = {v.get('value')}"
+                    + (f" in {v['range']}" if v.get("range") else "")
+                    for k, v in (spec.get("set") or {}).items()
+                ),
+            ),
+            (
+                "When converged",
+                ", ".join(
+                    f"{k} = {v.get('value')}"
+                    for k, v in ((spec.get("finally") or {}).get("set") or {}).items()
+                ),
+            ),
+            ("Rounds allowed", str(spec.get("max_rounds", ""))),
+            ("Campaign", state.get("campaign", "")),
+            ("Why", state.get("why", "")),
+            (
+                "Step left untaken",
+                "yes: Apply step takes it" if state.get("untaken") else "",
+            ),
+        ]
+        lines += [f"- **{name}:** {value}" for name, value in facts if value]
+        for one in state.get("history") or []:
+            lines += ["", f"{sub}# Round {one.get('round')}", ""]
+            judged = one.get("until") or {}
+            if judged.get("deviation") is not None:
+                measured = _readable(
+                    judged.get("value"), judged.get("unit"), judged.get("error_value")
+                )
+                lines.append(
+                    f"- **{until.get('output', '')}:** {measured} -- "
+                    f"{lp._line(judged)}: **{one.get('verdict', '')}**"
+                )
+            elif one.get("verdict"):
+                lines.append(f"- **Verdict:** {one['verdict']}")
+            for entry, names in (one.get("runs") or {}).items():
+                for name in names:
+                    run = item["runs"].get(name)
+                    line = f"- **{entry}:** {name}"
+                    if run is not None:
+                        extras = []
+                        if run.get("points"):
+                            extras.append(f"{len(run['points'])} points")
+                        for out_name, value in sorted(
+                            (run.get("values") or {}).items()
+                        ):
+                            if out_name != until.get("output") and isinstance(
+                                value, dict
+                            ):
+                                extras.append(
+                                    f"{out_name} "
+                                    + _readable(
+                                        value.get("value"),
+                                        value.get("unit"),
+                                        value.get("error"),
+                                    )
+                                )
+                        if extras:
+                            line += " (" + "; ".join(extras) + ")"
+                    lines.append(line)
+                    if pictures and run is not None:
+                        for picture in run.get("pictures") or []:
+                            if picture.get("analysis"):  # the fit's plot
+                                lines += [
+                                    "",
+                                    f"![{entry}, round {one.get('round')}]({_link(picture['path'])})",
+                                    "",
+                                ]
+                                break
+            for retry in one.get("retries") or []:
+                lines.append(
+                    f"- **Retried:** {retry['entry']} ({retry['run']} not bracketed) "
+                    f"with {retry['with']}"
+                )
+            step = one.get("step") or {}
+            for name, value in (step.get("values") or {}).items():
+                note = (step.get("notes") or {}).get(name) or {}
+                text = f"- **Step:** {name} {note.get('before', '?')} -> {value}"
+                if note.get("clamped"):
+                    text += f" (clamped from {_num(note.get('computed'))})"
+                lines.append(text)
+            for write in one.get("writes") or []:
+                if write.get("kind") == "finally":
+                    lines.append(
+                        "- **When converged, written:** "
+                        + ", ".join(
+                            f"{k} = {v}" for k, v in sorted(write["values"].items())
+                        )
+                    )
+            if one.get("restarted"):
+                lines.append(f"- Restarted {one['restarted']} time(s) on new code")
+    return lines
 
 
 # -- fabrication -----------------------------------------------------------
@@ -499,12 +728,18 @@ def brief(
     one line per study: where it ended against its targets."""
     found = designs(runs) if found is None else found
     lines, level = _head(runs, found, made, images)
+    lines += _loop_brief(loops_of(runs), level)
     lines += ["", f"{level} Studies", ""]
     rows = []
     for run in runs:
         rows.append(
             [
-                run["id"],
+                run["id"]
+                + (
+                    f" ({run['loop'].get('id')} round {run['loop'].get('round')})"
+                    if run.get("loop")
+                    else ""
+                ),
                 run["started"][:16],
                 run["status"],
                 _worst_line(run) or _outputs_line(run),
@@ -536,6 +771,7 @@ def full(
     found = designs(runs) if found is None else found
     lines, level = _head(runs, found, made, images)
     sub = level + "#"
+    lines += _loop_full(loops_of(runs), level, pictures)
     if runs:
         lines += ["", f"{level} Studies", ""]
         lines.append("How the design got here: the studies, in the order they ran.")
@@ -573,6 +809,20 @@ def full(
             ),
             ("Ran", f"{run['started']} to {run['finished']}"),
             ("Settings", ", ".join(f"{k}={v}" for k, v in run["settings"].items())),
+            (
+                "Loop",
+                (
+                    f"{run['loop'].get('id')} round {run['loop'].get('round')}, "
+                    f"{run['loop'].get('entry')}"
+                    + (
+                        f" (attempt {run['loop'].get('attempt')})"
+                        if (run["loop"].get("attempt") or 1) > 1
+                        else ""
+                    )
+                    if run.get("loop")
+                    else ""
+                ),
+            ),
             ("Queued by", run["added_by"]),
             ("Why", run["why"]),
             ("Notes", run["notes"]),

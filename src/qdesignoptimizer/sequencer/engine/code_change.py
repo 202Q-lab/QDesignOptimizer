@@ -108,7 +108,10 @@ def changed_files(before: dict[str, str], after: dict[str, str]) -> list[str]:
 
 
 def sequence_of(job: Job) -> str:
-    """The study sequence a study belongs to (``s007``), "" for none."""
+    """The study sequence a study belongs to (``s007``), or its loop
+    (``L03``), "" for none."""
+    if job.loop:
+        return str(job.loop.get("id") or "")
     return str((job.sequence or {}).get("id") or "")
 
 
@@ -194,6 +197,14 @@ def decide(project, sequence: str, choice: str) -> list[str]:
     current = code_version(project)
     record: dict[str, Any] = {"choice": choice, "code": current, "at": st.now()}
     made: list[str] = []
+    from .loop import is_loop_id, restart_round
+
+    if choice == RESTART and is_loop_id(sequence):
+        # A loop restarts its round, not the whole loop: the hold is
+        # released as "continue", noting the restart.
+        state_round = restart_round(project, sequence)
+        record = {**record, "choice": CONTINUE, "restarted_round": state_round}
+        choice = CONTINUE
     if choice == RESTART:
         made, skipped = restart(project, sequence)
         record["as"] = sequence_of(project.job(made[0])) if made else ""
