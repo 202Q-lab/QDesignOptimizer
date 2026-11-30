@@ -351,7 +351,7 @@ def _loop_full(found: list[dict], level: str, pictures: bool) -> list[str]:
             (
                 "Step",
                 ", ".join(
-                    f"{k} = {v.get('value')}"
+                    f"{k} <- {str(v.get('value')).lstrip('=')}"
                     + (f" in {v['range']}" if v.get("range") else "")
                     for k, v in (spec.get("set") or {}).items()
                 ),
@@ -359,7 +359,7 @@ def _loop_full(found: list[dict], level: str, pictures: bool) -> list[str]:
             (
                 "When converged",
                 ", ".join(
-                    f"{k} = {v.get('value')}"
+                    f"{k} <- {str(v.get('value')).lstrip('=')}"
                     for k, v in ((spec.get("finally") or {}).get("set") or {}).items()
                 ),
             ),

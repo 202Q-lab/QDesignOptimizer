@@ -348,3 +348,115 @@ def test_the_loop_command_shows_and_presses(project, capsys):
     assert "applying the step" in capsys.readouterr().out
     assert main([str(adapter), "loop", "L01", "resume"]) == 1
     assert "resume is for" in capsys.readouterr().err
+
+
+# -- loops that do not get there -------------------------------------------------
+
+
+def test_a_loop_whose_step_is_clamped_ends_at_max_rounds(project):
+    """The range keeps the coupling at 110um or more, where g stays +10%:
+    every round is not met, each step is clamped, and the last round's
+    step is left untaken."""
+    loop_id = project.add_loop(
+        _spec(
+            set={
+                "B_value": {
+                    "value": "=v['B_value'] * p['RO1_RF1_g'] / r['sweep']['RO1_RF1_g']",
+                    "range": ["110um", "200um"],
+                }
+            }
+        )
+    )
+    Runner(project).run()
+    state = lp.load(project, loop_id)
+    assert state["status"] == lp.MAX_ROUNDS and state["round"] == 3
+    assert [r["verdict"] for r in state["history"]] == ["not met"] * 3
+    for one in state["history"][:2]:
+        note = one["step"]["notes"]["B_value"]
+        assert note["clamped"] and note["computed"] < 110
+        assert _um(one["step"]["values"]["B_value"]) == pytest.approx(110)
+    assert "step" not in state["history"][2] and state["untaken"]
+    assert _um(_store(project)["B_value"]) == pytest.approx(110)
+    # No finally: it did not converge.
+    assert _um(_store(project)["A_value"]) == pytest.approx(8000)
+    assert project.need_state(loop_id) == "failed"
+    assert "max rounds reached" in lp.summary(state)
+
+
+def test_a_loop_on_target_but_with_a_large_error_is_unresolved(project):
+    """g within 5% but measured to worse than 5%: the loop does not call
+    it converged, takes no step, and One more round measures again at
+    the same design."""
+    project.backend.store_path.write_text(
+        json.dumps({"A_value": "8000um", "B_value": "97um"}), "utf-8"
+    )
+    project.backend.toy = {**TOY, "noise": 2e6}  # g +3.0% ± 6.9%
+    loop_id = project.add_loop(_spec())
+    Runner(project).run()
+    state = lp.load(project, loop_id)
+    assert state["status"] == lp.UNRESOLVED, state["message"]
+    judged = state["history"][0]["until"]
+    assert abs(judged["deviation"]) <= 0.05 < judged["error"]
+    assert "error exceeds it" in state["message"]
+    assert _store(project)["B_value"] == "97um"  # no step
+    lp.act(project, loop_id, "more")
+    state = lp.load(project, loop_id)
+    assert state["round"] == 2 and state["status"] == lp.RUNNING
+    assert _store(project)["B_value"] == "97um"
+
+
+# -- fixes from the review ------------------------------------------------------
+
+
+def test_an_output_that_was_not_judged_fails_the_loop_rather_than_stepping(project):
+    loop_id = project.add_loop(_spec())
+    project.backend.specs = {"RO1_RF1_delta": {"unit": "Hz"}}  # tolerance gone
+    Runner(project).run()
+    state = lp.load(project, loop_id)
+    assert state["status"] == lp.FAILED and "was not judged" in state["message"]
+    assert _store(project)["B_value"] == "120um"  # no step
+
+
+def test_resume_after_a_failed_study_solves_it_again(project):
+    project.backend.toy = None  # the fit fails
+    loop_id = project.add_loop(_spec())
+    Runner(project).run()
+    assert lp.load(project, loop_id)["status"] == lp.FAILED
+    project.backend.toy = dict(TOY)
+    lp.act(project, loop_id, "resume")
+    (again,) = project.queue.ids()
+    assert again == "L01-sweep-r1a1x1"
+    Runner(project).run()
+    assert lp.load(project, loop_id)["status"] == lp.CONVERGED
+
+
+def test_store_values_are_compared_as_quantities():
+    assert lp._same_value("600 um", "600um")
+    assert lp._same_value("600um", "0.6mm")
+    assert not lp._same_value("600um", "601um")
+    assert not lp._same_value("600um", "600Hz")
+
+
+def test_a_loop_that_raises_while_driven_fails(project, monkeypatch):
+    loop_id = project.add_loop(_spec())
+
+    def broken(*_a, **_k):
+        raise OSError("held open")
+
+    monkeypatch.setattr(project, "runs_of", broken)
+    monkeypatch.setattr(project, "pending_state", lambda _id: "")
+    lp.advance(project)
+    state = lp.load(project, loop_id)
+    assert state["status"] == lp.FAILED and "held open" in state["message"]
+
+
+def test_stop_after_this_round_is_forgotten_once_a_round_is_judged(project):
+    project.backend.store_path.write_text(
+        json.dumps({"A_value": "8000um", "B_value": "97um"}), "utf-8"
+    )
+    project.backend.toy = {**TOY, "noise": 2e6}  # unresolved
+    loop_id = project.add_loop(_spec())
+    lp.act(project, loop_id, "stop-after-round")
+    Runner(project).run()
+    state = lp.load(project, loop_id)
+    assert state["status"] == lp.UNRESOLVED and not state["flags"]

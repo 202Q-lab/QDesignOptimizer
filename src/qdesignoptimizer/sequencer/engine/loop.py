@@ -497,7 +497,11 @@ def advance(project, workspace=None) -> bool:
             for state in active:
                 for _ in range(50):  # one transition a pass, until settled
                     before = json.dumps(state, sort_keys=True)
-                    _drive(project, state, workspace)
+                    try:
+                        _drive(project, state, workspace)
+                    except Exception as exc:  # noqa: BLE001 -- the loop says why
+                        log.exception("loop %s", state["id"])
+                        _end(state, FAILED, f"{type(exc).__name__}: {exc}")
                     if json.dumps(state, sort_keys=True) == before:
                         break
                     changed = True
@@ -589,6 +593,15 @@ def _entry_done(project, state: dict, run: Path, record: dict) -> None:
     one["until"] = {**judged, "run": run.name, "verdict": verdict}
     one["verdict"] = verdict
     state["until_run"] = run.name
+    stop_asked = state["flags"].pop("stop_after_round", False)
+    if verdict == FAILED:
+        _end(
+            state,
+            FAILED,
+            f"{state['spec']['until']['output']} was not judged in {run.name} "
+            "(not among its outputs, or no tolerance or unit to judge it by)",
+        )
+        return
     if verdict == CONVERGED:
         final = (state["spec"].get("finally") or {}).get("set") or {}
         if final:
@@ -611,7 +624,7 @@ def _entry_done(project, state: dict, run: Path, record: dict) -> None:
         )
         return
     # Not met.
-    if state["flags"].pop("stop_after_round", False):
+    if stop_asked:
         state["untaken"] = True
         _end(state, STOPPED, f"stopped after round {state['round']}: step not taken")
         return
@@ -845,7 +858,7 @@ def _evaluate(project, state: dict, block: dict) -> tuple[dict, dict]:
     for name, item in block.items():
         if name not in store:
             raise LoopError(f"{name} is not in the store")
-        if name in v and str(v[name]) != str(store[name]):
+        if name in v and not _same_value(v[name], store[name]):
             raise LoopError(
                 f"{name} is {store[name]} in the store but {until_name(state)} ran "
                 f"with {v[name]}: something else wrote it; Resume after checking"
@@ -869,6 +882,24 @@ def _evaluate(project, state: dict, block: dict) -> tuple[dict, dict]:
         values[name] = f"{value:.8g}{unit}"
         notes[name] = note
     return values, notes
+
+
+def _same_value(a, b) -> bool:
+    """Whether two store values are the same quantity, however written
+    (``600 um``, ``600um``, ``0.6mm``)."""
+    from . import units
+
+    if str(a) == str(b):
+        return True
+    try:
+        x, xu = units.parse_quantity(a)
+        y, yu = units.parse_quantity(b)
+    except units.UnitError:
+        return False
+    if not xu.same_dimension(yu):
+        return False
+    x, y = x * xu.scale, y * yu.scale
+    return abs(x - y) <= 1e-9 * max(abs(x), abs(y), 1e-300)
 
 
 def until_name(state: dict) -> str:
@@ -980,17 +1011,16 @@ def _begin(project, state: dict, action: str) -> None:
     state["attempt"] = 1
     state.pop("retry", None)
     current = state.get("current") or ""
-    if current and (project.pending_state(current) or project.runs_of(current)):
-        runs = project.runs_of(current)
-        if (
-            runs
-            and st.result_of(runs[-1]).get("status") != st.DONE
-            and not project.pending_state(current)
-        ):
-            state["current"] = ""  # failed: queued again, fresh from the spec
-            state["restarts"] = int(state.get("restarts", 0)) + 1
-        return
+    if current and project.pending_state(current):
+        return  # still queued or running: it goes on from there
     state["current"] = ""
+    # The entry is queued again, fresh from the spec; if its id already
+    # has a run that failed, a new id, so that run is not adopted again.
+    # A successful one is adopted: judged again, not solved again.
+    entry = _entries(state)[state["index"]]["name"]
+    runs = project.runs_of(study_id(state, entry))
+    if runs and st.result_of(runs[-1]).get("status") != st.DONE:
+        state["restarts"] = int(state.get("restarts", 0)) + 1
 
 
 def edit(project, loop_id: str, changes: dict) -> str:
@@ -1063,7 +1093,7 @@ def edit(project, loop_id: str, changes: dict) -> str:
     return f"{loop_id} edited; applies from the next study it queues"
 
 
-def restart_round(project, loop_id: str) -> str:
+def restart_round(project, loop_id: str) -> int:
     """A code change, decided *restart*: the held study is removed and the
     round starts again at its first entry. Earlier rounds stand."""
     with st.order_guard():
@@ -1081,7 +1111,7 @@ def restart_round(project, loop_id: str) -> str:
         )
         save(project, state)
     advance(project)
-    return state["message"]
+    return int(state["round"])
 
 
 # -- reading --------------------------------------------------------------

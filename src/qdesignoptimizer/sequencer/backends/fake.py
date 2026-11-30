@@ -24,6 +24,7 @@ A demo project is one file::
 from __future__ import annotations
 
 import json
+import math
 import time
 from pathlib import Path
 from typing import Any
@@ -290,6 +291,9 @@ class FakeBackend(SwitchableStore):
                 g *= parse_quantity(variables[toy["g_var"]])[0] / float(toy["g_ref"])
             half = (detuning**2 / 4 + g**2) ** 0.5
             mid = float(toy["f0"]) + detuning / 2
+            # Measurement noise (Hz), the same at the same point: a fit
+            # with an error (an unresolved loop).
+            half += float(toy.get("noise", 0.0)) * math.sin(7.3 * x)
             parameters.update(
                 lower_freq=mid - half,
                 upper_freq=mid + half,
