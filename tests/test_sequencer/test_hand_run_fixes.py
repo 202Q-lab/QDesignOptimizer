@@ -437,3 +437,32 @@ def test_export_refuses_a_run_that_has_not_finished(project):
 
     with pytest.raises(QueueError, match="has not finished"):
         cli._export(argparse.Namespace(study=done.name, to=None), One())
+
+
+def test_stop_now_cuts_off_a_solving_worker_and_keeps_the_rest(tmp_path):
+    """A real worker process, ended mid-solve by stop --now."""
+    from qdesignoptimizer.sequencer.engine import state as st_
+    from qdesignoptimizer.sequencer.engine.workspace import open_workspace
+
+    folder = tmp_path / "w"
+    folder.mkdir()
+    (folder / "sequencer.py").write_text(ADAPTER, "utf-8")
+    workspace = open_workspace([folder / "sequencer.py"], isolate=True)
+    try:
+        (project,) = workspace.projects.values()
+        project.add(_task(project), {"seconds": 60})
+        later = project.add(_task(project))
+        threading.Timer(8.0, st_.request_stop_now, args=(workspace.state_dir,)).start()
+        began = time.monotonic()
+        Runner(workspace).run()
+        assert time.monotonic() - began < 45
+        (cut,) = project.queue.completed()
+        record = json.loads((cut / "result.json").read_text("utf-8"))
+        assert record["outcome"] == "interrupted"
+        assert record["interrupted"] is True
+        assert "stopped now on request" in record["message"]
+        assert "committed" not in record or not record["committed"]
+        # The runner stopped: the next study is still queued, not cut off.
+        assert project.queue.ids() == [later]
+    finally:
+        workspace.close()
