@@ -714,6 +714,7 @@ class Project:
             needs=list(dict.fromkeys([*(needs or []), *(needs_named or {}).values()])),
             added_by=added_by,
             why=why,
+            simulation_only=bool(simulation_only),
         )
         queue.add(job, files, self.words)
         return job_id

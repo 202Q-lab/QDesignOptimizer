@@ -139,6 +139,11 @@ class FakeBackend(SwitchableStore):
     #: The file of a study's own parameter targets (on top of ``params``).
     params_file = PARAMS
 
+    @staticmethod
+    def simulation_only(files: dict[str, str]) -> dict[str, str]:
+        """Every target off: the fake judges nothing, so its files stay."""
+        return dict(files)
+
     def files(self) -> list[FileSpec]:
         return [
             FileSpec(TASK_FILE, "Task", about="What the fake task does"),

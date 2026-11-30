@@ -63,6 +63,7 @@ _KEYS = {
     "analysis",
     "declared_outputs",
     "needs_named",
+    "simulation_only",
 }
 
 
@@ -110,6 +111,9 @@ class Job:
     #: The names it reads needed studies by (``r['<name>']``):
     #: ``{name: id}``, beside ``needs``.
     needs_named: dict = field(default_factory=dict)
+    #: Every target off when queued: it measures, nothing is judged or
+    #: written back (shown as "measures only").
+    simulation_only: bool = False
     raw: dict = field(default_factory=dict, repr=False)
     #: Set by the runner when the study starts, never written: what it
     #: reads of the studies it needs (``engine/resolve.py``).
@@ -152,6 +156,8 @@ class Job:
             }
         if self.needs_named:
             out["needs_named"] = dict(self.needs_named)
+        if self.simulation_only:
+            out["simulation_only"] = True
         for key in ("requeued_from", "requeued_as", "restarted_from"):
             if self.raw.get(key):
                 out[key] = self.raw[key]
@@ -273,6 +279,7 @@ def _parse_job(raw: Any, words: Words, folder_id: str) -> Job:
         analysis=dict(analysis),
         declared_outputs={str(k): dict(v) for k, v in declared.items()},
         needs_named=dict(needs_named),
+        simulation_only=raw.get("simulation_only") is True,
         raw=dict(raw),
     )
 

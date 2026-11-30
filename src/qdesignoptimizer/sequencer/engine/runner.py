@@ -848,6 +848,7 @@ class Runner:
             "subject": job.subject,
             **({"campaign": job.campaign} if job.campaign else {}),
             **({"added_by": job.added_by} if job.added_by else {}),
+            **({"simulation_only": True} if job.simulation_only else {}),
             **({"code": version} if version else {}),
             "status": st.RUNNING,
             "started": st.now(),

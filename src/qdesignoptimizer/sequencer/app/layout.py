@@ -692,6 +692,7 @@ def queue_table(snap: dict, selected: dict | None) -> Any:
                             html.Span(row["id"], className="qs-small"),
                             *_campaign_tag(row.get("campaign")),
                             *_by_tag(row),
+                            *_measure_tag(row),
                             *_editing_tag(row),
                             *_waits_tag(row),
                             *_code_tag(row),
@@ -792,6 +793,7 @@ def held_table(snap: dict, selected: dict | None) -> Any:
                             ),
                             *_campaign_tag(row.get("campaign")),
                             *_by_tag(row),
+                            *_measure_tag(row),
                             *_editing_tag(row),
                             *_waits_tag(row),
                         ],
@@ -867,6 +869,7 @@ def completed_table(snap: dict, selected: dict | None, running: bool = False) ->
                             ),
                             *_campaign_tag(row.get("campaign")),
                             *_by_tag(row),
+                            *_measure_tag(row),
                         ],
                         id={"type": "crow", "index": row["name"]},
                         className="qs-pick",
@@ -930,6 +933,21 @@ def section_titles(snap: dict) -> tuple:
             jump.append(" \u00b7 ")
         jump.append(html.A(title, href=f"#{target}"))
     return (*titles, jump)
+
+
+def _measure_tag(row: dict) -> list:
+    """A study queued simulation only: it measures; nothing is judged or
+    written back."""
+    if not row.get("simulation_only"):
+        return []
+    return [
+        html.Span(
+            "measures only",
+            className="qs-tag qs-tag-by",
+            title="simulation only: every target off; nothing is judged or "
+            "written back",
+        )
+    ]
 
 
 def _by_tag(row: dict) -> list:

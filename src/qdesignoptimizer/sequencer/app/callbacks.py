@@ -11,7 +11,7 @@ from dash.exceptions import PreventUpdate
 
 from ..engine.job import numbers
 from . import form_layout, forms, layout
-from .queue_state import Bridge, GuiError
+from .queue_state import HOLD_MARK, Bridge, GuiError
 
 
 def trig_type(trig) -> str:
@@ -63,6 +63,23 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
                 "catalog": [],
             }
         return no_update if snap == old else snap
+
+    @app.callback(
+        Output("selected", "data", allow_duplicate=True),
+        Output("message", "data", allow_duplicate=True),
+        Input("snapshot", "data"),
+        State("selected", "data"),
+        prevent_initial_call=True,
+    )
+    def _follow(snap, selected):
+        """A queued or held study open in the editor that has left its
+        section (started, parked, removed) is followed there; a started
+        one opens as it runs, locked like the completed ones."""
+        moved = follow_selection(snap or {}, selected)
+        if moved is None:
+            raise PreventUpdate
+        target, text = moved
+        return target, _msg(text)
 
     @app.callback(
         Output("title-queue", "children"),
@@ -1747,3 +1764,43 @@ def _rows_from(values, datas, ids) -> list[dict]:
         )
         row[i["field"]] = data if i["field"] == "extra" else (value or "")
     return [rows[n] for n in sorted(rows)]
+
+
+def follow_selection(snap: dict, selected: dict | None):
+    """Where the editor should go when the queued or held study it shows
+    has left its section: ``(selected, message)``, or None to stay."""
+    if not selected or selected.get("kind") not in ("queue", "hold"):
+        return None
+    if snap.get("error"):
+        return None  # a failed look says nothing about where it went
+    key = selected.get("key") or ""
+    # Keys: "<id>" or "<project>/<id>"; on hold "@hold/<id>" or
+    # "<project>/@hold/<id>".
+    parts = [s for s in key.split("/") if s != HOLD_MARK]
+    local = parts[-1]
+    project = parts[0] if len(parts) > 1 else ""
+    queued = f"{project}/{local}" if project else local
+    held = f"{project}/{HOLD_MARK}/{local}" if project else f"{HOLD_MARK}/{local}"
+    ids = {
+        "queue": {r.get("id") for r in snap.get("rows") or []},
+        "hold": {r.get("id") for r in snap.get("held") or []},
+    }
+    if key in ids[selected["kind"]]:
+        return None
+    if queued in ids["queue"]:
+        return {"kind": "queue", "key": queued}, f"{queued} is now in the queue"
+    if held in ids["hold"]:
+        return {"kind": "hold", "key": held}, f"{local} is now on hold"
+    for entry in [*(snap.get("running") or []), *(snap.get("completed") or [])]:
+        if entry.get("status") == "starting":
+            continue  # no folder yet: the next look finds it
+        if entry.get("id") == local and (
+            not project or entry.get("project") == project
+        ):
+            return (
+                {"kind": "completed", "key": entry["name"]},
+                f"{queued} started: shown as it runs (no longer editable)",
+            )
+    # Not found: taken but not started yet, or removed. Stay; the next
+    # look that finds it moves the editor.
+    return None

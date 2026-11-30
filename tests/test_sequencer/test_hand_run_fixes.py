@@ -128,9 +128,18 @@ def test_add_refuses_values_that_are_not_a_mapping(project, tmp_path, capsys):
     assert project.queue.ids() == []
 
 
-def test_simulation_only_needs_a_backend_that_can(project, capsys):
-    assert _cli(project, "add", _task(project), "--simulation-only") == 1
-    assert "cannot make a simulation-only" in capsys.readouterr().err
+def test_simulation_only_needs_a_backend_that_can(project, monkeypatch):
+    from qdesignoptimizer.sequencer.engine.queue import QueueError
+
+    monkeypatch.setattr(type(project.backend), "simulation_only", None)
+    with pytest.raises(QueueError, match="cannot make a simulation-only"):
+        project.add(_task(project), simulation_only=True)
+
+
+def test_a_simulation_only_study_says_so_in_its_job(project):
+    job_id = project.add(_task(project), simulation_only=True)
+    assert project.job(job_id).simulation_only
+    assert not project.job(project.add(_task(project))).simulation_only
 
 
 # -- 9.9 run --keep ----------------------------------------------------------

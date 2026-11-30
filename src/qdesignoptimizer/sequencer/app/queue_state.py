@@ -619,6 +619,7 @@ class Bridge:
                     "save": job.save,
                     "notes": job.notes,
                     "added_by": job.added_by,
+                    "simulation_only": job.simulation_only,
                     "why": job.why,
                     "campaign": job.campaign,
                     "problems": problems,
@@ -670,6 +671,7 @@ class Bridge:
                         ),
                         "notes": job.notes,
                         "added_by": job.added_by,
+                        "simulation_only": job.simulation_only,
                         "why": job.why,
                         "campaign": job.campaign,
                         "problems": problems,
@@ -724,6 +726,7 @@ class Bridge:
                     "committed": res.get("committed", {}),
                     "campaign": res.get("campaign", ""),
                     "added_by": res.get("added_by", ""),
+                    "simulation_only": bool(res.get("simulation_only")),
                 }
             )
         # A study's folder is in completed/ from its start: until it ends,
