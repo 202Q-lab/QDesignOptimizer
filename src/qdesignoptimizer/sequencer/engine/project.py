@@ -665,6 +665,7 @@ class Project:
         job_id: str = "",
         loop: dict | None = None,
         position: int | None = None,
+        files_override: dict[str, str] | None = None,
     ) -> str:
         """Generate one study and queue it. Returns its id.
 
@@ -688,6 +689,9 @@ class Project:
             job_id: Its id (a loop's ``L03-sweep-r2a1``); else a fresh one.
             loop: A loop's tag ``{id, round, entry, attempt}``.
             position: Where in the queue (0: first); else at the end.
+            files_override: Files that replace the generated ones (a
+                loop's own copy of a study's files), before its own
+                values, targets and simulation-only are applied.
 
         Raises:
             QueueError: For an unknown key, or files that cannot be made.
@@ -703,6 +707,7 @@ class Project:
             raise QueueError(
                 f"generating {task} failed: {type(exc).__name__}: {exc}"
             ) from exc
+        files = {**files, **(files_override or {})}
         files = self._own_files(files, simulation_only, values, parameter_targets)
         merged = {**self.backend.default_settings(task), **(settings or {})}
         declared = self._declared(task, analysis, merged, campaign, files)

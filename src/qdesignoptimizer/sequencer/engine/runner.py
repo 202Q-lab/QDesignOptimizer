@@ -444,6 +444,22 @@ class Runner:
                 job = load_job(folder, project.words)
             except JobError:
                 return key, False  # its own check stops it
+            if job.loop:
+                from .loop import entry_lease
+
+                lease = entry_lease(project, job.loop)
+                if lease is not None:
+                    # Its study is open in "Edit for next rounds": it
+                    # runs with those edits, once they are saved.
+                    what = f"{job.loop.get('id')} {job.loop.get('entry')}"
+                    edited.append(
+                        f"{key} ({what} being edited for the next rounds by "
+                        f"{describe(lease)})"
+                    )
+                    self._say_once(
+                        key, f"{key} waits: {what} is being edited for the next rounds"
+                    )
+                    continue
             unmet = project.unmet_needs(job)
             if unmet:
                 why = ", ".join(f"{n} ({w})" for n, w in unmet.items())
@@ -593,7 +609,7 @@ class Runner:
                 )
                 log.error(self.state.message)
                 return
-            if read_lease(claimed) is not None:
+            if read_lease(claimed) is not None or _entry_edited(self.project, claimed):
                 # Edit was pressed (or an agent began writing) after it was
                 # picked: it goes back, and runs once the edit is done.
                 self.queue.release(claimed, job_id)
@@ -1219,3 +1235,15 @@ def _keep_awake(on: bool) -> None:
         )
     except Exception:  # noqa: BLE001 -- staying awake is a courtesy
         pass
+
+
+def _entry_edited(project, folder) -> bool:
+    """Whether a claimed loop study's kind is being edited for the next
+    rounds (it goes back, and runs once the edit is saved)."""
+    from .loop import entry_lease
+
+    try:
+        job = load_job(folder, project.words)
+    except Exception:  # noqa: BLE001 -- its own check reports it
+        return False
+    return bool(job.loop) and entry_lease(project, job.loop) is not None

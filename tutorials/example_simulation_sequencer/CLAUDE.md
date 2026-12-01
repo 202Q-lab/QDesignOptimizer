@@ -15,5 +15,7 @@ and follow it. Rules for this project, which win over the guide:
   without asking. Write a store value only with
   `campaign set ... --why "..."`.
 - `campaign promote`, `decide` and `report --fab` only when the person
-  says so.
+  says so. The same for a loop's buttons (`loop L01 stop-after-round |
+  resume | more | apply-step`) and `loop L01 edit`; starting a loop
+  (`sequence <loop file>`) queues studies like any other `sequence`.
 - Do not commit or push; the person commits.

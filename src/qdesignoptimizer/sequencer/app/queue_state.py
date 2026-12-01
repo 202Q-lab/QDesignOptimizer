@@ -417,6 +417,7 @@ class Bridge:
         open in Edit mode, or drop its lease once it edits none. Returns
         why editing cannot go on ("" when it can)."""
         selected = selected or {}
+        self._keep_entry_edit(selected, tab)
         with self._edit_lock:
             if not selected.get("edit") or selected.get("kind") not in (
                 "queue",
@@ -621,6 +622,8 @@ class Bridge:
                     "added_by": job.added_by,
                     "simulation_only": job.simulation_only,
                     "loop": _loop_tag(job.loop),
+                    "loop_id": str((job.loop or {}).get("id") or ""),
+                    "loop_held": _loop_held(project, job),
                     "why": job.why,
                     "campaign": job.campaign,
                     "problems": problems,
@@ -674,6 +677,8 @@ class Bridge:
                         "added_by": job.added_by,
                         "simulation_only": job.simulation_only,
                         "loop": _loop_tag(job.loop),
+                        "loop_id": str((job.loop or {}).get("id") or ""),
+                        "loop_held": _loop_held(project, job),
                         "why": job.why,
                         "campaign": job.campaign,
                         "problems": problems,
@@ -730,6 +735,7 @@ class Bridge:
                     "added_by": res.get("added_by", ""),
                     "simulation_only": bool(res.get("simulation_only")),
                     "loop": _loop_tag(res.get("loop") or {}),
+                    "loop_id": str((res.get("loop") or {}).get("id") or ""),
                 }
             )
         # A study's folder is in completed/ from its start: until it ends,
@@ -850,7 +856,38 @@ class Bridge:
         rows = []
         for name, project in self.workspace.projects.items():
             for state in lp.all_loops(project):
-                rows.append(_loop_row(self.workspace.key(name, state["id"]), state))
+                row = _loop_row(self.workspace.key(name, state["id"]), state)
+                # Its studies that have run, newest first, to list under it.
+                done = []
+                for one in state.get("history") or []:
+                    for entry, folders in (one.get("runs") or {}).items():
+                        for folder in folders:
+                            done.append(
+                                {
+                                    "name": self.workspace.key(name, folder),
+                                    "label": f"round {one.get('round')}: {entry}",
+                                    "verdict": (
+                                        one.get("verdict", "")
+                                        if entry
+                                        == (state.get("spec") or {})
+                                        .get("until", {})
+                                        .get("after")
+                                        else ""
+                                    ),
+                                }
+                            )
+                row["studies"] = list(reversed(done))
+                row["held"] = {
+                    entry["name"]: describe(lease)
+                    for entry in (state.get("spec") or {}).get("entries") or []
+                    if (
+                        lease := lp.entry_lease(
+                            project, {"id": state["id"], "entry": entry["name"]}
+                        )
+                    )
+                }
+                row["chain"] = {**_loop_chain(project, state), "key": row["key"]}
+                rows.append(row)
         return sorted(rows, key=lambda r: (r["active"], r["created"]), reverse=True)
 
     def _loop(self, key: str):
@@ -874,12 +911,109 @@ class Bridge:
             e["name"]: {k: e[k] for k in sorted(lp.EDITABLE_ENTRY) if k in e}
             for e in spec["entries"]
         }
+        project, _ = self.workspace.locate(key)
         return {
             **_loop_row(key, state),
+            "chain": {**_loop_chain(project, state), "key": key},
             "rounds": _loop_rounds(state),
             "edit_yaml": yaml.safe_dump(editable, sort_keys=False, width=100),
             "spec_yaml": yaml.safe_dump(spec, sort_keys=False, width=100),
         }
+
+    def loop_entry_view(self, key: str) -> dict[str, Any]:
+        """A study of a loop (``L01::sweep``) to edit for the next rounds:
+        its settings, analysis and files (the loop's own copy, else what
+        its latest run was queued with, else the template)."""
+        from ..engine import loop as lp
+
+        loop_key, _, name = key.rpartition("::")
+        project, loop_id, state = self._loop(loop_key)
+        try:
+            entry = lp._entry(state, name)  # pylint: disable=protected-access
+            files, source = lp.entry_files(project, loop_id, name)
+        except lp.LoopError as exc:
+            raise GuiError(str(exc)) from exc
+        current = state.get("current") or ""
+        queued = (
+            current
+            if current
+            and state["spec"]["entries"][state.get("index", 0)]["name"] == name
+            and project.pending_state(current) == "queued"
+            else ""
+        )
+        return {
+            "key": key,
+            "loop_key": loop_key,
+            "loop_id": loop_id,
+            "label": state.get("label", ""),
+            "name": name,
+            "task": entry["task"],
+            "status": state.get("status", ""),
+            "settings": _settings_flow(entry.get("settings")),
+            "analysis": _settings_flow(entry.get("analysis")),
+            "files": files,
+            "source": source,
+            "queued": queued,
+            "edited": name in (state.get("edited") or {}),
+        }
+
+    def loop_entry_save(
+        self, key: str, settings: str, analysis: str, files: dict[str, str]
+    ) -> str:
+        """Save a loop study's settings, analysis and files for the next
+        rounds; only what changed is kept."""
+        from ..engine import loop as lp
+
+        before = self.loop_entry_view(key)
+        project, loop_id, _ = self._loop(before["loop_key"])
+        name = before["name"]
+        said = []
+        changes: dict[str, Any] = {}
+        try:
+            if (settings or "") != before["settings"]:
+                changes["settings"] = _mapping(settings, f"{name}'s settings")
+            if (analysis or "") != before["analysis"]:
+                changes["analysis"] = _mapping(analysis, f"{name}'s analysis")
+        except ValueError as exc:
+            raise GuiError(str(exc)) from exc
+        changed = {k: v for k, v in files.items() if v != before["files"].get(k)}
+        try:
+            if changes:
+                said.append(lp.edit(project, loop_id, {"entries": {name: changes}}))
+            if changed:
+                said.append(lp.set_entry_files(project, loop_id, name, changed))
+            if changes or changed:
+                # The queued study was made before: made again with these.
+                remade = lp.remake_queued(project, loop_id, name)
+                if remade:
+                    said.append(f"{remade} made again with them")
+        except (lp.LoopError, QueueError) as exc:
+            raise GuiError(str(exc)) from exc
+        return "; ".join(said) or "nothing changed"
+
+    def _keep_entry_edit(self, selected: dict, tab: str) -> None:
+        """A loop study open in Edit for next rounds holds its lease (the
+        runner holds that study meanwhile), renewed every poll; any other
+        view lets it go."""
+        from ..engine import loop as lp
+
+        edits = self.__dict__.setdefault("_entry_edits", {})
+        key = selected.get("key") if selected.get("kind") == "loopentry" else ""
+        held = edits.get(tab)
+        if held and held[0] != key:
+            release_lease(held[1], self._holder(tab))
+            edits.pop(tab, None)
+        if not key:
+            return
+        loop_key, _, name = key.rpartition("::")
+        try:
+            project, loop_id = self.workspace.locate(loop_key)
+            folder = lp.entry_folder(project, loop_id, name)
+            folder.mkdir(parents=True, exist_ok=True)
+            take_lease(folder, GUI_EDITOR, holder=self._holder(tab))
+            edits[tab] = (key, folder)
+        except (LeaseHeld, st.LockHeld, OSError, QueueError):
+            return  # someone else edits it; their lease holds it too
 
     def loop_act(self, key: str, action: str) -> str:
         """A loop's button (``engine/loop.py`` ``act``)."""
@@ -2798,3 +2932,139 @@ def _loop_outputs(target) -> list[dict[str, str]]:
         shown = f"{tol * 100:g}%" if isinstance(tol, (int, float)) else str(tol)
         out.append({"label": f"{name} (tolerance {shown})", "value": name})
     return out
+
+
+def _entry_settings(entry: dict) -> dict[str, str]:
+    """A loop study's settings as the chain shows them, one line each."""
+    out = {}
+    if entry.get("settings"):
+        out["settings"] = _settings_text(entry["settings"])
+    analysis = entry.get("analysis") or {}
+    if analysis:
+        name = str(analysis.get("function", "")).rsplit(":", 1)[-1]
+        args = analysis.get("args") or {}
+        out["analysis"] = f"{name} {_settings_text(args)}" if args else name
+    if entry.get("simulation_only"):
+        out["simulation only"] = "every target off: it measures"
+    if entry.get("needs"):
+        out["needs"] = ", ".join(str(n) for n in entry["needs"])
+    if entry.get("parameter_targets"):
+        out["parameter targets"] = _settings_text(entry["parameter_targets"])
+    if entry.get("checks"):
+        out["checks"] = ", ".join(entry["checks"])
+    return out
+
+
+def _loop_chain(project, state: dict) -> dict[str, Any]:
+    """The loop's chain in its current round: each study with where it
+    stands (done, running, queued, next, skipped, failed) and its
+    settings (round 1's ``first`` keys applied), the step (``set:``) and
+    what is set once converged.
+
+    ``{"round", "studies": [...], "step": {...}, "finally": {...}}``."""
+    from ..engine import loop as lp
+
+    spec = state.get("spec") or {}
+    entries = spec.get("entries") or []
+    until = (spec.get("until") or {}).get("after", "")
+    names = [e["name"] for e in entries]
+    at = names.index(until) if until in names else len(names) - 1
+    rnd = int(state.get("round", 1))
+    history = state.get("history") or []
+    this = history[rnd - 1] if 0 < rnd <= len(history) else {}
+    verdict = this.get("verdict", "")
+    index = int(state.get("index", 0))
+    current = state.get("current") or ""
+    status = state.get("status", "")
+    first = spec.get("first") or {}
+    studies = []
+    for k, entry in enumerate(entries):
+        shown = dict(entry)
+        if rnd == 1 and entry["name"] in first:
+            shown.update(first[entry["name"]])
+        ran = (this.get("runs") or {}).get(entry["name"]) or []
+        if k == index and current and project.pending_state(current):
+            where = project.pending_state(current)
+            where = {"queued": "queued", "running": "running", "hold": "on hold"}.get(
+                where, where
+            )
+        elif ran and (k < index or k == index and not current):
+            where = "done"
+        elif k == index and status == lp.FAILED:
+            where = "failed"
+        elif k > at and verdict in (lp.CONVERGED, lp.UNRESOLVED):
+            where = "skipped"
+        elif k > at and verdict == "not met" and state.get("untaken"):
+            where = "not taken"
+        elif ran:
+            where = "done"
+        else:
+            where = "next"
+        studies.append(
+            {
+                "name": entry["name"],
+                "task": entry["task"],
+                "until": entry["name"] == until,
+                "in_step": k > at,
+                "state": where,
+                "verdict": verdict if entry["name"] == until and ran else "",
+                "runs": list(ran),
+                "settings": _entry_settings(shown),
+                "first": rnd == 1 and entry["name"] in first,
+                "edited": entry["name"] in (state.get("edited") or {}),
+            }
+        )
+    step = spec.get("set") or {}
+    if (this.get("step") or {}).get("values"):
+        step_state = "done"
+    elif state.get("pending") and state["pending"].get("kind") == "set":
+        step_state = "writing"
+    elif verdict in (lp.CONVERGED, lp.UNRESOLVED):
+        step_state = "skipped"
+    elif state.get("untaken"):
+        step_state = "not taken"
+    else:
+        step_state = "next"
+    written = (this.get("step") or {}).get("values") or {}
+    return {
+        "round": rnd,
+        "until": spec.get("until") or {},
+        "studies": studies,
+        "step": {
+            "state": step_state if step else "",
+            "set": {
+                name: {
+                    "value": str(item.get("value", "")).lstrip("="),
+                    "range": item.get("range"),
+                    "written": written.get(name, ""),
+                }
+                for name, item in step.items()
+            },
+        },
+        "finally": {
+            name: str(item.get("value", "")).lstrip("=")
+            for name, item in ((spec.get("finally") or {}).get("set") or {}).items()
+        },
+    }
+
+
+def _settings_flow(value) -> str:
+    """A mapping as one line for a text field ("" for none)."""
+    if not value:
+        return ""
+    return yaml.safe_dump(
+        value, default_flow_style=True, width=10**6, sort_keys=False
+    ).strip()[1:-1]
+
+
+def _loop_held(project, job) -> str:
+    """Who has a loop study's kind open in Edit for next rounds (the
+    runner holds it meanwhile), "" for no one or not a loop study."""
+    if not getattr(job, "loop", None):
+        return ""
+    from ..engine import loop as lp
+
+    lease = lp.entry_lease(project, job.loop)
+    if lease is None:
+        return ""
+    return f"{job.loop.get('entry')}|{describe(lease)}"

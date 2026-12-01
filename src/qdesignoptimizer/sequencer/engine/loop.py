@@ -19,9 +19,14 @@ A study sequence file with ``repeat:`` instead of ``studies:``::
       first: {sweep: {settings: {sweep: {L_RF1: [8167um, ...]}}}}   # round 1
       finally: {set: {L_RF1: {value: "=r['sweep']['Lc'] + p['delta'] / r['sweep']['slope']"}}}
 
-Adding it starts a loop ``L03`` (``out/loops/L03/loop.json``) that queues
-one study at a time, at the top of the queue, with ids
-``L03-<entry>-r<round>a<attempt>`` and ``loop:`` in their ``job.yaml``.
+Adding it starts a loop ``L03`` (``out/loops/L03/loop.json``): one entry
+in the queue that holds its place there and runs one study at a time,
+with ids ``L03-<entry>-r<round>a<attempt>`` and ``loop:`` in their
+``job.yaml``. Its first study goes where the loop is added (the end of
+the queue, like any study); once one of its studies has run, the next
+goes to the top, where the loop now is, so the studies below it wait
+for it and those above it run first. Two loops queue one after the
+other like any two studies.
 The runner calls :func:`advance` at its start, after every study and
 before it would finish; it is the only writer of a loop's progress. The
 GUI's and the command line's buttons (:func:`act`) set flags and fields.
@@ -334,7 +339,6 @@ def start(
         raise LoopError("; ".join(problems))
     with st.order_guard():
         loop_id = _next_id(project)
-        busy = any(x.get("status") in ACTIVE for x in all_loops(project))
         state = {
             "id": loop_id,
             "key": spec.key,
@@ -344,8 +348,8 @@ def start(
             "why": why,
             "created": st.now(),
             "spec": loop,
-            "status": WAITING if busy else RUNNING,
-            "message": "waiting for the loop running in this project" if busy else "",
+            "status": RUNNING,
+            "message": "",
             "round": 1,
             "index": 0,
             "attempt": 1,
@@ -413,6 +417,24 @@ def check(project, loop: dict, campaign: str = "") -> tuple[list[str], list[str]
             f"until's output {output!r} has no tolerance: give it one in the "
             "project's parameter specs (PARAM_SPECS)"
         )
+    # Each study as it would be queued: a setting its backend does not
+    # take would stop the runner at that study, rounds later.
+    allowed = set(project.backend.settings_keys()) | {"sweep", "timeout_hours"}
+    catalog = project.backend.catalog()
+    first = loop.get("first") or {}
+    for entry in loop.get("entries") or []:
+        if catalog.task(entry["task"]) is None:
+            problems.append(f"{entry['name']}: no study {entry['task']!r}")
+            continue
+        for settings in (
+            entry.get("settings"),
+            (first.get(entry["name"]) or {}).get("settings"),
+        ):
+            bad = sorted(set(settings or {}) - allowed)
+            if bad:
+                problems.append(
+                    f"{entry['name']}: unknown setting(s) {bad}; allowed: {sorted(allowed)}"
+                )
     r_units = declared(project, loop, campaign)
     after = until.get("after", "")
     if after in r_units and output not in r_units[after]:
@@ -480,10 +502,8 @@ def advance(project, workspace=None) -> bool:
         for _ in range(2):
             loops = all_loops(project)
             active = [x for x in loops if x.get("status") in ACTIVE]
-            if not active:
-                waiting = [x for x in loops if x.get("status") == WAITING]
-                if not waiting:
-                    break
+            waiting = [x for x in loops if x.get("status") == WAITING]
+            if waiting:  # left by an older version: loops queue, not wait
                 state = waiting[0]
                 then = state.get("then") or ""
                 state["then"] = ""
@@ -492,7 +512,7 @@ def advance(project, workspace=None) -> bool:
                 else:
                     state["status"], state["message"] = RUNNING, ""
                 save(project, state)
-                active = [state]
+                active.append(state)
                 changed = True
             for state in active:
                 for _ in range(50):  # one transition a pass, until settled
@@ -548,6 +568,10 @@ def _drive(project, state: dict, workspace) -> None:
     record = st.result_of(run)
     status = record.get("status")
     entry = _entries(state)[state["index"]]
+    if status not in (st.RUNNING, st.COMMITTING):
+        # One of its studies has run: the loop is where the runner is,
+        # at the top, and its next study goes there.
+        state["at_top"] = True
     if status == st.DONE:
         _round(state)["runs"].setdefault(entry["name"], []).append(run.name)
         state["latest"][entry["name"]] = current
@@ -558,7 +582,7 @@ def _drive(project, state: dict, workspace) -> None:
     if status == st.STUDY_STOPPED or record.get("interrupted"):
         # A crash or a stop, not a failure of the study: run it again.
         project.queue.requeue(run, project.words, position=0)
-        _to_top(project, workspace, project.queue.ids()[0])
+        _place(project, workspace, project.queue.ids()[0], True)
         state["message"] = f"{current} was cut off: requeued"
         return
     retry = record.get("retry_with")
@@ -777,6 +801,7 @@ def _queue_entry(project, state: dict, workspace) -> None:
     if state.get("retry"):
         settings.update(state["retry"])
     job_id = study_id(state, name)
+    override = _entry_override(project, state["id"], name)
     # Restart-safe: a study the loop queued before a crash is adopted.
     if project.pending_state(job_id) or project.runs_of(job_id):
         state["current"] = job_id
@@ -807,19 +832,22 @@ def _queue_entry(project, state: dict, workspace) -> None:
                 "entry": name,
                 "attempt": state["attempt"],
             },
-            position=0,
+            position=0 if state.get("at_top") else state.pop("requeue_at", None),
+            files_override=override or None,
         )
     except Exception as exc:  # noqa: BLE001 -- the loop says why
         _end(state, FAILED, f"queueing {name} failed: {exc}")
         return
-    _to_top(project, workspace, job_id)
+    _place(project, workspace, job_id, bool(state.get("at_top")))
     state["current"] = job_id
     state["message"] = f"round {state['round']}: {name}"
 
 
-def _to_top(project, workspace, job_id: str) -> None:
+def _place(project, workspace, job_id: str, top: bool) -> None:
+    """The study in the shared order of several projects: at its top
+    (the loop is running) or at its end (the loop was just added)."""
     if workspace is not None and not workspace.single:
-        workspace.added(project, [job_id], first=True)
+        workspace.added(project, [job_id], first=top)
 
 
 # -- step values ----------------------------------------------------------
@@ -953,24 +981,16 @@ def act(project, loop_id: str, action: str, workspace=None) -> str:
             )
         if action == "apply-step" and not state.get("untaken"):
             raise LoopError(f"{loop_id} has no step left untaken")
-        busy = any(
-            x.get("status") in ACTIVE and x["id"] != loop_id for x in all_loops(project)
-        )
-        if busy:
-            state["was"] = status
-            state["status"], state["then"] = WAITING, action
-            state["message"] = "waiting for the loop running in this project"
-            save(project, state)
-            text = f"{loop_id} waits for the loop running in this project"
-        else:
-            _begin(project, state, action)
-            save(project, state)
-            done = {
-                "resume": "resumed",
-                "more": f"one more round allowed (now {state['spec']['max_rounds']})",
-                "apply-step": "applying the step",
-            }[action]
-            text = f"{loop_id}: {done} -- {state['status']}"
+        # Back in the queue at its end, like a study queued again.
+        state["at_top"] = False
+        _begin(project, state, action)
+        save(project, state)
+        done = {
+            "resume": "resumed",
+            "more": f"one more round allowed (now {state['spec']['max_rounds']})",
+            "apply-step": "applying the step",
+        }[action]
+        text = f"{loop_id}: {done} -- {state['status']}"
     advance(project, workspace)
     return text
 
@@ -1158,3 +1178,140 @@ def summary(state: dict) -> str:
         parts.append(_line(judged))
     parts.append(state["status"])
     return " · ".join(parts)
+
+
+# -- a study's files, edited for the next rounds -----------------------------
+
+ENTRIES_DIR = "entries"
+
+
+def _entry_dir(project, loop_id: str, name: str) -> Path:
+    return loops_dir(project) / loop_id / ENTRIES_DIR / name
+
+
+def editable_files(project) -> list[str]:
+    """The files of a loop's study that can be edited for later rounds:
+    every file of a study but the design values (they come from the
+    store, which the loop's steps write)."""
+    values = getattr(project.backend, "values_file", None)
+    return [f.name for f in project.backend.files() if f.name != values]
+
+
+def _entry_override(project, loop_id: str, name: str) -> dict[str, str]:
+    folder = _entry_dir(project, loop_id, name)
+    if not folder.is_dir():
+        return {}
+    return {
+        f.name: f.read_text("utf-8")
+        for f in sorted(folder.iterdir())
+        if f.is_file() and f.name in editable_files(project)
+    }
+
+
+def entry_files(project, loop_id: str, name: str) -> tuple[dict[str, str], str]:
+    """A loop study's files to edit for later rounds, and where they come
+    from: the loop's own copy if it has one, else what its latest run was
+    queued with (``inputs/``), else the template as it is now."""
+    from .project import _generate
+
+    state = load(project, loop_id)
+    entry = _entry(state, name)
+    own = _entry_override(project, loop_id, name)
+    if own:
+        return own, "the loop's own copy (edited before)"
+    for one in reversed(state.get("history") or []):
+        for folder in reversed((one.get("runs") or {}).get(name) or []):
+            inputs = project.queue.completed_dir / folder / "inputs"
+            if inputs.is_dir():
+                found = {
+                    n: (inputs / n).read_text("utf-8")
+                    for n in editable_files(project)
+                    if (inputs / n).is_file()
+                }
+                if found:
+                    return found, f"its run {folder}"
+    files, _ = _generate(project.backend, entry["task"], state.get("campaign") or "")
+    return (
+        {n: files[n] for n in editable_files(project) if n in files},
+        "the template (it has not run yet)",
+    )
+
+
+def _entry(state: dict, name: str) -> dict:
+    for entry in state["spec"]["entries"]:
+        if entry["name"] == name:
+            return entry
+    raise LoopError(f"{name!r} is not a study of {state['id']}")
+
+
+def set_entry_files(project, loop_id: str, name: str, files: dict[str, str]) -> str:
+    """Keep ``files`` as the loop's own copy of study ``name``'s files:
+    every later study of it is queued with them (the project's templates
+    are not touched). Applies from the next study of it the loop queues.
+
+    Raises:
+        LoopError: For a converged loop, an unknown study, or a file that
+            cannot be edited.
+    """
+    with st.order_guard():
+        state = load(project, loop_id)
+        if state["status"] == CONVERGED:
+            raise LoopError(f"{loop_id} has converged: it is not edited")
+        _entry(state, name)
+        bad = sorted(set(files) - set(editable_files(project)))
+        if bad:
+            raise LoopError(
+                f"{bad} cannot be edited here (the design values come from the store)"
+            )
+        folder = _entry_dir(project, loop_id, name)
+        folder.mkdir(parents=True, exist_ok=True)
+        for file_name, text in files.items():
+            st.write_text(folder / file_name, text)
+        state.setdefault("edits", []).append(
+            {"at": st.now(), "entry": name, "files": sorted(files)}
+        )
+        state.setdefault("edited", {})[name] = st.now()
+        save(project, state)
+    return (
+        f"{loop_id} {name}: its files kept for the next rounds "
+        f"({', '.join(sorted(files))})"
+    )
+
+
+def entry_folder(project, loop_id: str, name: str) -> Path:
+    """Where a loop keeps its own copy of study ``name``'s files (and
+    the lease of whoever edits them for the next rounds)."""
+    return _entry_dir(project, loop_id, name)
+
+
+def entry_lease(project, loop: dict) -> dict | None:
+    """The live lease on the study a loop's job is of (``job.loop``):
+    someone is editing it for the next rounds. None when no one is."""
+    from .lease import read_lease
+
+    if not loop or not loop.get("id") or not loop.get("entry"):
+        return None
+    folder = _entry_dir(project, loop["id"], loop["entry"])
+    return read_lease(folder) if folder.is_dir() else None
+
+
+def remake_queued(project, loop_id: str, name: str) -> str:
+    """The loop's queued study of ``name``, made before its files were
+    edited for the next rounds, made again with them, in the same place
+    in the queue. Returns its id ("" when none was queued)."""
+    with st.order_guard():
+        state = load(project, loop_id)
+        current = state.get("current") or ""
+        entries = state["spec"]["entries"]
+        if (
+            not current
+            or entries[state.get("index", 0)]["name"] != name
+            or current not in project.queue.ids()
+        ):
+            return ""
+        state["requeue_at"] = project.queue.ids().index(current)
+        project.queue.remove(current)
+        state["current"] = ""
+        save(project, state)
+    advance(project)
+    return current

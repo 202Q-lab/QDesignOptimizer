@@ -82,22 +82,6 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         return target, _msg(text)
 
     @app.callback(
-        Output("title-loops", "children"),
-        Output("title-loops", "style"),
-        Output("loops-table", "children"),
-        Input("snapshot", "data"),
-        Input("selected", "data"),
-    )
-    def _loops(snap, selected):
-        snap = snap or {}
-        title = layout.loops_title(snap)
-        return (
-            title,
-            {} if title else {"display": "none"},
-            layout.loops_table(snap, selected),
-        )
-
-    @app.callback(
         Output("rev", "data", allow_duplicate=True),
         Output("message", "data", allow_duplicate=True),
         Output("selected", "data", allow_duplicate=True),
@@ -124,6 +108,49 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
             else no_update
         )
         return (rev or 0) + 1, _msg(text), again
+
+    @app.callback(
+        Output("selected", "data", allow_duplicate=True),
+        Input({"type": "lback", "index": ALL}, "n_clicks"),
+        prevent_initial_call=True,
+    )
+    def _loop_back(_clicks):
+        """Back to the loop from a study edited for the next rounds."""
+        if not _clicked():
+            raise PreventUpdate
+        return {"kind": "loop", "key": ctx.triggered_id["index"]}
+
+    @app.callback(
+        Output("rev", "data", allow_duplicate=True),
+        Output("message", "data", allow_duplicate=True),
+        Output("selected", "data", allow_duplicate=True),
+        Input({"type": "lesave", "index": ALL}, "n_clicks"),
+        State({"type": "leset", "name": ALL}, "value"),
+        State({"type": "leset", "name": ALL}, "id"),
+        State({"type": "lefile", "name": ALL}, "value"),
+        State({"type": "lefile", "name": ALL}, "id"),
+        State("rev", "data"),
+        prevent_initial_call=True,
+    )
+    def _loop_entry_save(_clicks, sets, set_ids, texts, text_ids, rev):
+        """Edit for next rounds: a loop study's settings, analysis and
+        files kept for every later study of it; back to the loop."""
+        if not _clicked():
+            raise PreventUpdate
+        key = ctx.triggered_id["index"]
+        fields = {i["name"]: v for i, v in zip(set_ids or [], sets or [])}
+        files = {i["name"]: v or "" for i, v in zip(text_ids or [], texts or [])}
+        try:
+            text = bridge.loop_entry_save(
+                key, fields.get("settings") or "", fields.get("analysis") or "", files
+            )
+        except GuiError as exc:
+            return no_update, _msg(str(exc), False), no_update
+        return (
+            (rev or 0) + 1,
+            _msg(text),
+            {"kind": "loop", "key": key.rpartition("::")[0]},
+        )
 
     @app.callback(
         Output("rev", "data", allow_duplicate=True),
@@ -324,6 +351,7 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         Input("btn-open-new-fromtpl", "n_clicks"),
         Input("btn-open-report", "n_clicks"),
         Input({"type": "lrow", "index": ALL}, "n_clicks"),
+        Input({"type": "loopentry", "index": ALL}, "n_clicks"),
         State("new-project", "value"),
         *_EDIT_STATES,
         State("pending-select", "data"),
@@ -332,7 +360,7 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         prevent_initial_call=True,
     )
     def _select(*args):
-        project, *edits, pending, current, tab = args[14:]
+        project, *edits, pending, current, tab = args[15:]
         del pending  # asked again whenever the edits are still there
         if not _clicked():
             return no_update, no_update, no_update, no_update, no_update
@@ -370,6 +398,7 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
                 "crow": "completed",
                 "hrow": "hold",
                 "lrow": "loop",
+                "loopentry": "loopentry",
             }[trig["type"]]
             target = {"kind": kind, "key": trig["index"]}
         hidden = {"display": "none"}
@@ -568,6 +597,8 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
                 return layout.template_view(bridge.template_view(key)), None
             if kind == "loop":
                 return layout.loop_view(bridge.loop_view(key)), None
+            if kind == "loopentry":
+                return layout.loop_entry_view(bridge.loop_entry_view(key)), None
             if kind == "campaign":
                 project, _, local = key.rpartition("::")
                 multi = not bridge.workspace.single

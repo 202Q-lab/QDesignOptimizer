@@ -153,14 +153,25 @@ def test_a_loop_shows_its_row_its_studies_and_its_buttons(loop_bridge):
     (row,) = snap["loops"]
     assert row["key"] == "L01" and row["actions"] == ["stop-after-round"]
     assert snap["rows"][0]["loop"] == "L01 round 1"
-    assert "L01" in str(layout.loops_table(snap, None))
-    assert layout.loops_title(snap) == "Loops (1 running, 1 in all)"
+    # Running: the loop is a row of the queue, above its study.
+    assert layout.loop_places(snap) == {"L01": "queue"}
+    queue = str(layout.queue_table(snap, None))
+    assert queue.index("Loop L01") < queue.index("L01-sweep-r1a1")
+    assert "Stop after this round" in queue
     Runner(loop_bridge.project).run()
     snap = loop_bridge.snapshot()
     (row,) = snap["loops"]
     assert row["status"] == "max rounds reached"
     assert row["actions"] == ["more", "apply-step"]
     assert snap["completed"][0]["loop"] == "L01 round 1"
+    # Ended: one entry in Completed, its study listed under it, not apart.
+    assert layout.loop_places(snap) == {"L01": "completed"}
+    assert row["studies"][0]["label"] == "round 1: sweep"
+    done = str(layout.completed_table(snap, None))
+    assert done.count("Loop L01") == 1 and "Apply step" in done
+    assert done.count("'crow'") == 1  # the study, only under its loop
+    assert "Loop L01" not in str(layout.queue_table(snap, None))
+    assert layout.section_titles(snap)[2] == "Completed (1)"
     view = loop_bridge.loop_view("L01")
     assert view["rounds"][0]["verdict"] == "not met"
     drawn = str(layout.loop_view(view))
@@ -210,3 +221,115 @@ def test_a_loop_is_added_from_the_add_menu(loop_bridge, tmp_path):
     assert options["sequence:tune_g"].startswith("loop: Tune g")
     text = loop_bridge.add("sequence", "tune_g", why="from the menu")
     assert "started loop L01" in text
+
+
+def test_a_loops_chain_shows_each_study_its_state_and_settings(loop_bridge):
+    from .test_loops import _chain_spec
+
+    loop_bridge.project.add_loop(_chain_spec(max_rounds=1))
+    (row,) = loop_bridge.snapshot()["loops"]
+    chain = row["chain"]
+    assert [s["name"] for s in chain["studies"]] == ["sweep", "measure"]
+    sweep, measure = chain["studies"]
+    assert sweep["state"] == "queued" and sweep["until"] and sweep["first"]
+    assert "anticrossing" in sweep["settings"]["analysis"]
+    assert "8167um" in sweep["settings"]["settings"]  # round 1's first: keys
+    assert measure["state"] == "next" and measure["in_step"]
+    assert measure["settings"]["needs"] == "sweep"
+    assert chain["step"]["state"] == "next"
+    assert "p['RO1_RF1_g']" in chain["step"]["set"]["B_value"]["value"]
+    drawn = str(layout.loop_chain_line(chain)) + str(layout.loop_chain_table(chain))
+    assert "sweep (until)" in drawn and "measure" in drawn and "step" in drawn
+    Runner(loop_bridge.project).run()
+    (row,) = loop_bridge.snapshot()["loops"]
+    sweep, measure = row["chain"]["studies"]
+    # The last round was not met: its step is left untaken.
+    assert sweep["state"] == "done" and sweep["verdict"] == "not met"
+    assert measure["state"] == "not taken"
+    assert row["chain"]["step"]["state"] == "not taken"
+    view = loop_bridge.loop_view("L01")
+    assert "The chain" in str(layout.loop_view(view))
+
+
+def test_a_loop_study_is_edited_for_the_next_rounds_in_the_gui(loop_bridge):
+    import yaml as _yaml
+
+    from .test_loops import _spec
+
+    loop_bridge.project.add_loop(_spec(max_rounds=1))
+    Runner(loop_bridge.project).run()
+    view = loop_bridge.loop_view("L01")
+    assert "Edit for next rounds" in str(layout.loop_view(view))
+    entry = loop_bridge.loop_entry_view("L01::sweep")
+    assert entry["source"].startswith("its run L01-sweep-r1a1")
+    assert "anticrossing" in entry["analysis"]
+    drawn = str(layout.loop_entry_view(entry))
+    assert "task.yaml" in drawn and "Save for next rounds" in drawn
+    data = _yaml.safe_load(entry["files"]["task.yaml"])
+    data["step"] = 0.5
+    app = build_app(project=loop_bridge.project)
+    save = _callback(app, "_loop_entry_save")
+    token = _triggered('{"index":"L01::sweep","type":"lesave"}.n_clicks')
+    try:
+        rev, msg, back = save(
+            [1],
+            [entry["settings"], entry["analysis"]],
+            [
+                {"type": "leset", "name": "settings"},
+                {"type": "leset", "name": "analysis"},
+            ],
+            [_yaml.safe_dump(data)],
+            [{"type": "lefile", "name": "task.yaml"}],
+            0,
+        )
+    finally:
+        context_value.reset(token)
+    assert msg["ok"], msg
+    assert "task.yaml" in msg["text"] and back == {"kind": "loop", "key": "L01"}
+    (row,) = loop_bridge.snapshot()["loops"]
+    assert row["chain"]["studies"][0]["edited"]
+    # Unchanged: nothing is kept.
+    again = loop_bridge.loop_entry_view("L01::sweep")
+    assert (
+        loop_bridge.loop_entry_save(
+            "L01::sweep", again["settings"], again["analysis"], again["files"]
+        )
+        == "nothing changed"
+    )
+
+
+def test_the_edit_view_holds_its_study_while_open(loop_bridge):
+    from qdesignoptimizer.sequencer.engine import loop as lp
+    from qdesignoptimizer.sequencer.engine.lease import read_lease
+
+    from .test_loops import _spec
+
+    loop_bridge.project.add_loop(_spec())
+    folder = lp.entry_folder(loop_bridge.project, "L01", "sweep")
+    loop_bridge.keep_editing({"kind": "loopentry", "key": "L01::sweep"}, "tab-a")
+    assert read_lease(folder) is not None
+    view = loop_bridge.loop_entry_view("L01::sweep")
+    assert view["queued"] == "L01-sweep-r1a1"
+    assert "holds it" in str(layout.loop_entry_view(view))
+    # The queue says so, on the study and on its loop, with why on hover.
+    snap = loop_bridge.snapshot()
+    assert snap["rows"][0]["loop_held"].startswith("sweep|")
+    assert list(snap["loops"][0]["held"]) == ["sweep"]
+    queue = str(layout.queue_table(snap, None))
+    assert "held: sweep is open" in queue and "paused: sweep is open" in queue
+    assert layout.HOLD_HOVER in queue
+    banner = layout.runner_banner(
+        {
+            "runner": {
+                "status": "running",
+                "alive": True,
+                "message": "waiting for edits: L01-sweep-r1a1 (L01 sweep being "
+                "edited for the next rounds by you (GUI))",
+            }
+        }
+    )
+    assert "queue behind it waits" in str(banner)
+    loop_bridge.keep_editing({"kind": "loop", "key": "L01"}, "tab-a")
+    assert read_lease(folder) is None
+    snap = loop_bridge.snapshot()
+    assert not snap["rows"][0]["loop_held"] and not snap["loops"][0]["held"]

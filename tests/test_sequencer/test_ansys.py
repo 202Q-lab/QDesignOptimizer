@@ -94,9 +94,11 @@ def test_a_q3d_sweep_and_a_goal_worked_out_from_it(tmp_path):
 
 
 def test_a_loop_tunes_a_kappa_in_q3d(tmp_path):
-    """A small loop in Ansys: Q1's readout kappa (Q3D), measured and
-    stepped until within 10% of 1 MHz. Starting at 600 um (kappa about
-    0.55 MHz), one step of sqrt(target / measured) brings it in."""
+    """A small loop in Ansys: the tutorial's
+    study_sequences/tune_Q1_kappa_loop.yaml -- Q1's readout kappa (Q3D),
+    measured and stepped until within 10% of 1 MHz. Starting at 600 um
+    (kappa about 0.55 MHz), one step of sqrt(target / measured) brings
+    it in."""
     from qdesignoptimizer.sequencer.engine import loop as lp
 
     root = _copy(tmp_path)
@@ -105,37 +107,9 @@ def test_a_loop_tunes_a_kappa_in_q3d(tmp_path):
         (project,) = workspace.projects.values()
         var = "design_var_coupl_length_resonator_1_tee"
         project.set_values("", {var: "600 um"}, why="start the loop off target")
-        spec = parse_sequence(
-            {
-                "name": "Tune Q1 readout kappa",
-                "repeat": {
-                    "studies": [
-                        {
-                            "task": "Q1.resonator_kappa",
-                            "name": "kappa",
-                            "simulation_only": True,
-                            "checks": [],
-                            "settings": {"iterations": 1},
-                            "analysis": {
-                                "function": "qdesignoptimizer.sequencer.analyses:last",
-                                "args": {"parameters": {"resonator_1_kappa": "MHz"}},
-                            },
-                        }
-                    ],
-                    "until": {"after": "kappa", "output": "resonator_1_kappa"},
-                    "set": {
-                        var: {
-                            "value": f"=v['{var}'] * (p['resonator_1_kappa'] / "
-                            "r['kappa']['resonator_1_kappa']) ** 0.5",
-                            "range": ["300um", "1200um"],
-                        }
-                    },
-                    "max_rounds": 3,
-                },
-            },
-            "ansys_loop",
-            words=project.words,
-        )
+        # The tutorial's own loop file, as a person would queue it.
+        spec = project.backend.catalog().sequence("tune_Q1_kappa_loop")
+        assert spec is not None and spec.loop
         loop_id = project.add_loop(spec, why="ansys check", workspace=workspace)
         Runner(workspace).run()
         state = lp.load(project, loop_id)

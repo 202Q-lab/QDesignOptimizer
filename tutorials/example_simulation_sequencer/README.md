@@ -506,11 +506,32 @@ Beyond one study tuning its targets, a study can
 A study sequence can also be a **loop** (`repeat:` instead of
 `studies:`): its studies run again, round after round, until an output
 is within its target's tolerance; between rounds a step (`set:`, each
-value clamped to a range) moves the design. A loop has its own row in
-the GUI (Stop after this round, Resume, One more round, Apply step,
-Edit) and its own section in the report; it is made in the study
+value clamped to a range) moves the design. A loop is one entry in the
+queue: it runs its rounds in its place, its chain shown on its row
+(`round 2: sweep ✓ → q3d ● → correct → step`, each study's settings on
+hover and in a table under it; each study editable for the next
+rounds, files included, from the loop's view), its studies listed under it,
+with its buttons (Stop after this round, Resume, One more round, Apply
+step) and a view with its rounds, a plot and Edit; once it ends it is
+one entry in Completed, and it has its own section in the report; it is made in the study
 sequence editor (Repeat as a loop) or as a file, and listed with
-`loop`.
+`loop`. Two loop files to start from:
+
+- `demo/chip_qdo/study_sequences/tune_R1_kappa_loop.yaml`: no Ansys
+  (the dummy solver); kappa from 0.5 MHz to within 1% of 0.6 MHz in
+  three rounds.
+- `coupled_transmon_chip/study_sequences/tune_Q1_kappa_loop.yaml`: Q1's
+  readout kappa in Q3D, a few minutes a round. Started off target
+  (`campaign set design_var_coupl_length_resonator_1_tee=600um --why
+  "..."`), it goes 0.555 MHz -> step to 805.5 um -> 1.026 MHz, converged.
+
+```bash
+python -m qdesignoptimizer.sequencer tutorials/example_simulation_sequencer/coupled_transmon_chip sequence tune_Q1_kappa_loop --why "try a loop"
+```
+
+```bash
+python -m qdesignoptimizer.sequencer tutorials/example_simulation_sequencer/coupled_transmon_chip loop L01
+```
 
 Each parameter target can have a tolerance and a unit beside its value
 (`PARAM_SPECS` in `parameter_targets.py`). Commands that go with these:
@@ -558,10 +579,17 @@ and agents alike: `python -m qdesignoptimizer.sequencer guide`.
 - Projects open in one process share their `code_modules` allowance:
   a study file of one may name a module the other allows. Both are your
   own code.
-- The tests run the whole queue against a fake Ansys. They show that
+- Most tests run the whole queue against a fake Ansys. They show that
   studies are made, run, checked and written back correctly; they do
   not show that the physics of a target is right, since the fake
-  answers with the same relations the targets assume.
+  answers with the same relations the targets assume. The tests marked
+  `ansys` (run with `QDO_ANSYS=1`) solve on the tutorial chip in Q3D: a
+  sweep with an analysis, a goal worked out from it, and a loop that
+  tunes Q1's readout kappa (two rounds, a few minutes).
+- Loops have run in Ansys only on that small Q3D case; the Purcell
+  filter loop (eigenmode sweeps, hours a round) has not run yet. In the
+  loop editor, Insert result adds the text at the end of the step: move
+  it where it belongs.
 
 ## Open questions
 

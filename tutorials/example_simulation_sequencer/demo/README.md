@@ -17,6 +17,7 @@ queue, the runner and the GUI without Ansys:
 | `ministudies/frequency.yaml` | a MiniStudy and nothing else. `{subject}` makes it one study per resonator of the adapter's `subjects`: `R1.frequency`, `R2.frequency` |
 | `ministudies/linewidth.yaml` | a chained `ResonatorDecayIntoWaveguideStudy`; its `mode_freq_GHz` is `"=p['resonator_{subject}_freq'] / 1e9"`, read from `parameter_targets.py` when the study starts |
 | `opt_targets/resonators.yaml` | the project's opt targets, each with a `name` (unique in the project, over however many files) and a `tolerance` |
+| `study_sequences/tune_R1_kappa_loop.yaml` | a loop: R1's linewidth measured and its coupling stepped until kappa is within its target's tolerance (1%); converges in round 3 |
 | `study_sequences/tune_all.yaml` | a study sequence as a file: four chained studies, `defaults` for all of them, one entry with its own settings and notes, `on_failure`, `why_ordered` |
 | `simulations/sequencer.py` | the adapter; its `study_sequences()` builds `tune_R1`, `tune_R2` in code |
 | `campaigns/tune_resonators/README.md` | a campaign: a lab-log folder for one question, here sharing the chip's store (see *Campaigns* below) |
@@ -89,6 +90,13 @@ study sequence plus one more study takes about 15 s.
 
 ### Things to try
 
+- **A loop**: Add "loop: Tune R1's linewidth", then Start. A row in the
+  loop is one entry in the queue: studies queued before it run first,
+  then it runs its rounds in its place (-16.7%, +1.8%, -0.2% of 0.6 MHz:
+  converged in round 3) while the studies after it wait. Its rounds are
+  listed under it, and once it ends it is one entry in Completed. Click
+  its name for its rounds, a plot and Edit; Report gives a Tune-ups
+  section. Reset (below) to run it again from 500 um.
 - **A chained sequence**: Add `tune_all`, then Start. Each linewidth
   study starts from the frequency its frequency study wrote back; click
   a completed study for its files and convergence plot, and see

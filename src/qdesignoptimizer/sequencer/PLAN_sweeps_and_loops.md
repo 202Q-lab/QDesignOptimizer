@@ -577,13 +577,13 @@ GUI, and the status.
   `_settle_cut_off` (whatever that found), after every `_run_one`, and
   before it would return on an empty queue. It is the only writer of a
   loop's progress; the GUI's buttons set flags and fields.
-- **One loop at a time per project**: a loop added while another runs
-  in the same project is *waiting* and starts when that one ends (two
-  loops would both queue at the top and may write one variable).
-- **Queued at the top**: through the project queue
-  (`FolderQueue.add(position=0)`) and the workspace's shared order
-  (`workspace.py` `added` gains a position), so a loop's study comes
-  first with several projects open too.
+- **A loop is one entry in the queue** (decided 2026-11-30, replacing
+  "one loop at a time" and "queued at the top"): its first study goes
+  where the loop is added (the end of the queue); once one of its
+  studies has run, the next goes to the top (`FolderQueue.add(
+  position=0)`, and the workspace's shared order), where the loop now
+  is. Studies queued before it run first, those after it wait; two
+  loops run one after the other in queue order.
 - **Writes happen once**: a `set:` or `finally: set:` value is computed,
   written to `loop.json` as *pending*, committed to the store, then
   marked *applied*. A restart re-commits a pending value as recorded,
@@ -685,10 +685,15 @@ after the first, so a tune-up is about a working day.
 
 ### 7.1 Running loops
 
-- A **row per loop** in the queue and the Running section:
-  `L03 Tune RO1-RF1 coupling g · round 2/3 · RO1_RF1_g -4.1% ± 3.0% (tol 5%)`,
-  its current study under it, its finished ones in Completed marked
-  `L03 round 2`.
+- A **row per loop**, in the section where it is: in Queue while it
+  waits or is between studies, in Running while its study solves, in
+  Completed once it has ended (one entry, where its last study ran):
+  `Loop L03 Tune RO1-RF1 coupling g round 2/3`, its message and its
+  buttons, its chain (the round's studies in order, each done, running,
+  queued, next or skipped, then the step; each study's settings,
+  analysis, needs and simulation-only in a table), and its studies so
+  far listed under it (each marked
+  `L03 round 2`; they are not listed apart in Completed).
 - Buttons, as in 6.3: **Stop after this round**, **Resume**, **One more
   round**, **Apply step** (shown when a step is untaken), **Edit**, and
   the code-change choice (6.4) when held.

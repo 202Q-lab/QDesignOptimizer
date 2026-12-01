@@ -70,3 +70,41 @@ def test_the_qdo_demo_runs_a_sequence_on_the_dummy_solver(tmp_path):
             assert st.result_of(path)["checks"]["converged"]["ok"]
     finally:
         workspace.close()
+
+
+def test_the_qdo_demo_loop_tunes_r1s_linewidth(tmp_path):
+    """chip_qdo's study_sequences/tune_R1_kappa_loop.yaml on the dummy
+    solver: kappa 0.5 MHz at 500 um (-17%), one step, then within 5%."""
+    import shutil
+
+    from qdesignoptimizer.sequencer.engine import loop as lp
+    from qdesignoptimizer.sequencer.engine.workspace import open_workspace
+
+    root = tmp_path / "chip_qdo"
+    shutil.copytree(
+        _DEMO / "chip_qdo",
+        root,
+        ignore=shutil.ignore_patterns(
+            "out", "design_variables.json", "*.meta.json", "campaigns"
+        ),
+    )
+    workspace = open_workspace([root], isolate=True)
+    try:
+        (project,) = workspace.projects.values()
+        spec = project.backend.catalog().sequence("tune_R1_kappa_loop")
+        assert spec is not None and spec.loop
+        loop_id = project.add_loop(spec, why="demo", workspace=workspace)
+        final = Runner(workspace).run()
+        assert final.status == st.FINISHED, final.message
+        state = lp.load(project, loop_id)
+        assert state["status"] == lp.CONVERGED, state["message"]
+        rounds = state["history"]
+        assert rounds[0]["verdict"] == "not met"
+        assert abs(rounds[0]["until"]["value"] - 0.5) < 0.01  # MHz
+        assert rounds[-1]["verdict"] == lp.CONVERGED
+        coupling = project.backend.store_values()[
+            "design_var_coupl_length_resonator_R1_tee"
+        ]
+        assert coupling != "500.0 um"
+    finally:
+        workspace.close()

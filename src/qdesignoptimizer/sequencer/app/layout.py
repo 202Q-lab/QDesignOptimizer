@@ -159,8 +159,6 @@ def _queue_area() -> Any:
             html.Div(id="queue-jump", className="qs-jump"),
             html.H3("Running", id="title-running", className="qs-h"),
             html.Div(id="running-table"),
-            html.H3("Loops", id="title-loops", className="qs-h"),
-            html.Div(id="loops-table"),
             html.H3("Queue", id="title-queue", className="qs-h"),
             html.Div(id="queue-table"),
             html.Div(
@@ -463,7 +461,22 @@ def runner_banner(snap: dict) -> Any:
         runner.get("alive") or status in ("error", "aborted")
     ):
         # A finished runner's last "waiting for ..." is history, not news.
-        parts.append(f"  ({runner['message']})")
+        message = runner["message"]
+        parts.append(
+            html.Span(
+                f"  ({message})",
+                title=(
+                    "A study open in an editor is not started, and the queue "
+                    "behind it waits, until the edit is saved or closed (Done "
+                    "editing, or leaving Edit for next rounds)."
+                    if "edit" in message
+                    else ""
+                ),
+                style=(
+                    {"textDecoration": "underline dotted"} if "edit" in message else {}
+                ),
+            )
+        )
     if not runner.get("alive") and runner.get("finished"):
         parts.append(html.Span(f"  ended {runner['finished']}", className="qs-muted"))
     if runner.get("elsewhere"):
@@ -652,7 +665,23 @@ def queue_table(snap: dict, selected: dict | None) -> Any:
     picked = (
         (selected or {}).get("key") if (selected or {}).get("kind") == "queue" else None
     )
+    places = loop_places(snap)
+    loops = {r["key"]: r for r in snap.get("loops") or []}
+    width = 7 + (1 if multi else 0) + (1 if lanes else 0)
+    headed: set[str] = set()
+    # A running loop between its studies (none queued or running) heads
+    # the queue: it is where the runner is.
+    for key, place in places.items():
+        if place == "queue" and not any(
+            _row_loop_key(r["id"], r.get("loop_id")) == key for r in rows
+        ):
+            body.append(_loop_header(loops[key], width, selected))
+            headed.add(key)
     for row, mark in zip(rows, marks):
+        key = _row_loop_key(row["id"], row.get("loop_id"))
+        if key and key in loops and key not in headed:
+            body.append(_loop_header(loops[key], width, selected))
+            headed.add(key)
         problems = row.get("problems") or []
         note = (
             html.Span(
@@ -848,7 +877,24 @@ def completed_table(snap: dict, selected: dict | None, running: bool = False) ->
         else None
     )
     body = []
+    places = loop_places(snap)
+    loops = {r["key"]: r for r in snap.get("loops") or []}
+    width = 5 if multi else 4
+    headed: set[str] = set()
     for row in rows:
+        key = _row_loop_key(row["name"], row.get("loop_id"))
+        if key and key in loops:
+            if running:
+                if key not in headed:
+                    body.append(_loop_header(loops[key], width, selected))
+                    headed.add(key)
+            else:
+                # A loop's studies are listed under its row, not here;
+                # an ended loop is one entry, where its newest study was.
+                if places.get(key) == "completed" and key not in headed:
+                    body.append(_loop_header(loops[key], width, selected))
+                    headed.add(key)
+                continue
         body.append(
             html.Tr(
                 className="qs-row",
@@ -893,6 +939,11 @@ def completed_table(snap: dict, selected: dict | None, running: bool = False) ->
                 ],
             )
         )
+    if not running:
+        # Ended loops whose studies are older than the list shows.
+        for key, place in places.items():
+            if place == "completed" and key not in headed:
+                body.append(_loop_header(loops[key], width, selected))
     if not body:
         body = [
             html.Tr(
@@ -920,10 +971,12 @@ def completed_table(snap: dict, selected: dict | None, running: bool = False) ->
 def section_titles(snap: dict) -> tuple:
     """The Queue, On hold and Completed titles with their counts, and
     the line of links to them at the top of the shared queue."""
+    places = loop_places(snap)
     counts = (
         len(snap.get("rows") or []),
         len(snap.get("held") or []),
-        len(snap.get("completed") or []),
+        sum(1 for r in snap.get("completed") or [] if not r.get("loop_id"))
+        + sum(1 for p in places.values() if p == "completed"),
     )
     titles = (
         f"Queue ({counts[0]})",
@@ -1008,9 +1061,24 @@ def _waits_tag(row: dict) -> list:
     ]
 
 
+#: Hover of a loop study held while it is edited for the next rounds.
+HOLD_HOVER = "The runner does not start this study while it is open in Edit for next rounds, and the studies after it in the queue wait too. Save there (it is then remade with the edits and runs) or leave that view (it runs as it is)."
+
+
 def _editing_tag(row: dict) -> list:
     """Who else is editing a study, as a tag ([] for no one); a study
-    this GUI edits is skipped by the runner meanwhile, which it says."""
+    this GUI edits is skipped by the runner meanwhile, which it says;
+    a loop study open in Edit for next rounds is held, which it says."""
+    if row.get("loop_held"):
+        return [
+            html.Br(),
+            html.Span(
+                "\u23f8 held: {} is open in Edit for next rounds ({}); the "
+                "queue waits".format(*(row["loop_held"].split("|", 1) + [""])[:2]),
+                className="qs-tag qs-tag-editing",
+                title=HOLD_HOVER,
+            ),
+        ]
     if row.get("self_edit"):
         return [
             html.Br(),
@@ -3179,12 +3247,33 @@ def _loop_study_tag(row: dict) -> list:
     ]
 
 
-def loops_title(snap: dict) -> Any:
-    rows = snap.get("loops") or []
-    running = sum(1 for r in rows if r.get("active"))
-    if not rows:
+def _row_loop_key(row_key: str, loop_id: str | None) -> str:
+    """The key of the loop a study row belongs to ("" for none): its
+    project's prefix (several projects open) and the loop's id."""
+    if not loop_id:
         return ""
-    return f"Loops ({running} running, {len(rows)} in all)"
+    parts = [s for s in str(row_key).split("/")[:-1] if s != "@hold"]
+    return "/".join([*parts[:1], loop_id])
+
+
+def loop_places(snap: dict) -> dict[str, str]:
+    """Where each loop's row goes: ``running`` (its study is solving),
+    ``queue`` (it runs: its next study waits, or is being queued) or
+    ``completed`` (it has ended)."""
+    running = {
+        _row_loop_key(r["name"], r.get("loop_id"))
+        for r in snap.get("running") or []
+        if r.get("loop_id")
+    }
+    out = {}
+    for loop in snap.get("loops") or []:
+        if loop["key"] in running:
+            out[loop["key"]] = "running"
+        elif loop.get("active") or loop.get("status") == "waiting":
+            out[loop["key"]] = "queue"
+        else:
+            out[loop["key"]] = "completed"
+    return out
 
 
 def loop_buttons(row: dict) -> list:
@@ -3192,7 +3281,7 @@ def loop_buttons(row: dict) -> list:
         html.Button(
             LOOP_BUTTONS[action][0],
             id={"type": "loopact", "action": action, "index": row["key"]},
-            className="qs-btn",
+            className="qs-btn qs-btn-small",
             title=LOOP_BUTTONS[action][1],
             n_clicks=0,
         )
@@ -3201,65 +3290,136 @@ def loop_buttons(row: dict) -> list:
     ]
 
 
-def loops_table(snap: dict, selected: dict | None) -> Any:
-    """A row per loop: what it is at, its current study and its buttons."""
-    rows = snap.get("loops") or []
-    if not rows:
-        return html.Div()
-    picked = (
-        (selected or {}).get("key") if (selected or {}).get("kind") == "loop" else None
+def _loop_chip(row: dict) -> str:
+    """``queued`` for a running loop none of whose studies has started."""
+    studies = (row.get("chain") or {}).get("studies") or []
+    started = row.get("studies") or any(
+        s.get("state") not in ("next", "queued") for s in studies
     )
-    body = []
-    for row in rows:
-        lines = [
-            html.Span(
-                [chip(row["status"]), " ", html.B(row["id"]), f"  {row['label']}"],
-                id={"type": "lrow", "index": row["key"]},
-                className="qs-pick",
-                n_clicks=0,
-                title="open its rounds and Edit",
-            ),
-            html.Span(
-                f"  round {row['round']}/{row['max_rounds']}", className="qs-muted"
-            ),
-        ]
-        detail = []
-        if row.get("message"):
-            detail.append(html.Span(row["message"], className="qs-small"))
-        if row.get("current") and row.get("active"):
-            detail.append(
-                html.Span(f"  now: {row['current']}", className="qs-small qs-muted")
-            )
-        if row.get("stop_after_round"):
-            detail.append(html.Span("  stops after this round", className="qs-small"))
-        if row.get("pending"):
-            detail.append(
+    if row.get("status") == "running" and not started:
+        return "queued"
+    return row.get("status", "")
+
+
+def _loop_header(row: dict, width: int, selected: dict | None) -> Any:
+    """A loop's row in Queue, Running or Completed: what it is at, its
+    buttons, and the studies it has run so far."""
+    picked = (selected or {}).get("kind") == "loop" and (selected or {}).get(
+        "key"
+    ) == row["key"]
+    line = [
+        html.Span(
+            [
+                chip(_loop_chip(row)),
+                " ",
+                html.B(f"Loop {row['id']}"),
+                f"  {row['label']}",
                 html.Span(
-                    "  a write is pending (Resume makes it)", className="qs-small"
-                )
+                    f"  round {row['round']}/{row['max_rounds']}",
+                    className="qs-muted",
+                ),
+            ],
+            id={"type": "lrow", "index": row["key"]},
+            className="qs-pick",
+            n_clicks=0,
+            title="open its rounds, plot and Edit",
+        )
+    ]
+    detail = []
+    message = row.get("message") or ""
+    if message and not (row.get("chain") and message.startswith("round ")):
+        # "round 2: q3d" says what the chain line shows: left out.
+        detail.append(html.Span(message, className="qs-small"))
+    for name, who in (row.get("held") or {}).items():
+        detail.append(
+            html.Span(
+                f"\u23f8 paused: {name} is open in Edit for next rounds ({who}); "
+                "the queue waits until it is saved or closed",
+                className="qs-tag qs-tag-editing",
+                title=HOLD_HOVER,
             )
-        body.append(
-            html.Div(
-                className="qs-loop",
-                style={
-                    "padding": "6px 8px",
-                    "margin": "4px 0",
-                    "border": "1px solid #cfd8dc",
-                    "borderRadius": "6px",
-                    **(
-                        {"background": theme.SELECTED_BG}
-                        if row["key"] == picked
-                        else {}
+        )
+    if row.get("stop_after_round"):
+        detail.append(html.Span("  -- stops after this round", className="qs-small"))
+    if row.get("pending"):
+        detail.append(
+            html.Span("  -- a write is pending (Resume makes it)", className="qs-small")
+        )
+    studies = row.get("studies") or []
+    done = (
+        [
+            html.Details(
+                [
+                    html.Summary(
+                        f"{len(studies)} stud{'y' if len(studies) == 1 else 'ies'} run",
+                        className="qs-small",
                     ),
-                },
+                    html.Ul(
+                        [
+                            html.Li(
+                                html.Span(
+                                    [
+                                        s["label"],
+                                        *(
+                                            [" ", chip(s["verdict"])]
+                                            if s.get("verdict")
+                                            else []
+                                        ),
+                                        html.Span(
+                                            f"  {s['name'].rsplit('/', 1)[-1]}",
+                                            className="qs-small qs-muted",
+                                        ),
+                                    ],
+                                    id={"type": "crow", "index": s["name"]},
+                                    className="qs-pick",
+                                    n_clicks=0,
+                                ),
+                            )
+                            for s in studies
+                        ],
+                        className="qs-small",
+                    ),
+                ]
+            )
+        ]
+        if studies
+        else []
+    )
+    chain = row.get("chain") or {}
+    return html.Tr(
+        className="qs-row qs-loop-row",
+        style={
+            "background": theme.SELECTED_BG if picked else "#f3f6fb",
+            "borderLeft": "4px solid #5c6bc0",
+        },
+        children=[
+            html.Td(
+                colSpan=width,
                 children=[
-                    html.Div(lines),
+                    html.Div(line),
+                    *([loop_chain_line(chain)] if chain else []),
                     html.Div(detail),
+                    *(
+                        [
+                            html.Details(
+                                [
+                                    html.Summary(
+                                        "the chain and its settings",
+                                        className="qs-small",
+                                    ),
+                                    loop_chain_table(chain),
+                                ]
+                            )
+                        ]
+                        if chain
+                        else []
+                    ),
+                    *done,
                     html.Div(loop_buttons(row), className="qs-bar"),
                 ],
             )
-        )
-    return html.Div(body)
+        ],
+    )
 
 
 def _loop_figure(rounds: list[dict]) -> dict:
@@ -3346,7 +3506,7 @@ def loop_view(data: dict) -> Any:
     return html.Div(
         [
             html.H3(
-                [chip(data["status"]), " ", data["id"], " ", data.get("label", "")],
+                [chip(_loop_chip(data)), " ", data["id"], " ", data.get("label", "")],
                 className="qs-h",
             ),
             html.Div(
@@ -3361,6 +3521,18 @@ def loop_view(data: dict) -> Any:
                 else []
             ),
             html.Div(loop_buttons(data), className="qs-bar"),
+            *(
+                [
+                    html.B("The chain", style={"display": "block", "marginTop": "6px"}),
+                    loop_chain_line(data["chain"]),
+                    loop_chain_table(
+                        data["chain"], editable=data.get("status") != "converged"
+                    ),
+                    html.B("Rounds", style={"display": "block", "marginTop": "6px"}),
+                ]
+                if data.get("chain")
+                else []
+            ),
             html.Table(
                 className="qs-table",
                 children=[
@@ -3615,3 +3787,337 @@ def loop_check_view(result: dict) -> Any:
             html.Details([html.Summary("The file it saves"), html.Pre(result["yaml"])])
         )
     return parts
+
+
+#: How a study of a loop's chain stands: (text colour, background).
+CHAIN_COLORS = {
+    "done": ("#1b5e20", "#c8e6c9"),
+    "running": ("#0d47a1", "#bbdefb"),
+    "writing": ("#0d47a1", "#bbdefb"),
+    "queued": ("#37474f", "#eceff1"),
+    "on hold": ("#37474f", "#eceff1"),
+    "next": ("#607d8b", "#ffffff"),
+    "skipped": ("#90a4ae", "#ffffff"),
+    "not taken": ("#e65100", "#ffe0b2"),
+    "failed": ("#b71c1c", "#ffcdd2"),
+}
+_MARK = {"done": "\u2713 ", "running": "\u25cf ", "failed": "\u2717 "}
+
+
+def _chain_box(text: str, where: str, hover: str) -> Any:
+    fg, bg = CHAIN_COLORS.get(where, ("#37474f", "#eceff1"))
+    return html.Span(
+        _MARK.get(where, "") + text,
+        title=hover,
+        style={
+            "color": fg,
+            "background": bg,
+            "border": f"1px solid {fg}",
+            "borderRadius": "10px",
+            "padding": "0 7px",
+            "fontSize": "12px",
+            "whiteSpace": "nowrap",
+            **({"fontStyle": "italic"} if where == "skipped" else {}),
+        },
+    )
+
+
+def loop_chain_line(chain: dict) -> Any:
+    """``round 2: sweep \u2713 \u2192 q3d \u25cf \u2192 correct \u2192 step``: the round's
+    studies in order, each with where it stands; hover for its settings."""
+    parts: list[Any] = [
+        html.Span(f"round {chain.get('round', 1)}: ", className="qs-small qs-muted")
+    ]
+    studies = chain.get("studies") or []
+    for n, s in enumerate(studies):
+        if n:
+            parts.append(html.Span(" \u2192 ", className="qs-muted"))
+        hover = "\n".join(f"{k}: {v}" for k, v in (s.get("settings") or {}).items())
+        label = (
+            s["name"]
+            + (" (until)" if s.get("until") else "")
+            + (" *" if s.get("edited") else "")
+        )
+        if s.get("verdict"):
+            label += f": {s['verdict']}"
+        parts.append(_chain_box(label, s["state"], f"{s['task']}\n{hover}".strip()))
+    step = chain.get("step") or {}
+    if step.get("state"):
+        parts.append(html.Span(" \u2192 ", className="qs-muted"))
+        hover = "\n".join(
+            f"{k} = {v['value']}" + (f" in {v['range']}" if v.get("range") else "")
+            for k, v in (step.get("set") or {}).items()
+        )
+        parts.append(_chain_box("step", step["state"], hover))
+    return html.Div(parts, style={"margin": "3px 0", "lineHeight": "22px"})
+
+
+def loop_chain_table(chain: dict, editable: bool = False) -> Any:
+    """Each study of the chain with its settings, then the step and what
+    is set once converged; with ``editable``, each study's Edit for next
+    rounds."""
+    rows = []
+    for s in chain.get("studies") or []:
+        settings = s.get("settings") or {}
+        rows.append(
+            html.Tr(
+                [
+                    html.Td(
+                        [
+                            html.B(s["name"]),
+                            html.Br(),
+                            html.Span(s["task"], className="qs-small qs-muted"),
+                        ]
+                    ),
+                    html.Td(
+                        _chain_box(s["state"], s["state"], ""),
+                    ),
+                    html.Td(
+                        (
+                            "decides: judged against its target"
+                            if s.get("until")
+                            else (
+                                "part of the step: runs only when not met"
+                                if s.get("in_step")
+                                else "every round, before the judged one"
+                            )
+                        ),
+                        className="qs-small",
+                    ),
+                    html.Td(
+                        html.Ul(
+                            [
+                                html.Li([html.Span(f"{k}: ", className="qs-muted"), v])
+                                for k, v in settings.items()
+                            ]
+                            + (
+                                [
+                                    html.Li(
+                                        "round 1 uses its first: keys",
+                                        className="qs-muted",
+                                    )
+                                ]
+                                if s.get("first")
+                                else []
+                            )
+                            + (
+                                [
+                                    html.Li(
+                                        "edited for the next rounds",
+                                        style={"color": "#e65100"},
+                                    )
+                                ]
+                                if s.get("edited")
+                                else []
+                            ),
+                            style={"margin": 0, "paddingLeft": "16px"},
+                        ),
+                        className="qs-small",
+                        style={"fontFamily": "monospace"},
+                    ),
+                    *(
+                        [
+                            html.Td(
+                                html.Button(
+                                    "Edit for next rounds",
+                                    id={
+                                        "type": "loopentry",
+                                        "index": f"{chain.get('key', '')}::{s['name']}",
+                                    },
+                                    className="qs-btn qs-btn-small",
+                                    n_clicks=0,
+                                    title="its settings, analysis and files for "
+                                    "every later study of it in this loop",
+                                )
+                            )
+                        ]
+                        if editable
+                        else []
+                    ),
+                ]
+            )
+        )
+    step = chain.get("step") or {}
+    if step.get("set"):
+        rows.append(
+            html.Tr(
+                [
+                    html.Td(html.B("step")),
+                    html.Td(_chain_box(step["state"], step["state"], "")),
+                    html.Td(
+                        "when not met: sets these, then the next round",
+                        className="qs-small",
+                    ),
+                    html.Td(
+                        html.Ul(
+                            [
+                                html.Li(
+                                    [
+                                        html.Span(f"{k} = ", className="qs-muted"),
+                                        v["value"],
+                                        *(
+                                            [
+                                                html.Span(
+                                                    f"  in {v['range']}",
+                                                    className="qs-muted",
+                                                )
+                                            ]
+                                            if v.get("range")
+                                            else []
+                                        ),
+                                        *(
+                                            [html.B(f"  -> {v['written']}")]
+                                            if v.get("written")
+                                            else []
+                                        ),
+                                    ]
+                                )
+                                for k, v in step["set"].items()
+                            ],
+                            style={"margin": 0, "paddingLeft": "16px"},
+                        ),
+                        className="qs-small",
+                        style={"fontFamily": "monospace"},
+                    ),
+                ]
+            )
+        )
+    if chain.get("finally"):
+        rows.append(
+            html.Tr(
+                [
+                    html.Td(html.B("when converged")),
+                    html.Td(""),
+                    html.Td("once, when converged", className="qs-small"),
+                    html.Td(
+                        html.Ul(
+                            [
+                                html.Li([html.Span(f"{k} = ", className="qs-muted"), v])
+                                for k, v in chain["finally"].items()
+                            ],
+                            style={"margin": 0, "paddingLeft": "16px"},
+                        ),
+                        className="qs-small",
+                        style={"fontFamily": "monospace"},
+                    ),
+                ]
+            )
+        )
+    until = chain.get("until") or {}
+    return html.Div(
+        [
+            html.Table(
+                className="qs-table",
+                children=[
+                    html.Thead(
+                        html.Tr(
+                            [
+                                html.Th("study"),
+                                html.Th("now"),
+                                html.Th("in each round"),
+                                html.Th("settings"),
+                            ]
+                        )
+                    ),
+                    html.Tbody(rows),
+                ],
+            ),
+            html.Div(
+                f"until {until.get('output', '')} after {until.get('after', '')}, "
+                "within its target's tolerance and its error",
+                className="qs-small qs-muted",
+            ),
+        ]
+    )
+
+
+def loop_entry_view(data: dict) -> Any:
+    """A loop's study, edited for the next rounds: its settings, analysis
+    and files, filled in from where they come from now."""
+    notes = [
+        html.Div(
+            f"Filled in from {data['source']}. Saved, every later study of "
+            f"{data['name']} in {data['loop_id']} is queued with these; the "
+            "project's templates are not changed. The design values come from "
+            "the store (the loop's steps write them): they are not here.",
+            className="qs-small qs-muted",
+        )
+    ]
+    if data.get("queued"):
+        notes.append(
+            html.Div(
+                f"{data['queued']} is queued: while this is open the runner "
+                "holds it (and the studies after it wait); saved, it is made "
+                "again with these.",
+                className="qs-small",
+                style={"color": "#e65100"},
+            )
+        )
+
+    def field(name, label, value, placeholder):
+        return html.Div(
+            className="qs-frow",
+            children=[
+                html.Label(label),
+                dcc.Input(
+                    id={"type": "leset", "name": name},
+                    value=value,
+                    className="qs-input",
+                    placeholder=placeholder,
+                    style={"width": "100%"},
+                ),
+            ],
+        )
+
+    files = [
+        html.Div(
+            [
+                html.B(name, style={"display": "block", "marginTop": "6px"}),
+                dcc.Textarea(
+                    id={"type": "lefile", "name": name},
+                    value=text,
+                    style={
+                        "width": "100%",
+                        "height": "220px",
+                        "fontFamily": "monospace",
+                    },
+                ),
+            ]
+        )
+        for name, text in sorted((data.get("files") or {}).items())
+    ]
+    return html.Div(
+        [
+            html.H3(
+                f"{data['loop_id']} \u00b7 {data['name']} ({data['task']}): for the "
+                "next rounds",
+                className="qs-h",
+            ),
+            *notes,
+            field("settings", "settings", data.get("settings", ""), "iterations: 1"),
+            field(
+                "analysis",
+                "analysis",
+                data.get("analysis", ""),
+                "function: module:name, args: {...}",
+            ),
+            *files,
+            html.Div(
+                className="qs-bar",
+                children=[
+                    html.Button(
+                        "Save for next rounds",
+                        id={"type": "lesave", "index": data["key"]},
+                        className="qs-btn qs-btn-primary",
+                        n_clicks=0,
+                    ),
+                    html.Button(
+                        "Back to the loop",
+                        id={"type": "lback", "index": data["loop_key"]},
+                        className="qs-btn",
+                        n_clicks=0,
+                    ),
+                ],
+            ),
+        ]
+    )

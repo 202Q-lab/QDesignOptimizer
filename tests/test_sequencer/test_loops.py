@@ -10,7 +10,7 @@ import pytest
 from qdesignoptimizer.sequencer.engine import loop as lp
 from qdesignoptimizer.sequencer.engine import state as st
 from qdesignoptimizer.sequencer.engine.job import load_job
-from qdesignoptimizer.sequencer.engine.queue import QueueError
+from qdesignoptimizer.sequencer.engine.queue import QueueError, started_key
 from qdesignoptimizer.sequencer.engine.resolve import results_for
 from qdesignoptimizer.sequencer.engine.runner import Runner
 from qdesignoptimizer.sequencer.engine.sequence import SequenceError, parse_sequence
@@ -254,14 +254,32 @@ def test_a_write_that_fails_stays_pending_until_resumed(project):
     assert lp.load(project, loop_id)["status"] == lp.CONVERGED
 
 
-def test_a_second_loop_waits_for_the_first(project):
+def test_a_second_loop_queues_behind_the_first(project):
     first = project.add_loop(_spec())
     second = project.add_loop(_spec())
-    assert lp.load(project, second)["status"] == lp.WAITING
-    assert project.queue.ids() == ["L01-sweep-r1a1"]
+    assert lp.load(project, second)["status"] == lp.RUNNING
+    assert project.queue.ids() == ["L01-sweep-r1a1", "L02-sweep-r1a1"]
     Runner(project).run()
     assert lp.load(project, first)["status"] == lp.CONVERGED
     assert lp.load(project, second)["status"] == lp.CONVERGED
+    # The first ran its rounds before the second began.
+    runs = sorted(project.queue.completed(), key=started_key)
+    assert [p.name.split("-")[0] for p in runs] == ["L01", "L01", "L02"]
+
+
+def test_a_loop_holds_its_place_in_the_queue(project):
+    """Added after a study, its first study waits behind it; once the
+    loop runs, its next study goes to the top, ahead of a study queued
+    later."""
+    before = project.add("B.measure")
+    loop_id = project.add_loop(_spec())
+    assert project.queue.ids() == [before, "L01-sweep-r1a1"]
+    after = project.add("B.measure")
+    Runner(project).run()
+    runs = sorted(project.queue.completed(), key=started_key)
+    ran = [p.name.rsplit("_", 1)[0] for p in runs]
+    assert ran == [before, "L01-sweep-r1a1", "L01-sweep-r2a1", after]
+    assert lp.load(project, loop_id)["status"] == lp.CONVERGED
 
 
 def test_a_study_after_the_loop_waits_for_it_and_reads_its_results(project):
@@ -460,3 +478,162 @@ def test_stop_after_this_round_is_forgotten_once_a_round_is_judged(project):
     Runner(project).run()
     state = lp.load(project, loop_id)
     assert state["status"] == lp.UNRESOLVED and not state["flags"]
+
+
+# -- several studies a round -----------------------------------------------------
+
+
+def _chain_spec(**over):
+    """sweep (judged) -> measure (the step's study, reads the sweep) ->
+    set: the plan's Q3D-round shape on the fake backend."""
+    repeat = _repeat(**over)
+    repeat["studies"] = [
+        repeat["studies"][0],
+        {
+            "name": "measure",
+            "task": "B.measure",
+            "simulation_only": True,
+            "needs": ["sweep"],
+        },
+    ]
+    return parse_sequence(
+        {"version": 1, "name": "Tune g, two studies", "repeat": repeat}, "tune_g2"
+    )
+
+
+def test_a_round_of_two_studies_runs_the_step_study_only_when_not_met(project):
+    loop_id = project.add_loop(_chain_spec())
+    Runner(project).run()
+    state = lp.load(project, loop_id)
+    assert state["status"] == lp.CONVERGED, state["message"]
+    runs = sorted(project.queue.completed(), key=started_key)
+    ran = [p.name.rsplit("_", 1)[0] for p in runs]
+    # Round 1 not met: its step's study, then set:. Round 2 converged:
+    # no step, so no measure.
+    assert ran == ["L01-sweep-r1a1", "L01-measure-r1a1", "L01-sweep-r2a1"]
+    assert state["history"][0]["runs"] == {
+        "sweep": [runs[0].name],
+        "measure": [runs[1].name],
+    }
+    assert _um(state["history"][0]["step"]["values"]["B_value"]) == pytest.approx(
+        97.0, rel=2e-3
+    )
+    # The step's study read the round's sweep (by name).
+    job = load_job(runs[1], project.words)
+    assert job.needs_named["sweep"] == "L01-sweep-r1a1"
+
+
+def test_a_failure_midway_through_a_round_and_resume(project, monkeypatch):
+    real = type(project.backend).run
+    calls = {"n": 0}
+
+    def flaky(self, folder, job):
+        if job.task == "B.measure" and calls["n"] == 0:
+            calls["n"] += 1
+            raise RuntimeError("mesh failed")
+        return real(self, folder, job)
+
+    monkeypatch.setattr(type(project.backend), "run", flaky)
+    loop_id = project.add_loop(_chain_spec())
+    Runner(project).run()
+    state = lp.load(project, loop_id)
+    assert state["status"] == lp.FAILED and "mesh failed" in state["message"]
+    assert state["index"] == 1  # stopped at the step's study
+    assert _store(project)["B_value"] == "120um"  # no step written
+    lp.act(project, loop_id, "resume")
+    assert project.queue.ids() == ["L01-measure-r1a1x1"]
+    Runner(project).run()
+    state = lp.load(project, loop_id)
+    assert state["status"] == lp.CONVERGED, state["message"]
+    assert state["round"] == 2
+
+
+def test_a_loop_whose_study_could_not_run_is_refused_when_added(project):
+    spec = _chain_spec()
+    spec.loop["entries"][1]["settings"] = {"iterations": 1}
+    with pytest.raises(QueueError, match="unknown setting"):
+        project.add_loop(spec)
+
+
+# -- a study edited for the next rounds ------------------------------------------
+
+
+def test_a_study_that_has_run_is_edited_for_the_next_rounds(project):
+    loop_id = project.add_loop(_spec(max_rounds=1))
+    Runner(project).run()
+    files, source = lp.entry_files(project, loop_id, "sweep")
+    assert source.startswith("its run L01-sweep-r1a1")
+    assert "task.yaml" in files and "design_variables.json" not in files
+    import yaml
+
+    data = yaml.safe_load(files["task.yaml"]) or {}
+    data["step"] = 0.25  # finer
+    edited = yaml.safe_dump(data)
+    lp.set_entry_files(project, loop_id, "sweep", {"task.yaml": edited})
+    assert lp.entry_files(project, loop_id, "sweep")[1].startswith("the loop's own")
+    lp.act(project, loop_id, "more")
+    (queued,) = project.queue.ids()
+    assert "step: 0.25" in (project.queue.folder(queued) / "task.yaml").read_text(
+        "utf-8"
+    )
+    # The project's template is untouched: a study added now has none.
+    other = project.add("A.calibrate")
+    assert "step: 0.25" not in (project.queue.folder(other) / "task.yaml").read_text(
+        "utf-8"
+    )
+    with pytest.raises(lp.LoopError, match="cannot be edited here"):
+        lp.set_entry_files(project, loop_id, "sweep", {"design_variables.json": "{}"})
+
+
+def test_a_study_not_run_yet_is_edited_from_its_template(project):
+    loop_id = project.add_loop(_chain_spec())
+    files, source = lp.entry_files(project, loop_id, "measure")
+    assert source.startswith("the template") and "task.yaml" in files
+
+
+def test_the_runner_holds_a_loop_study_while_it_is_edited_for_next_rounds(
+    project, monkeypatch
+):
+    import threading
+    import time as _time
+
+    from qdesignoptimizer.sequencer.engine import runner as rn
+    from qdesignoptimizer.sequencer.engine.lease import release_lease, take_lease
+
+    monkeypatch.setattr(rn, "WAIT_S", 0.2)
+    loop_id = project.add_loop(_spec(max_rounds=1))
+    (queued,) = project.queue.ids()
+    folder = lp.entry_folder(project, loop_id, "sweep")
+    folder.mkdir(parents=True)
+    take_lease(folder, "you (GUI)", holder="tab-1")
+    runner = Runner(project)
+    thread = threading.Thread(target=runner.run, daemon=True)
+    thread.start()
+    _time.sleep(1.5)
+    assert project.queue.ids() == [queued]  # held, not run
+    assert "being edited for the next rounds" in runner.state.message
+    # Saved: the queued study is made again with the edit, then runs.
+    files, _ = lp.entry_files(project, loop_id, "sweep")
+    import yaml
+
+    data = yaml.safe_load(files["task.yaml"])
+    data["step"] = 0.75
+    lp.set_entry_files(project, loop_id, "sweep", {"task.yaml": yaml.safe_dump(data)})
+    assert lp.remake_queued(project, loop_id, "sweep") == queued
+    assert project.queue.ids() == [queued]
+    text = (project.queue.folder(queued) / "task.yaml").read_text("utf-8")
+    assert "step: 0.75" in text
+    release_lease(folder, "tab-1")
+    thread.join(30)
+    assert not thread.is_alive()
+    assert lp.load(project, loop_id)["status"] == lp.MAX_ROUNDS
+
+
+def test_a_remade_study_keeps_its_place_in_the_queue(project):
+    before = project.add("B.measure")
+    loop_id = project.add_loop(_spec())
+    after = project.add("B.measure")
+    assert project.queue.ids() == [before, "L01-sweep-r1a1", after]
+    lp.set_entry_files(project, loop_id, "sweep", {"task.yaml": "value: 2.0\n"})
+    lp.remake_queued(project, loop_id, "sweep")
+    assert project.queue.ids() == [before, "L01-sweep-r1a1", after]

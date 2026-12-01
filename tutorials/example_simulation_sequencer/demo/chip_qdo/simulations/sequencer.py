@@ -62,6 +62,13 @@ class DemoQDOProject:
         importlib.reload(parameter_targets)  # edits count without a restart
         return dict(parameter_targets.PARAM_TARGETS)
 
+    def parameter_specs(self) -> dict:
+        """Each target's tolerance (``PARAM_SPECS``)."""
+        import parameter_targets
+
+        importlib.reload(parameter_targets)
+        return dict(getattr(parameter_targets, "PARAM_SPECS", {}))
+
     def before_step(self) -> None:
         """Nothing to reset: there is no Ansys."""
 

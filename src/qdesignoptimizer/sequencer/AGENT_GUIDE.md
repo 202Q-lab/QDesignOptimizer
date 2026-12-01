@@ -199,7 +199,7 @@ the file, or a sequence entry's settings).
 ## Results of other studies: `r`
 
 Where a value with a unit is set -- a study's `parameter_targets.yaml`
-values and sweep lists (later also loop steps) -- an `=` expression may
+values and sweep lists, and a loop's `set:` -- an `=` expression may
 read another study's outputs: `r['<name>']['<output>']`, its error
 `err(r[...][...])`, and unit constants (`55*um`, `7*GHz`). `<name>` is a
 needed study's name in its sequence (entries take `name:`, and `needs`
@@ -237,9 +237,12 @@ defaults have `checks: [converged]` must say `checks: []`.
 A study sequence file with `repeat:` instead of `studies:` is a loop:
 its studies (the round) run again until an output is on target. Queue
 it with `sequence <file or name>`; it becomes `L01` (`out/loops/L01/
-loop.json`) and queues one study at a time, at the top of the queue,
-with ids `L01-<entry>-r<round>a<attempt>` and `loop:` in their
-`job.yaml`. The runner moves it on between studies.
+loop.json`): one entry in the queue that keeps its place there. It
+runs one study at a time, with ids `L01-<entry>-r<round>a<attempt>`
+and `loop:` in their `job.yaml`: its first study goes where it was
+added (the end of the queue); once one has run, the next goes to the
+top, where the loop now is. Studies queued before it run first, those
+after it wait until it ends. The runner moves it on between studies.
 
 ```yaml
 version: 1
@@ -276,7 +279,7 @@ repeat:
   1): an unbracketed sweep is queued again with its window re-centred.
 - Its studies run with `on_failure: continue`: a failed one fails the
   loop, not the runner. One cut off (crash, `stop --now`) is requeued.
-  One loop runs per project; a second *waits*.
+  Two loops run one after the other, in queue order.
 - After a loop: `add <study> --needs L01` waits until it has converged
   and reads its results as `r['L01.sweep'][...]`.
 - `check` (and adding it) refuses a loop whose expressions read an
@@ -285,6 +288,15 @@ repeat:
   after this round, Resume, One more round, Apply step, and Edit (its
   values only: `until`, `set`, `max_rounds`, `step_after_last_round`,
   `analysis_retries`, the entries' `settings` and `analysis`).
+- A study of the loop can be changed for the next rounds, whether it
+  has run or not: its settings and analysis (`loop L01 edit`, `entries:
+  {name: {settings: ...}}`), and its files (MiniStudy, opt targets),
+  which the loop then keeps as its own copy for every later study of it
+  (in the GUI: the loop's view, Edit for next rounds; the project's
+  templates are not changed; the design values come from the store).
+  While it is open there, the runner holds that study if it is queued
+  (and so the queue behind it); saving remakes the queued one with the
+  edits, in its place.
 - The report has a section per loop: each round's fit, plot, verdict
   and step, and what it wrote.
 
