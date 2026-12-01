@@ -516,6 +516,10 @@ class QDOBackend(SwitchableStore):
             task=task,
             reasons=reasons,
         )
+        # A helper's target written out (its formula as an expression):
+        # the queued file is what runs, every field in view and editable,
+        # and a later change of the helper never changes a queued study.
+        entries = [qf.flatten(e) or e for e in entries]
         by = template.call_text()
         when = _now()
         return {
@@ -1996,6 +2000,26 @@ class QDOBackend(SwitchableStore):
             "passes": _passes(study),
         }
 
+    def simulations_summary(self, folder: Path) -> list[str]:
+        """The simulations a queued study runs, as the queue lists them
+        (``HFSS eigenmode · 15 passes``, ``Q3D: decay into feedline``),
+        read from its MiniStudy file alone (no objects built: every
+        refresh of the queue asks)."""
+        path = Path(folder) / MINISTUDY
+        try:
+            data = yaml.safe_load(path.read_text("utf-8")) or {}
+        except (OSError, yaml.YAMLError):
+            return []
+        args = data.get("args") or {}
+        out = []
+        if args.get("modes") and not args.get("run_capacitance_studies_only"):
+            passes = args.get("nbr_passes")
+            out.append("HFSS eigenmode" + (f" · {passes} passes" if passes else ""))
+        for study in args.get("capacitance_matrix_studies") or []:
+            name = str((study or {}).get("class", "")).rsplit(":", 1)[-1]
+            out.append("Q3D: " + _Q3D_KINDS.get(name, name or "capacitance"))
+        return out
+
     def report_inputs(self, folder: Path) -> dict:
         """The design variables a completed study started from."""
         from . import qdo_report
@@ -2931,3 +2955,12 @@ def _param_modes(names) -> set:
                     out.add(name[: -len(suffix)])
                     break
     return out
+
+
+#: A capacitance study's class as the queue names it.
+_Q3D_KINDS = {
+    "CapacitanceMatrixStudy": "capacitance matrix",
+    "ResonatorDecayIntoWaveguideStudy": "decay into feedline (kappa)",
+    "ModeDecayIntoChargeLineStudy": "charge line T1",
+    "ModeDecayStudy": "decay (kappa)",
+}

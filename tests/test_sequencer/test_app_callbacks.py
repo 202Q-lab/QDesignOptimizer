@@ -333,3 +333,68 @@ def test_the_edit_view_holds_its_study_while_open(loop_bridge):
     assert read_lease(folder) is None
     snap = loop_bridge.snapshot()
     assert not snap["rows"][0]["loop_held"] and not snap["loops"][0]["held"]
+
+
+def test_the_dependency_lines_say_what_they_mean_on_hover():
+    rows = [
+        {"id": "a", "needs": []},
+        {"id": "b", "needs": ["a"]},
+        {"id": "c", "needs": ["d"]},
+        {"id": "d", "needs": []},
+    ]
+    _, marks = layout.dependency_lanes(rows)
+    assert marks[1]["notes"] == [
+        "waits for a (#1): runs only once that has run successfully"
+    ]
+    assert "b (#2) waits for this study" in marks[0]["notes"][0]
+    assert marks[2]["notes"][0].startswith(
+        "RED: waits for d (#4), which is queued BELOW"
+    )
+    assert "Fix: move it below #4" in marks[2]["notes"][0]
+    assert marks[3]["notes"][0].startswith("RED: c (#3) waits for this study")
+    cell = layout._lanes_cell(1, marks[2])  # pylint: disable=protected-access
+    assert "RED: waits for d" in cell.title
+
+
+def test_every_study_field_explains_itself_on_hover():
+    form = str(
+        layout._job_form(  # pylint: disable=protected-access
+            {
+                "settings": {"iterations": 4},
+                "checks": ["converged"],
+                "analysis": {"function": "m:f", "args": {}},
+            },
+            keys=("iterations",),
+        )
+    )
+    for name in (
+        "sweep",
+        "iterations",
+        "checks",
+        "on_failure",
+        "save",
+        "needs",
+        "notes",
+        "campaign",
+        "analysis",
+        "timeout_hours",
+    ):
+        assert layout.FIELD_HELP[name][:40] in form, name
+    assert "none: an ordinary study that tunes" in form
+    assert "a setting of this project's studies" in layout._help(
+        "odd"
+    )  # pylint: disable=protected-access
+
+
+def test_a_file_field_says_what_it_is_on_hover():
+    from qdesignoptimizer.sequencer.app import form_layout, forms
+
+    known = forms.Field(path=("args", "modes"), label="modes", kind="list", value="[]")
+    assert form_layout._hover(known).startswith(
+        "The modes the solve"
+    )  # pylint: disable=protected-access
+    assert form_layout._hover(known).endswith(
+        "(list)"
+    )  # pylint: disable=protected-access
+    odd = forms.Field(path=("x",), label="x", kind="text", value="")
+    assert form_layout._hover(odd) == "text"  # pylint: disable=protected-access

@@ -241,3 +241,32 @@ def test_requeue_fresh_pulls_again_exact_repeats_the_run(bridge):
     assert project.job(exact).raw["requeued_as"] == "exact copy"
     assert project.job(fresh).raw["requeued_as"] == "fresh"
     assert bridge.details("completed", done.name)["has_resolved"] is True
+
+
+def test_an_opt_target_is_titled_by_its_name_and_says_what_it_tunes():
+    from qdesignoptimizer.sequencer.app import forms as fm
+
+    data = {
+        "targets": [
+            {
+                "name": "Q1_qubit_freq",
+                "helper": "qdesignoptimizer.utils.optimization_targets:"
+                "get_opt_target_res_freq_via_length",
+                "args": {"resonator": "resonator_1"},
+            },
+            {
+                "name": "Q1_cavity_freq",
+                "target_param_type": "freq",
+                "involved_modes": ["cavity_1"],
+                "design_var": "design_var_length_cavity_1",
+                "prop_to": "1 / v['design_var_length_cavity_1']",
+            },
+        ]
+    }
+    helper, written = fm.build(data).children
+    assert helper.title == "1. Q1_qubit_freq"
+    assert helper.note.startswith("freq of resonator_1 via ")
+    assert "made by QDO's get_opt_target_res_freq_via_length" in helper.note
+    assert [f.label for f in helper.fields][:1] == ["name"]
+    assert written.title == "2. Q1_cavity_freq"
+    assert written.note.startswith("freq of cavity_1 via design_var_length_cavity_1")

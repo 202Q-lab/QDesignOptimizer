@@ -160,8 +160,15 @@ def test_generate_writes_the_two_files(tiny):
     # The project's targets of this study's mode, by name; not the one
     # of another resonator.
     assert [t["name"] for t in targets] == ["x_freq", "x_nonlin"]
-    assert targets[0]["helper"].endswith(":get_opt_target_res_freq_via_length")
-    assert targets[0]["args"] == {"resonator": RES}
+    # A helper's target is written out: every field plain, its formula an
+    # expression, where it came from in made_by.
+    assert "helper" not in targets[0]
+    assert (
+        targets[0]["made_by"]
+        == f"get_opt_target_res_freq_via_length(resonator={RES!r})"
+    )
+    assert targets[0]["prop_to"] == f"1 / v['{LENGTH}']"
+    assert targets[0]["involved_modes"] == [RES]
     assert targets[1]["prop_to"] == f"v['{WIDTH}'] ** (-1.17)"
     assert project.problems(job_id, deep=True) == []
     assert "job.yaml" in files and "study.yaml" not in files
@@ -379,7 +386,7 @@ def test_a_skeleton_is_in_the_catalog_and_queues_filled_in(tiny):
         t["name"]: t for t in yaml.safe_load(files["opt_targets.yaml"])["targets"]
     }
     assert set(targets) == {"x_freq", "x_nonlin", "x_kappa"}
-    assert targets["x_kappa"]["args"]["resonator"] == "resonator_x"
+    assert "resonator='resonator_x'" in targets["x_kappa"]["made_by"]
     # An eigenmode study: the linewidth is a capacitance study's to
     # tune, so it is carried switched off and can be switched on.
     assert targets["x_kappa"]["active"] is False
@@ -799,3 +806,49 @@ def test_check_templates_lists_what_each_study_gets(tiny):
     assert project.check_templates(summaries=summaries)["X.freq"] == []
     assert summaries["X.freq"][0] == "targets on: x_freq"
     assert "x_nonlin -- left out" in summaries["X.freq"][1]
+
+
+def test_every_single_target_qdo_helper_is_written_out_exactly():
+    from qdesignoptimizer.sequencer.backends import qdo_files as qf
+
+    base = "qdesignoptimizer.utils.optimization_targets:"
+    for helper, args in [
+        ("get_opt_target_qubit_freq_via_lj", {"qubit": "qubit_1"}),
+        (
+            "get_opt_target_qubit_anharmonicity_via_capacitance_width",
+            {"qubit": "qubit_1"},
+        ),
+        ("get_opt_target_res_freq_via_length", {"resonator": "resonator_1"}),
+        (
+            "get_opt_target_res_kappa_via_coupl_length",
+            {"resonator": "resonator_1", "resonator_coupled_identifier": "tee_1"},
+        ),
+        (
+            "get_opt_target_res_qub_chi_via_coupl_length",
+            {"qubit": "qubit_1", "resonator": "resonator_1"},
+        ),
+        (
+            "get_opt_target_res_qub_chi_via_coupl_length_simple",
+            {"qubit": "qubit_1", "resonator": "resonator_1"},
+        ),
+    ]:
+        entry = {"name": "t", "helper": base + helper, "args": args, "tolerance": 0.05}
+        out = qf.flatten(entry)
+        assert out is not None, helper
+        assert out["tolerance"] == 0.05 and out["name"] == "t"
+        # It builds back to a target the study can use.
+        (built,) = qf.entry_targets(out)
+        (original,) = qf.entry_targets(entry)
+        assert built.design_var == original.design_var
+        assert list(built.involved_modes) == list(original.involved_modes)
+    assert qf.flatten({"name": "t", "target_param_type": "freq"}) is None
+    assert (
+        "sqrt("
+        in qf.flatten(
+            {
+                "name": "t",
+                "helper": base + "get_opt_target_qubit_freq_via_lj",
+                "args": {"qubit": "q"},
+            }
+        )["prop_to"]
+    )

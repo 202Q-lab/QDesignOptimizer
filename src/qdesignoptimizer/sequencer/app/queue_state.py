@@ -614,8 +614,12 @@ class Bridge:
                     "subject": job.subject,
                     "sequence": job.sequence.get("id", ""),
                     "sequence_name": job.sequence.get("name", ""),
-                    "settings": ", ".join(
+                    "settings": _settings_short(job.settings),
+                    "settings_full": ", ".join(
                         f"{k} {_settings_text(v)}" for k, v in job.settings.items()
+                    ),
+                    "simulations": _simulations(
+                        project, project.queue.folder(job_id), job
                     ),
                     "save": job.save,
                     "notes": job.notes,
@@ -670,8 +674,12 @@ class Bridge:
                         "task": job.task,
                         "label": spec.label if spec else job.task,
                         "subject": job.subject,
-                        "settings": ", ".join(
-                            f"{k} {v}" for k, v in job.settings.items()
+                        "settings": _settings_short(job.settings),
+                        "settings_full": ", ".join(
+                            f"{k} {_settings_text(v)}" for k, v in job.settings.items()
+                        ),
+                        "simulations": _simulations(
+                            project, project.hold.folder(local), job
                         ),
                         "notes": job.notes,
                         "added_by": job.added_by,
@@ -1383,6 +1391,7 @@ class Bridge:
                     simulation_only=simulation_only,
                 )
                 keys = self.workspace.added(project, [job_id])
+                self._draw_ahead(project, [job_id])
                 return f"queued {keys[0]}" + _warned(project, [job_id])
             spec = project.backend.catalog().sequence(local)
             if spec is None:
@@ -1399,6 +1408,7 @@ class Bridge:
                 return f"started loop {loop_id}: {spec.label}"
             ids = project.add_sequence(spec, why=why)
             self.workspace.added(project, ids)
+            self._draw_ahead(project, ids)
             return (
                 f"queued {len(ids)} from {key} ({ids[0].split('-', 1)[0]})"
                 + _warned(project, ids)
@@ -2248,10 +2258,29 @@ class Bridge:
                 campaign = load_job(folder, project.words).campaign or ""
             except (JobError, OSError):
                 campaign = ""
+        from ..engine import prefigures as pf
+
+        if kind in ("queue", "hold"):
+            # Drawn when it was queued, from what it still is: at once.
+            kept = pf.load(project, folder, campaign or None)
+            if kept is not None:
+                return kept
         try:
-            return hook(folder, campaign=campaign or None)
+            pictures = hook(folder, campaign=campaign or None)
         except Exception as exc:  # noqa: BLE001 -- shown to the user
             raise GuiError(f"cannot draw it: {type(exc).__name__}: {exc}") from exc
+        if kind in ("queue", "hold"):
+            pf.keep(project, folder, campaign or None, list(pictures or []))
+        return pictures
+
+    def _draw_ahead(self, project, ids: list[str]) -> None:
+        """Start drawing new studies' pre-figures in the background (a
+        backend that draws none: nothing)."""
+        from ..engine import prefigures as pf
+
+        if getattr(project.backend, "preview", None) is None or not ids:
+            return
+        pf.start_background(str(Path(project.out).parent), list(ids))
 
     def _queued_folder(self, key: str):
         """A queued or held study's project, folder and campaign."""
@@ -3068,3 +3097,35 @@ def _loop_held(project, job) -> str:
     if lease is None:
         return ""
     return f"{job.loop.get('entry')}|{describe(lease)}"
+
+
+def _settings_short(settings: dict) -> str:
+    """A study's settings for the queue's column, short: a sweep as its
+    size and what it sweeps (the full text on hover)."""
+    parts = []
+    for name, value in settings.items():
+        if name == "sweep" and isinstance(value, dict):
+            sizes = {len(v) for v in value.values() if isinstance(v, list)}
+            count = f"{sizes.pop()} points of " if len(sizes) == 1 else ""
+            parts.append(f"sweep: {count}{', '.join(value)}")
+        else:
+            parts.append(f"{name} {_settings_text(value)}")
+    return ", ".join(parts)
+
+
+def _simulations(project, folder, job) -> list[str]:
+    """What a queued study simulates (its backend's
+    ``simulations_summary``), a sweep's points counted; [] when the
+    backend does not say."""
+    hook = getattr(project.backend, "simulations_summary", None)
+    if hook is None:
+        return []
+    try:
+        found = list(hook(folder) or [])
+    except Exception:  # noqa: BLE001 -- a column, not a check
+        return []
+    sweep = (job.settings or {}).get("sweep")
+    if found and isinstance(sweep, dict):
+        sizes = {len(v) for v in sweep.values() if isinstance(v, list)}
+        found.append(f"× {sizes.pop()} points" if len(sizes) == 1 else "× each point")
+    return found

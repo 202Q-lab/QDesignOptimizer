@@ -360,7 +360,7 @@ RED = theme.STATUS_COLORS["failed"][0]
 def test_a_sequence_is_one_dependency_line():
     """Each study of a sequence needs every one before it: the lines show
     the chain only, in one lane, from each study into the next."""
-    lanes, marks = layout.dependency_lanes(
+    lanes, marks = _lanes(
         _rows({"a": [], "b": ["a"], "c": ["a", "b"], "d": ["a", "b", "c"]})
     )
     assert lanes == 1
@@ -375,21 +375,19 @@ def test_a_sequence_is_one_dependency_line():
 
 def test_dependency_lines_passing_a_study_take_their_own_lanes():
     # x needs a, skipping b; b needs a: two lines leave a.
-    lanes, marks = layout.dependency_lanes(
-        _rows({"a": [], "b": ["a"], "x": ["a"], "y": []})
-    )
+    lanes, marks = _lanes(_rows({"a": [], "b": ["a"], "x": ["a"], "y": []}))
     assert lanes == 2
     assert {lane for lane, *_ in marks[1]["segments"]} == {0, 1}  # b: its end, x's line
     assert marks[3] == {"segments": [], "nodes": []}  # y needs nothing
 
 
 def test_a_study_queued_before_what_it_needs_is_marked_and_absent_needs_skipped():
-    lanes, marks = layout.dependency_lanes(_rows({"b": ["a", "ran-already"], "a": []}))
+    lanes, marks = _lanes(_rows({"b": ["a", "ran-already"], "a": []}))
     assert lanes == 1
     assert marks[0]["nodes"] == [(0, "waits", RED)]
     assert marks[1]["nodes"] == [(0, "needed", RED)]
     # No column at all when nothing in the queue waits for another.
-    assert layout.dependency_lanes(_rows({"a": [], "b": ["gone"]}))[0] == 0
+    assert _lanes(_rows({"a": [], "b": ["gone"]}))[0] == 0
 
 
 def test_the_queue_draws_its_dependency_lines(bridge):
@@ -405,7 +403,7 @@ def test_the_queue_draws_its_dependency_lines(bridge):
 
 def test_independent_chains_get_their_own_colours():
     # Two sequences queued interleaved, and a study needing nothing.
-    lanes, marks = layout.dependency_lanes(
+    lanes, marks = _lanes(
         _rows({"a1": [], "b1": [], "a2": ["a1"], "b2": ["b1"], "z": [], "a3": ["a2"]})
     )
     colours = [{c for *_, c in m["nodes"]} for m in marks]
@@ -433,3 +431,9 @@ def test_a_running_study_is_shown_as_running_not_completed(bridge, monkeypatch):
     assert "Nothing is running." in str(
         layout.completed_table({"running": []}, None, running=True)
     )
+
+
+def _lanes(rows):
+    """``layout.dependency_lanes`` without the hover notes."""
+    lanes, marks = layout.dependency_lanes(rows)
+    return lanes, [{k: v for k, v in m.items() if k != "notes"} for m in marks]

@@ -77,7 +77,7 @@ from . import state as st
 from .code_change import CONTINUE, RESTART, decide, not_repointed, waiting
 from .lease import LeaseHeld, check_free, lease_guard, release_lease, take_lease
 from .loading import BackendError
-from .queue import QueueError
+from .queue import QueueError, load_job_from
 from .runner import Runner, RunRefused, check_queue, configure_console_logging
 from .sequence import SequenceError, load_sequence
 from .worker import WorkerError
@@ -209,6 +209,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_decide.add_argument("sequence", nargs="?", default="")
     p_decide.add_argument("choice", nargs="?", choices=[CONTINUE, RESTART])
+    p_pre = sub.add_parser(
+        "prefigures",
+        help="draw queued studies' pre-figures now and keep them (the GUI "
+        "starts this when a study is queued)",
+    )
+    p_pre.add_argument("ids", nargs="+")
     p_loop = sub.add_parser(
         "loop",
         help="list loops, show one, or press one of its buttons "
@@ -526,6 +532,8 @@ def _command(args, workspace: Workspace) -> int:
             return _decide(args, workspace)
         if args.command == "loop":
             return _loop(args, workspace)
+        if args.command == "prefigures":
+            return _prefigures(args, workspace)
         if args.command == "move":
             order = workspace.move(
                 args.id,
@@ -919,6 +927,35 @@ def _write(args, workspace: Workspace) -> int:
             print(f"  - {problem}")
         return 2
     return 0
+
+
+def _prefigures(args, workspace: Workspace) -> int:
+    """Draw queued studies' pre-figures and keep them in their folders."""
+    from . import prefigures as pf
+
+    failed = 0
+    for key in args.ids:
+        try:
+            project, local = workspace.locate(key)
+            folder = project.queue.folder(local)
+            if not folder.is_dir():
+                folder = project.hold.folder(local)
+            if not folder.is_dir():
+                print(f"{key}: not queued any more")
+                continue
+            if getattr(project.backend, "preview", None) is None:
+                print(f"{key}: this backend draws no pre-figures")
+                continue
+            campaign = load_job_from(folder, project.words).campaign or None
+            if pf.load(project, folder, campaign) is not None:
+                print(f"{key}: already drawn")
+                continue
+            pictures = pf.make(project, folder, campaign)
+            print(f"{key}: {len(pictures)} picture(s) drawn")
+        except Exception as exc:  # noqa: BLE001 -- the next one still draws
+            failed += 1
+            print(f"{key}: cannot draw it: {type(exc).__name__}: {exc}")
+    return 1 if failed else 0
 
 
 def _loop(args, workspace: Workspace) -> int:

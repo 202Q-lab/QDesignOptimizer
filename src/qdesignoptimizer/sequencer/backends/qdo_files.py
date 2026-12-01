@@ -225,7 +225,9 @@ NAME, TOLERANCE, SIMULATION = "name", "tolerance", "simulation"
 #: pattern (``*.ro_bare``): ``only_in`` -- those alone; ``not_in`` --
 #: all but those. Without them, every study whose modes it names.
 ONLY_IN, NOT_IN = "only_in", "not_in"
-ENTRY_KEYS = {NAME, "why", ACTIVE, TOLERANCE, SIMULATION, ONLY_IN, NOT_IN}
+#: Where a written-out target came from: the QDO helper and its arguments.
+MADE_BY = "made_by"
+ENTRY_KEYS = {NAME, "why", ACTIVE, TOLERANCE, SIMULATION, ONLY_IN, NOT_IN, MADE_BY}
 
 
 def _known_kinds() -> list[str]:
@@ -586,3 +588,142 @@ def build_targets(entries) -> list:
     for entry in active_targets(entries):
         out.extend(entry_targets(entry))
     return out
+
+
+# -- a helper's target written out ----------------------------------------
+
+#: numpy's functions as the expression language names them.
+_NUMPY_FUNCTIONS = {
+    "abs": "abs",
+    "absolute": "abs",
+    "sqrt": "sqrt",
+    "exp": "exp",
+    "log": "log",
+    "log10": "log10",
+}
+
+
+def flatten(entry: dict) -> dict | None:
+    """A helper entry written out as the target it makes: every field
+    plain, its ``prop_to`` the helper's formula in the expression language
+    (``1 / sqrt(v['design_var_lj_qubit_1'] * v['design_var_width_qubit_1'])``),
+    and ``made_by`` saying which helper with which arguments. The formula
+    is checked against the helper's own on random values; None (keep the
+    helper entry) when it cannot be translated exactly, or the helper
+    makes more than one target."""
+    if "helper" not in entry:
+        return None
+    try:
+        built = entry_targets(entry)
+    except Exception:  # noqa: BLE001 -- the entry's own check says why
+        return None
+    if len(built) != 1:
+        return None
+    target = built[0]
+    text = _formula(getattr(target, "prop_to", None))
+    if text is None:
+        return None
+    out = {k: v for k, v in entry.items() if k not in ("helper", "args")}
+    for field in _TARGET_FIELDS:
+        value = getattr(target, field, None)
+        if value is not None:
+            out[field] = (
+                encode(value)
+                if not isinstance(value, (str, int, float, bool))
+                else value
+            )
+    out["prop_to"] = text
+    args = entry.get("args") or {}
+    out[MADE_BY] = (
+        f"{str(entry['helper']).rsplit(':', 1)[-1]}("
+        + ", ".join(f"{k}={v!r}" for k, v in args.items())
+        + ")"
+    )
+    return out
+
+
+def _formula(prop_to) -> str | None:
+    """A helper's ``prop_to`` lambda as an expression, or None. Read from
+    its source; whatever in it does not depend on ``p`` or ``v`` (a name
+    the helper worked out from its arguments) is filled in as the value it
+    had; then checked against the lambda on random values."""
+    import ast
+    import inspect
+    import random
+
+    if prop_to is None or getattr(prop_to, "__name__", "") != "<lambda>":
+        return None
+    try:
+        tree = ast.parse(Path(inspect.getsourcefile(prop_to)).read_text("utf-8"))
+    except (OSError, TypeError, SyntaxError):
+        return None
+    line = prop_to.__code__.co_firstlineno
+    found = [
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Lambda)
+        and n.lineno == line
+        and [a.arg for a in n.args.args] == ["p", "v"]
+    ]
+    if len(found) != 1:
+        return None
+    env = dict(prop_to.__globals__)
+    env.update(
+        zip(
+            prop_to.__code__.co_freevars,
+            [c.cell_contents for c in prop_to.__closure__ or ()],
+        )
+    )
+
+    def uses_pv(node) -> bool:
+        return any(
+            isinstance(n, ast.Name) and n.id in ("p", "v") for n in ast.walk(node)
+        )
+
+    class Fill(ast.NodeTransformer):
+        def generic_visit(self, node):
+            if isinstance(node, ast.expr) and not uses_pv(node):
+                if isinstance(node, ast.Constant):
+                    return node
+                value = eval(  # noqa: S307 -- the helper's own code, closed over
+                    compile(ast.Expression(node), "<prop_to>", "eval"), env
+                )
+                if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+                    raise ValueError(f"{ast.unparse(node)} is not a plain value")
+                return ast.Constant(value)
+            if isinstance(node, ast.Call):
+                func = node.func
+                name = (
+                    func.attr
+                    if isinstance(func, ast.Attribute)
+                    else func.id if isinstance(func, ast.Name) else ""
+                )
+                if name not in _NUMPY_FUNCTIONS or node.keywords:
+                    raise ValueError(
+                        f"{ast.unparse(func)} is not in the expression language"
+                    )
+                node.func = ast.Name(_NUMPY_FUNCTIONS[name], ast.Load())
+                node.args = [self.visit(a) for a in node.args]
+                return node
+            return super().generic_visit(node)
+
+    try:
+        body = Fill().visit(found[0].body)
+        text = ast.unparse(body)
+        expression = Expression(text)
+    except Exception:  # noqa: BLE001 -- not translatable: the helper stays
+        return None
+    rng = random.Random(7)
+    for _ in range(5):
+        p = {
+            k: rng.uniform(1.0, 9.0) * (1e9 if "freq" in k else 1e6)
+            for k in expression.keys["p"]
+        }
+        v = {k: rng.uniform(1.0, 9.0) for k in expression.keys["v"]}
+        try:
+            want, got = float(prop_to(p, v)), float(expression(p, v))
+        except Exception:  # noqa: BLE001
+            return None
+        if not abs(want - got) <= 1e-9 * max(abs(want), abs(got), 1e-300):
+            return None
+    return text

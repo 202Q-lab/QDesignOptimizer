@@ -564,7 +564,7 @@ def dependency_lanes(rows: list[dict]) -> tuple[int, list[dict]]:
         chains.setdefault(root(i), len(chains))
     palette = theme.DEPENDENCY_COLORS
     taken: list[list[tuple[int, int]]] = []
-    out: list[dict] = [{"segments": [], "nodes": []} for _ in rows]
+    out: list[dict] = [{"segments": [], "nodes": [], "notes": []} for _ in rows]
     for i, j in sorted(edges, key=lambda e: (abs(e[1] - e[0]), min(e), e)):
         a, b = min(i, j), max(i, j)
         for lane, used in enumerate(taken):
@@ -585,6 +585,29 @@ def dependency_lanes(rows: list[dict]) -> tuple[int, list[dict]]:
             out[r]["segments"] += [(lane, "top", colour), (lane, "bottom", colour)]
         out[i]["nodes"].append((lane, "needed", colour))
         out[j]["nodes"].append((lane, "waits", colour))
+        # What the line means, on hover over this row's part of it.
+        needed, waiting = rows[i]["id"], rows[j]["id"]
+        if i > j:
+            out[j]["notes"].append(
+                f"RED: waits for {needed} (#{i + 1}), which is queued BELOW it. "
+                f"It cannot run until {needed} has run, so the runner passes it "
+                f"over until then (the studies after it still run). Fix: move it "
+                f"below #{i + 1}, or {needed} above it."
+            )
+            out[i]["notes"].append(
+                f"RED: {waiting} (#{j + 1}) waits for this study but is queued "
+                f"above it; it runs only after this one. Move this one above "
+                f"#{j + 1} to keep the order."
+            )
+        else:
+            out[j]["notes"].append(
+                f"waits for {needed} (#{i + 1}): runs only once that has run "
+                "successfully"
+            )
+            out[i]["notes"].append(
+                f"{waiting} (#{j + 1}) waits for this study (it uses what this "
+                "one writes back, or its results)"
+            )
     return len(taken), out
 
 
@@ -622,10 +645,17 @@ def _lanes_cell(lanes: int, marks: dict) -> Any:
                 style={"left": f"{left - 4}px", "background": colour},
             )
         )
+    notes = marks.get("notes") or []
     return html.Td(
         children,
         className="qs-lanes",
-        style={"width": f"{lanes * LANE_PX}px", "minWidth": f"{lanes * LANE_PX}px"},
+        title="\n".join(notes)
+        or "a line from each study to the queued studies that wait for it",
+        style={
+            "width": f"{lanes * LANE_PX}px",
+            "minWidth": f"{lanes * LANE_PX}px",
+            **({"cursor": "help"} if notes else {}),
+        },
     )
 
 
@@ -656,7 +686,17 @@ def queue_table(snap: dict, selected: dict | None) -> Any:
             html.Th(_title(words, "sequence", "study sequence")),
             html.Th(_title(words, "subject", "subject")),
             html.Th(_title(words, "task", "task")),
-            html.Th("Settings"),
+            html.Th(
+                "Simulations",
+                title="what the study solves: HFSS eigenmode (frequencies, "
+                "nonlinearities, decay through ports), Q3D (capacitances, a "
+                "decay into a line, a charge line's T1)",
+            ),
+            html.Th(
+                "Settings",
+                title="the study's own run settings (job.yaml): iterations, "
+                "a sweep, a time limit; empty: the project's defaults",
+            ),
             html.Th("Notes"),
             html.Th(""),
         ]
@@ -667,7 +707,7 @@ def queue_table(snap: dict, selected: dict | None) -> Any:
     )
     places = loop_places(snap)
     loops = {r["key"]: r for r in snap.get("loops") or []}
-    width = 7 + (1 if multi else 0) + (1 if lanes else 0)
+    width = 8 + (1 if multi else 0) + (1 if lanes else 0)
     headed: set[str] = set()
     # A running loop between its studies (none queued or running) heads
     # the queue: it is where the runner is.
@@ -717,23 +757,26 @@ def queue_table(snap: dict, selected: dict | None) -> Any:
                     # callbacks writing ``selected`` at once make Dash drop
                     # the older response whole, message and all.
                     html.Td(
-                        [
-                            row.get("label", ""),
-                            html.Br(),
-                            html.Span(row["id"], className="qs-small"),
-                            *_campaign_tag(row.get("campaign")),
-                            *_by_tag(row),
-                            *_measure_tag(row),
-                            *_loop_study_tag(row),
-                            *_editing_tag(row),
-                            *_waits_tag(row),
-                            *_code_tag(row),
-                        ],
+                        _study_cell(
+                            row,
+                            _campaign_tag(row.get("campaign")),
+                            _by_tag(row),
+                            _measure_tag(row),
+                            _loop_study_tag(row),
+                            _editing_tag(row),
+                            _waits_tag(row),
+                            _code_tag(row),
+                        ),
                         id={"type": "qrow", "index": row["id"]},
                         className="qs-pick",
                         n_clicks=0,
                     ),
-                    html.Td(row.get("settings", ""), className="qs-small"),
+                    html.Td(_simulations_cell(row), className="qs-small"),
+                    html.Td(
+                        row.get("settings", ""),
+                        className="qs-small",
+                        title=row.get("settings_full", ""),
+                    ),
                     html.Td(note),
                     html.Td(_actions(row, row["n"] == 1, row["n"] == len(rows))),
                 ],
@@ -817,24 +860,25 @@ def held_table(snap: dict, selected: dict | None) -> Any:
                     ),
                     html.Td(row.get("subject", "")),
                     html.Td(
-                        [
-                            row.get("label", ""),
-                            html.Br(),
-                            html.Span(
-                                row["id"].rsplit("/", 1)[-1], className="qs-small"
-                            ),
-                            *_campaign_tag(row.get("campaign")),
-                            *_by_tag(row),
-                            *_measure_tag(row),
-                            *_loop_study_tag(row),
-                            *_editing_tag(row),
-                            *_waits_tag(row),
-                        ],
+                        _study_cell(
+                            row,
+                            _campaign_tag(row.get("campaign")),
+                            _by_tag(row),
+                            _measure_tag(row),
+                            _loop_study_tag(row),
+                            _editing_tag(row),
+                            _waits_tag(row),
+                        ),
                         id={"type": "hrow", "index": row["id"]},
                         className="qs-pick",
                         n_clicks=0,
                     ),
-                    html.Td(row.get("settings", ""), className="qs-small"),
+                    html.Td(_simulations_cell(row), className="qs-small"),
+                    html.Td(
+                        row.get("settings", ""),
+                        className="qs-small",
+                        title=row.get("settings_full", ""),
+                    ),
                     html.Td(
                         html.Span(
                             f"cannot run: {problems[0]}",
@@ -1297,28 +1341,54 @@ def details(data: dict | None, words: dict, editing: bool = False) -> Any:
     )
     task = str(job.get(words.get("task", "task"), job.get("task", "")))
     suggestion = "_".join(reversed(task.split(".", 1))).lower()
-    buttons += [
-        dcc.Input(
-            id="tpl-name",
-            value=f"{suggestion}_tpl" if suggestion else "",
-            placeholder="template name",
-            style={"width": "170px"},
-        ),
-        html.Button(
-            "Save as template",
-            id="btn-save-template",
-            className="qs-btn",
-            title="write ministudies/<name>.yaml and opt_targets/"
-            "<name>.yaml from this study, for the Add menu",
-        ),
-    ]
+    # One control: the new template's name in the button's left part,
+    # Save on its right (an input cannot sit inside a real button: a
+    # click into it would press it).
+    edge = "1px solid #90a4ae"
+    buttons.append(
+        html.Span(
+            [
+                dcc.Input(
+                    id="tpl-name",
+                    value=f"{suggestion}_tpl" if suggestion else "",
+                    placeholder="new template's name",
+                    style={
+                        "width": "170px",
+                        "border": edge,
+                        "borderRight": "none",
+                        "borderRadius": "6px 0 0 6px",
+                        "padding": "4px 8px",
+                        "margin": "0",
+                    },
+                ),
+                html.Button(
+                    "Save as template",
+                    id="btn-save-template",
+                    className="qs-btn",
+                    style={
+                        "borderRadius": "0 6px 6px 0",
+                        "border": edge,
+                        "margin": "0",
+                    },
+                ),
+            ],
+            title="Save as template: this study, with your edits, is kept as a "
+            "new template ministudies/<name>.yaml (and its opt targets as "
+            "opt_targets/<name>.yaml), to queue again from the Add menu. The "
+            "name is suggested from the study's kind and subsystem; change it "
+            "freely.",
+            style={"display": "inline-flex", "alignItems": "stretch"},
+        )
+    )
     parts.append(html.Div(className="qs-bar", children=buttons))
     return html.Div(parts)
 
 
 def _setting_names(job: dict, keys) -> list[str]:
-    # "sweep" is the engine's own setting: any study can be made one.
-    keys = [*(keys or []), *([] if "sweep" in (keys or []) else ["sweep"])]
+    # "sweep" and "timeout_hours" are the engine's own settings: any
+    # study can be made a sweep or given a time limit.
+    keys = list(keys or [])
+    keys += [k for k in ("sweep", "timeout_hours") if k not in keys]
     return list(keys) + sorted(k for k in (job.get("settings") or {}) if k not in keys)
 
 
@@ -1393,20 +1463,101 @@ def _mode_bar(data: dict, editing: bool) -> Any:
     )
 
 
+#: What each field of a study's job.yaml means, shown on hover.
+FIELD_HELP = {
+    "iterations": (
+        "How many times the study simulates and steps its design variables "
+        "towards the targets. Each iteration is one solve; more iterations get "
+        "closer to the targets but take longer. Empty: the project's default."
+    ),
+    "sweep": (
+        "Solve this study once per value instead of tuning it: "
+        "variable: [value, value, ...] (several variables are stepped "
+        "together; a value may be an =expression or =linspace(...)). Each value "
+        "is a point with one iteration; nothing is written back; an analysis "
+        "can fit the points (the Purcell filter's g from the anticrossing). "
+        "Empty: an ordinary study that tunes."
+    ),
+    "timeout_hours": (
+        "The most hours this study may take. Past it the study is cut off "
+        "(Ansys is left alone), marked timed out, and counts as failed. "
+        "Empty: no limit."
+    ),
+    "seconds": "How long the demo's study takes (the demo backend only).",
+    "nbr_passes": (
+        "Adaptive mesh passes of each solve: more passes, a finer mesh, a "
+        "more accurate result, a longer solve. Empty: the MiniStudy's own."
+    ),
+    "delta_f": (
+        "Convergence of each solve's adaptive mesh (relative change in "
+        "frequency between passes). Empty: the MiniStudy's own."
+    ),
+    "checks": (
+        "Checks the study must pass to count as done, comma-separated. "
+        "converged: every target within its tolerance. A study that fails a "
+        "check writes nothing back."
+    ),
+    "on_failure": (
+        "If this study fails: abort stops the runner here (nothing after it "
+        "runs until you start again); continue goes on with the next study."
+    ),
+    "save": (
+        "Write the tuned design variables back to the design (the project's "
+        "or the campaign's store) when the study succeeds. Off: it only "
+        "reports what it found."
+    ),
+    "needs": (
+        "Ids of studies that must have run successfully before this one may "
+        "start (it uses what they wrote back, or their results). Until then "
+        "the runner passes it over and runs the ones after it."
+    ),
+    "notes": "Your notes on this study: shown in the queue and in the report.",
+    "campaign": (
+        "The campaign this study belongs to: it reads and writes that "
+        "campaign's own design variables, so trial values never reach the "
+        "project's until the campaign is promoted. Empty: the project's own."
+    ),
+    "analysis": (
+        "A function run on the study's results after it solves (a fit, say): "
+        "its outputs, with units, are judged against the targets of the same "
+        "name and can be read by later studies as r['<study>']['<output>']."
+    ),
+}
+
+
+def _help(name: str) -> str:
+    return FIELD_HELP.get(
+        name,
+        f"{name}: a setting of this project's studies (its adapter's "
+        "settings_keys); empty: the project's default",
+    )
+
+
 def _job_form(job: dict, keys=(), campaigns=None, disabled: bool = False) -> Any:
-    def field(label, child):
-        return html.Div(className="qs-field", children=[html.Label(label), child])
+    def field(label, child, name=""):
+        return html.Div(
+            className="qs-field",
+            title=_help(name) if name else None,
+            children=[html.Label(label), child],
+        )
 
     settings = job.get("settings") or {}
     rows = [
         html.Div(
             className="qs-frow",
+            title=_help(name),
             children=[
-                html.Label(name),
+                html.Label(name, style={"cursor": "help"}),
                 dcc.Input(
                     id={"type": "jf", "name": f"setting:{name}"},
                     value=_setting_text(settings.get(name)),
-                    placeholder=("none" if name == "sweep" else "project default"),
+                    placeholder=(
+                        "none: an ordinary study that tunes"
+                        if name == "sweep"
+                        else (
+                            "no limit" if name == "timeout_hours" else "project default"
+                        )
+                    ),
                     className="qs-input",
                     disabled=disabled,
                 ),
@@ -1428,6 +1579,7 @@ def _job_form(job: dict, keys=(), campaigns=None, disabled: bool = False) -> Any
         extra.append(
             html.Div(
                 className="qs-field",
+                title=_help("analysis"),
                 children=[
                     html.Label(
                         "analysis (set it with add --analysis or a sequence entry)"
@@ -1452,14 +1604,20 @@ def _job_form(job: dict, keys=(), campaigns=None, disabled: bool = False) -> Any
             html.Div(
                 className="qs-bar",
                 children=[
-                    html.Label("checks"),
+                    html.Label(
+                        "checks", title=_help("checks"), style={"cursor": "help"}
+                    ),
                     dcc.Input(
                         id={"type": "jf", "name": "checks"},
                         value=", ".join(job.get("checks") or []),
                         style={"width": "180px"},
                         disabled=disabled,
                     ),
-                    html.Label("on failure"),
+                    html.Label(
+                        "on failure",
+                        title=_help("on_failure"),
+                        style={"cursor": "help"},
+                    ),
                     dcc.Dropdown(
                         id={"type": "jf", "name": "on_failure"},
                         options=["abort", "continue"],
@@ -1467,6 +1625,12 @@ def _job_form(job: dict, keys=(), campaigns=None, disabled: bool = False) -> Any
                         clearable=False,
                         style={"minWidth": "120px"},
                         disabled=disabled,
+                    ),
+                    html.Span(
+                        "?",
+                        title=_help("save"),
+                        className="qs-muted",
+                        style={"cursor": "help", "padding": "0 4px"},
                     ),
                     dcc.Checklist(
                         id={"type": "jf", "name": "save"},
@@ -1484,7 +1648,8 @@ def _job_form(job: dict, keys=(), campaigns=None, disabled: bool = False) -> Any
             ),
             field(
                 "needs (ids of studies that must have run first)",
-                dcc.Input(
+                name="needs",
+                child=dcc.Input(
                     id={"type": "jf", "name": "needs"},
                     value=", ".join(job.get("needs") or []),
                     placeholder="none: it can run whenever its turn comes",
@@ -1494,7 +1659,8 @@ def _job_form(job: dict, keys=(), campaigns=None, disabled: bool = False) -> Any
             ),
             field(
                 "notes",
-                dcc.Input(
+                name="notes",
+                child=dcc.Input(
                     id={"type": "jf", "name": "notes"},
                     value=job.get("notes", ""),
                     style={"width": "100%"},
@@ -1503,8 +1669,9 @@ def _job_form(job: dict, keys=(), campaigns=None, disabled: bool = False) -> Any
             ),
             html.Div(
                 className="qs-bar",
+                title=_help("campaign"),
                 children=[
-                    html.Label("campaign"),
+                    html.Label("campaign", style={"cursor": "help"}),
                     dcc.Dropdown(
                         id={"type": "jf", "name": "campaign"},
                         options=sorted(
@@ -4121,3 +4288,36 @@ def loop_entry_view(data: dict) -> Any:
             ),
         ]
     )
+
+
+def _study_cell(row: dict, *tags: list) -> list:
+    """A queued study: ``Name: <id>`` first, what it is under it, then its
+    tags on one row (a tag's own line breaks dropped)."""
+    flat = [tag for group in tags for tag in group if not isinstance(tag, html.Br)]
+    return [
+        html.Div(
+            [html.Span("Name: ", className="qs-muted"), html.B(row["id"])],
+        ),
+        html.Div(row.get("label", ""), className="qs-small"),
+        *(
+            [
+                html.Div(
+                    flat,
+                    style={
+                        "display": "flex",
+                        "flexWrap": "wrap",
+                        "gap": "3px",
+                        "marginTop": "2px",
+                    },
+                )
+            ]
+            if flat
+            else []
+        ),
+    ]
+
+
+def _simulations_cell(row: dict) -> list:
+    """What a study solves, one line each (``HFSS eigenmode · 15 passes``,
+    ``Q3D: capacitance matrix``)."""
+    return [html.Div(line) for line in row.get("simulations") or []]

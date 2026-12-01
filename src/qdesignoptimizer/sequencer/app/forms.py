@@ -216,23 +216,69 @@ def _list(items: list, path: tuple, title: str, lists=()) -> Section:
     return section
 
 
+def _tunes(entry: dict) -> str:
+    """What a target tunes, in words: ``freq of qubit_1 via
+    design_var_lj_qubit_1`` -- for a helper entry, what the helper makes
+    (built here; "" when it does not build)."""
+    try:
+        from ..backends import (
+            qdo_files as qf,  # pylint: disable=import-outside-toplevel
+        )
+
+        built = qf.entry_targets(entry) if "helper" in entry else [entry]
+    except Exception:  # noqa: BLE001 -- the file's own check says why
+        return ""
+    parts = []
+    for target in built:
+        get = (
+            target.get
+            if isinstance(target, dict)
+            else lambda k, o=target: getattr(o, k, None)
+        )
+        modes = get("involved_modes") or []
+        if isinstance(modes, str):
+            modes = [modes]
+        parts.append(
+            f"{get('target_param_type') or '?'} of {', '.join(map(str, modes)) or '?'} "
+            f"via {get('design_var') or '?'}"
+        )
+    return "; ".join(parts)
+
+
 def _target(entry: dict, path: tuple, n: int) -> Section:
+    # Titled by its name, as the project knows it; what it tunes under it.
+    name = str(entry.get("name") or "")
+    tunes = _tunes(entry)
     if "helper" in entry:
-        title = _short(entry["helper"])
+        title = name or _short(entry["helper"])
         section = Section(path, f"{n}. {title}", item=True)
+        section.note = (
+            (f"{tunes} " if tunes else "")
+            + f"(made by QDO's {_short(entry['helper'])}: its formula, bounds "
+            "and design variable are QDO's; below, its arguments)"
+        )
+        for key in ("name", "why", "tolerance"):
+            if key in entry:
+                section.fields.append(
+                    Field(path + (key,), key, _kind(entry[key]), show(entry[key]))
+                )
         _members(entry.get("args") or {}, path + ("args",), section)
-        if "why" in entry:
-            section.fields.append(
-                Field(path + ("why",), "why", "text", show(entry["why"]))
-            )
     else:
-        title = (
+        title = name or (
             f"{entry.get('target_param_type', '?')} via "
             f"{entry.get('design_var', '?')}"
         )
         section = Section(path, f"{n}. {title}", item=True)
         _members(entry, path, section)
-        section.note = "prop_to: an expression of p['<param>'], v['<var>']"
+        section.note = (
+            (f"{tunes}; " if tunes else "")
+            + "prop_to: an expression of p['<param>'], v['<var>']"
+            + (
+                f" (written out from QDO's {entry['made_by']})"
+                if entry.get("made_by")
+                else ""
+            )
+        )
     section.active = entry.get(ACTIVE) is not False
     return section
 

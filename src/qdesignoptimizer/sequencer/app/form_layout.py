@@ -207,6 +207,66 @@ def _studies(
     ]
 
 
+#: What the common fields of a study's files mean (MiniStudy, opt
+#: targets, a capacitance study), shown on hover beside their type.
+FILE_FIELD_HELP = {
+    # MiniStudy
+    "qiskit_component_names": "The qiskit-metal components drawn into this "
+    "study's model; everything else on the chip is left out.",
+    "port_list": "Ports (component, pin, impedance): where energy can leave "
+    "the model, for a decay (kappa) from an eigenmode solve.",
+    "open_pins": "Pins left open (not grounded) where the model is cut.",
+    "modes": "The modes the solve should find, lowest frequency first, by "
+    "name (resonator_1, qubit_1). Their target frequencies order them; a "
+    "spare mode takes a slot for a spurious one.",
+    "jj_setup": "The junctions: their rectangles and lines in the model and "
+    "the design variables of their inductance and capacitance.",
+    "design_name": "The name of the design in Ansys.",
+    "adjustment_rate": "How far each iteration moves a design variable "
+    "towards QDO's proposal (1: all the way).",
+    "nbr_passes": "Adaptive mesh passes of each solve: more is finer and " "slower.",
+    "delta_f": "Mesh convergence: the relative frequency change between "
+    "passes that is good enough.",
+    "run_capacitance_studies_only": "Only the capacitance (Q3D) studies run; "
+    "no eigenmode solve.",
+    "capacitance_matrix_studies": "Q3D studies chained after the eigenmode "
+    "solve (a decay into a feedline, a charge line's T1, a capacitance).",
+    "render_qiskit_metal_kwargs": "Options for drawing the model into Ansys "
+    "(wire bonds, a surface ratio).",
+    "hfss_wire_bond_threshold": "The shortest ground segment that gets a "
+    "wire bond: a large value places none (and may leave spurious modes).",
+    "mode_freq_GHz": "The frequency the capacitance study is evaluated at "
+    "(a mode's target frequency).",
+    "mode": "The mode this capacitance study belongs to.",
+    "impedance_ohm": "The line's impedance.",
+    # Opt targets
+    "name": "The target's name, unique in the project.",
+    "why": "Why this target is here (shown with it).",
+    "active": "Off: kept in the file but not used.",
+    "target_param_type": "What it tunes: freq, kappa, nonlinearity, "
+    "charge_line_limited_t1 or capacitance.",
+    "involved_modes": "The mode (or two modes, for a nonlinearity or a "
+    "capacitance's nets) the target is about.",
+    "design_var": "The design variable this target moves.",
+    "design_var_constraint": "Bounds the design variable stays within "
+    "(larger_than, smaller_than).",
+    "prop_to": "How the parameter scales with the design variables: QDO "
+    "steps the variable so this ratio matches target / measured.",
+    "tolerance": "How close is close enough for the converged check "
+    "(a fraction, or {abs: ...} in the parameter's unit).",
+    "only_in": "Only these studies take this target (keys or patterns: " "*.ro_bare).",
+    "not_in": "Every study but these takes this target.",
+    "helper": "A QDO function that makes the target (its formula is QDO's).",
+    "args": "The helper's arguments.",
+}
+
+
+def _hover(item: forms.Field) -> str:
+    """A field's hover: what it is (when known), and its type."""
+    known = FILE_FIELD_HELP.get(str(item.label))
+    return f"{known} ({item.kind})" if known else item.kind
+
+
 def _field(item: forms.Field, name: str, editable: bool) -> Any:
     ident = {"type": "ff", "file": name, "path": forms.key(item.path)}
     if item.kind == "bool":
@@ -227,7 +287,8 @@ def _field(item: forms.Field, name: str, editable: bool) -> Any:
         )
     return html.Div(
         className="qs-frow",
-        children=[html.Label(item.label, title=item.kind), control],
+        title=_hover(item),
+        children=[html.Label(item.label, title=_hover(item)), control],
     )
 
 

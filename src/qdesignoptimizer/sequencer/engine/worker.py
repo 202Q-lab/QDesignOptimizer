@@ -90,7 +90,10 @@ class RemoteBackend:
             flags = subprocess.CREATE_NO_WINDOW
         self._proc = subprocess.Popen(
             [
-                sys.executable,
+                # The chip's own environment, when the GUI runs in another
+                # (Dash in one, qiskit-metal and the chip's packages in
+                # the other).
+                os.environ.get("QDO_WORKER_PYTHON") or sys.executable,
                 "-m",
                 "qdesignoptimizer.sequencer.engine.worker",
                 str(port),
