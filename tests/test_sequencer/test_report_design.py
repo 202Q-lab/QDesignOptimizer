@@ -179,7 +179,7 @@ def test_the_report_opens_with_the_design_and_ends_with_the_studies(project):
         ]
         assert order == sorted(order)
     full = (folder / "report.md").read_text("utf-8")
-    assert f"### {runs[0]['id']}" in full and "**Status:** done" in full
+    assert f"### Study: {runs[0]['id']}" in full and "**Status:** done" in full
 
 
 def test_a_qubit_has_one_row_from_the_latest_study_that_wrote_it_back(tmp_path):
@@ -220,3 +220,49 @@ def test_the_gui_shows_the_study_flow_at_the_head_of_the_studies():
     head, studies = _split_at_studies(text)
     assert head.endswith("How it got here.\n") and studies == "\n### s1\n"
     assert _split_at_studies("# no studies\n") == ("# no studies\n", "")
+
+
+def test_each_design_value_links_to_the_study_that_decided_it(project):
+    """In the full report, Set by links to that study's own section; the
+    study joins the report when it was not picked; the brief has no
+    links (it has no study sections)."""
+    from qdesignoptimizer.sequencer.engine import pdf
+
+    writer = project.add("A.calibrate", save=True)
+    later = project.add("B.measure")
+    Runner(project).run()
+    workspace = Workspace([project])
+    (later_run,) = (r for r in rp.completed_runs(workspace) if r["study"] == later)
+    runs = rp.collect(workspace, [later_run["key"]])
+    (added,) = (r for r in runs if r.get("writer_only"))
+    assert added["id"] == writer
+    full = rp.full(runs, None, flow=False)
+    target = rp.anchor(rp.study_title(writer))
+    assert target == f"study-{writer.lower()}"
+    link = f"[{writer}](#{target})"
+    assert link in full and f"### Study: {writer}" in full
+    assert "it decided a design value shown above" in full
+    assert link not in rp.brief(runs, None)
+    # The PDF's headings carry the ids the links point to.
+    html = pdf._html(full)  # pylint: disable=protected-access
+    assert f'id="{target}"' in html
+    assert f'href="#{target}"' in html
+    # Not adding the writers keeps exactly what was picked.
+    assert [
+        r["id"] for r in rp.collect(workspace, [later_run["key"]], writers=False)
+    ] == [later]
+
+
+def test_a_value_a_loop_set_links_to_the_loops_section():
+    variable = {
+        "name": "coupling",
+        "value": "97um",
+        "written_by": {"set_by": "loop L01", "written": "2026-12-01 08:29:56"},
+    }
+    links = {"L01": rp.anchor("L01 Tune g")}
+    assert rp._set_by(variable, links).startswith(  # pylint: disable=protected-access
+        "*[loop L01](#l01-tune-g)"
+    )
+    assert "set by loop L01" in rp._set_by(
+        variable, {}
+    )  # pylint: disable=protected-access

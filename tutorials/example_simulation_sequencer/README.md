@@ -350,6 +350,11 @@ study, and you can tick any others to compare:
 
 - **brief**: one line per study, how many targets it had and its
   worst miss, and whether it wrote its values back;
+- in the **full** report (and its PDF), each design value's *Set by*
+  links to the study that decided it, further down with its settings,
+  targets, iterations and pictures (the model as Ansys drew it); that
+  study is added to the report when it was not chosen. A value a loop
+  set links to the loop's section;
 - **full**: first the **study flow**, a diagram of the chosen studies
   in the order they ran. Each box gives the simulation a study ran (HFSS
   eigenmode, Q3D capacitance), its passes and iterations, and each

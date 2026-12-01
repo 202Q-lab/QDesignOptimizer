@@ -151,8 +151,48 @@ def resolve(workspace, wanted: list[str]) -> list[str]:
     return list(dict.fromkeys(keys))
 
 
-def collect(workspace, keys: list[str]) -> list[dict]:
-    """What the report says of each run, in the order of ``keys``."""
+def collect(workspace, keys: list[str], writers: bool = True) -> list[dict]:
+    """What the report says of each run, in the order of ``keys``; with
+    ``writers``, then the run that wrote each design value the report
+    shows, when it is not among them (so every value links to the study
+    that decided it, its settings and pictures in the report)."""
+    out = _collect(workspace, keys)
+    if not writers:
+        return out
+    have = {run["key"] for run in out}
+    more = []
+    for key in _writer_keys(workspace, out):
+        if key not in have and key not in more:
+            more.append(key)
+    if more:
+        extra = _collect(workspace, more)
+        for run in extra:
+            run["writer_only"] = True  # not picked: here as a value's writer
+        out += extra
+    return out
+
+
+def _writer_keys(workspace, runs: list[dict]) -> list[str]:
+    """The completed runs that wrote the values of the runs' designs."""
+    keys = []
+    for design in designs(runs):
+        try:
+            project = workspace.projects[design["project"]]
+        except KeyError:
+            continue
+        for variable in design.get("variables") or []:
+            latest = variable.get("written_by") or {}
+            names = [Path(str(latest.get("folder") or "")).name]
+            made = loop_write(project.backend, latest)
+            if made:
+                names += [made["from"], made["confirmed"]]
+            for name in names:
+                if name and (project.queue.completed_dir / name).is_dir():
+                    keys.append(workspace.key(design["project"], name))
+    return keys
+
+
+def _collect(workspace, keys: list[str]) -> list[dict]:
     out = []
     for key in keys:
         project, local = workspace.locate(key)
@@ -589,7 +629,83 @@ def design_title(design: dict) -> str:
     )
 
 
-def variables_table(design: dict) -> tuple[list[str], list[list[str]]]:
+def anchor(text: str) -> str:
+    """A heading's id as GitHub makes it (lower case, spaces to ``-``,
+    other punctuation dropped): the report's links between its own
+    sections work in a Markdown viewer and in the PDF alike."""
+    text = re.sub(r"[^\w\- ]", "", str(text).strip().lower())
+    return text.replace(" ", "-")
+
+
+def loop_write(backend, latest: dict) -> dict | None:
+    """What a loop's write of a design value came from (``latest``: the
+    store's record of the write): ``{"loop", "label", "round", "kind",
+    "output", "from", "confirmed", "judged"}`` -- ``from`` the completed
+    folder whose result the value was worked out from, ``confirmed`` the
+    one that then ran with it (the next round's judged study; for a value
+    set once converged, the same), ``judged`` how that one came out
+    against the target. None for a write that is not a loop's, or a loop
+    whose record is gone."""
+    from . import loop as lp
+
+    set_by = str(latest.get("set_by") or "")
+    if not set_by.startswith("loop "):
+        return None
+    loop_id = set_by.split(" ", 1)[1]
+    try:
+        state = st.read_json(
+            Path(backend.out_dir) / lp.LOOPS_DIR / loop_id / lp.LOOP_FILE
+        )
+    except Exception:  # noqa: BLE001 -- no record: the line says less
+        return None
+    if not isinstance(state, dict):
+        return None
+    rounds = state.get("history") or []
+    value = latest.get("value")
+    found = None
+    for one in rounds:
+        for write in one.get("writes") or []:
+            if value in (write.get("values") or {}).values():
+                found = (one, write.get("kind", "set"))
+    if found is None:
+        return None
+    one, kind = found
+    n = int(one.get("round") or 0)
+    source = (one.get("until") or {}).get("run", "")
+    if kind == "finally":
+        confirm = one
+    else:
+        confirm = rounds[n] if n < len(rounds) else {}
+    return {
+        "loop": loop_id,
+        "label": state.get("label", ""),
+        "round": n,
+        "kind": kind,
+        "output": (state.get("spec") or {}).get("until", {}).get("output", ""),
+        "from": source,
+        "confirmed": (confirm.get("until") or {}).get("run", ""),
+        "judged": dict(confirm.get("until") or {}),
+    }
+
+
+def study_title(study_id: str) -> str:
+    """A study's heading in the full report: ``Study: <id>``."""
+    return f"Study: {study_id}"
+
+
+def report_links(runs: list[dict]) -> dict[str, str]:
+    """``{completed folder name or loop id: anchor}`` of what the report
+    has a section for."""
+    links = {run["folder"].name: anchor(study_title(run["id"])) for run in runs}
+    for item in loops_of(runs):
+        state = item["state"]
+        links[state["id"]] = anchor(f"{state['id']} {state.get('label', '')}")
+    return links
+
+
+def variables_table(
+    design: dict, links: dict[str, str] | None = None
+) -> tuple[list[str], list[list[str]]]:
     """The design's variables: each value as it stands, what a study
     tuned it for and how close that came, and (in italics, a side note)
     which study wrote it. Tuned ones first, by what they tune."""
@@ -607,6 +723,11 @@ def variables_table(design: dict) -> tuple[list[str], list[list[str]]]:
     for variable in design.get("variables") or []:
         latest = variable.get("written_by") or {}
         goals = [g for g in latest.get("target") or [] if isinstance(g, dict)]
+        by_loop = loop_write(backend, latest) if backend is not None else None
+        if by_loop and not goals:
+            row = _loop_row(variable, by_loop, backend, links or {})
+            (tuned if latest else fixed).append((row[2], row[0], row))
+            continue
         row = [
             _short_name(variable["name"]),
             _quantity(variable.get("value")),
@@ -626,7 +747,7 @@ def variables_table(design: dict) -> tuple[list[str], list[list[str]]]:
                 + (" ✗" if g.get("within_tolerance") is False else "")
                 for g in goals
             ),
-            _set_by(variable),
+            _set_by(variable, links or {}),
         ]
         (tuned if latest else fixed).append((row[2], row[0], row))
     rows = [r for *_, r in sorted(tuned)] + [r for *_, r in sorted(fixed)]
@@ -639,6 +760,7 @@ def _design_lines(
     top: str,
     image: str | None = None,
     after_purpose: list[str] | None = None,
+    links: bool = True,
 ) -> list[str]:
     """A design's head: its name (heading ``top``), when and of which
     studies, its picture, its purpose, ``after_purpose`` (the picture of
@@ -664,7 +786,7 @@ def _design_lines(
     if design.get("purpose"):
         lines += ["", design["purpose"]]
     lines += after_purpose or []
-    columns, rows = variables_table(design)
+    columns, rows = variables_table(design, report_links(runs) if links else {})
     if rows:
         lines += [
             "",
@@ -679,25 +801,36 @@ def _design_lines(
             + " design variables file, the target the study that wrote it "
             "tuned it for, and what that study reached in its last "
             "simulation (✗: outside the target's tolerance; a later study "
-            "of another part may have moved it since).",
+            "of another part may have moved it since)."
+            + (
+                " *Set by* links to the study that decided the value, further "
+                "down: its settings, targets, iterations and pictures."
+                if links
+                else ""
+            ),
             "",
             markdown_table(columns, rows),
         ]
     return lines
 
 
-def _head(runs, found, made, top_images: dict[int, str] | None) -> tuple[list, str]:
+def _head(
+    runs, found, made, top_images: dict[int, str] | None, links: bool = True
+) -> tuple[list, str]:
     """The report's head (each design, then the backend's table) and
-    the heading level of the sections after it."""
+    the heading level of the sections after it; ``links``: each design
+    value to the study section that decided it (the full report)."""
     images = top_images or {}
     picture = _table_picture_lines(made, "##")
     if len(found) == 1:
-        lines = _design_lines(found[0], runs, "#", images.get(0), picture)
+        lines = _design_lines(found[0], runs, "#", images.get(0), picture, links)
         level = "##"
     elif found:
         lines = [_header(runs)] + picture
         for n, design in enumerate(found):
-            lines += [""] + _design_lines(design, runs, "##", images.get(n))
+            lines += [""] + _design_lines(
+                design, runs, "##", images.get(n), links=links
+            )
         level = "##"
     else:
         lines, level = [_header(runs)] + picture, "##"
@@ -727,7 +860,7 @@ def brief(
     picture of the ``n``-th at ``images[n]``), the backend's table, then
     one line per study: where it ended against its targets."""
     found = designs(runs) if found is None else found
-    lines, level = _head(runs, found, made, images)
+    lines, level = _head(runs, found, made, images, links=False)
     lines += _loop_brief(loops_of(runs), level)
     lines += ["", f"{level} Studies", ""]
     rows = []
@@ -784,7 +917,7 @@ def full(
         if graph["left_out"]:
             lines += ["", f"*{fl.left_out_text(graph)}*"]
     for run in runs:
-        lines += ["", f"{sub} {run['id']}", ""]
+        lines += ["", f"{sub} {study_title(run['id'])}", ""]
         facts = [
             ("Study", run["task"]),
             ("Subject", run["subject"]),
@@ -820,6 +953,14 @@ def full(
                         else ""
                     )
                     if run.get("loop")
+                    else ""
+                ),
+            ),
+            (
+                "In this report because",
+                (
+                    "it decided a design value shown above (it was not picked)"
+                    if run.get("writer_only")
                     else ""
                 ),
             ),
@@ -1088,14 +1229,107 @@ def _short_name(name: str) -> str:
     return name[len("design_var_") :] if name.startswith("design_var_") else name
 
 
-def _set_by(variable: dict) -> str:
-    """Which study wrote a value, and when, as a side note (italics)."""
+def _loop_row(variable: dict, made: dict, backend, links: dict[str, str]) -> list:
+    """A design value a loop wrote: what it was tuned for (the loop's
+    ``until`` output, its target and tolerance), what the study that then
+    ran with it reached, and who: the loop, the study its value was worked
+    out from and the one that confirmed it, each a link when the report
+    has it."""
+    judged = made.get("judged") or {}
+    output = made["output"]
+    targets = getattr(backend, "parameter_targets", None)
+    try:
+        wanted = dict(targets() or {}).get(output) if targets else None
+    except Exception:  # noqa: BLE001
+        wanted = None
+    tolerance = ""
+    if judged.get("tolerance") is not None:
+        if judged.get("kind") == "rel":
+            tolerance = f" ± {judged['tolerance'] * 100:g}%"
+        else:
+            tolerance = (
+                f" ± {judged['tolerance']:.3g} {judged.get('unit') or ''}".rstrip()
+            )
+    reached = ""
+    if judged.get("value") is not None:
+        reached = _readable(judged["value"], judged.get("unit"))
+        if judged.get("deviation") is not None and judged.get("kind") == "rel":
+            reached += f" ({judged['deviation'] * 100:+.2f} %)"
+        if judged.get("ok") is False:
+            reached += " ✗"
+
+    def study(folder: str) -> str:
+        name = folder.rsplit("_", 1)[0] if folder else ""
+        if not folder:
+            return ""
+        return f"[{name}](#{links[folder]})" if folder in links else name
+
+    loop = (
+        f"[loop {made['loop']}](#{links[made['loop']]})"
+        if made["loop"] in links
+        else f"loop {made['loop']}"
+    )
+    if made["kind"] == "finally":
+        how = f"{loop} when converged, from {study(made['from'])}"
+    else:
+        how = f"{loop} step after round {made['round']}, from {study(made['from'])}"
+        if made.get("confirmed"):
+            verdict = judged.get("verdict") or ""
+            how += f"; confirmed by {study(made['confirmed'])}" + (
+                f" ({verdict})" if verdict else ""
+            )
+        else:
+            how += "; not run with it yet"
+    when = str((variable.get("written_by") or {}).get("written") or "")[5:16]
+    note = f"{how}, {when}" if when else how
+    if variable.get("edited"):
+        note = f"edited since; {note}"
+    return [
+        _short_name(variable["name"]),
+        _quantity(variable.get("value")),
+        output,
+        (
+            (_target_text(backend, output, wanted) + tolerance)
+            if wanted is not None
+            else ""
+        ),
+        reached,
+        f"*{note}*",
+    ]
+
+
+def _target_text(backend, output: str, wanted) -> str:
+    """A loop's target as the backend writes values (``report_value``),
+    else in its parameter's unit (``11.795 MHz``)."""
+    if getattr(backend, "report_value", None) is not None:
+        return _backend_value(backend, output, wanted)
+    hook = getattr(backend, "parameter_units", None)
+    unit = (dict(hook() or {}).get(output) if hook else None) or ""
+    return _readable(wanted, unit)
+
+
+def _set_by(variable: dict, links: dict[str, str] | None = None) -> str:
+    """Which study wrote a value, and when, as a side note (italics): a
+    link to that study's section in the report (its settings, targets and
+    pictures), or to the loop's that set it."""
     latest = variable.get("written_by") or {}
     if not latest:
         return "*fixed: no study tunes it*"
+    links = links or {}
     who = latest.get("task") or latest.get("study") or ""
     if latest.get("sequence"):
         who += f" · {latest['sequence']}"
+    folder = Path(str(latest.get("folder") or "")).name
+    set_by = str(latest.get("set_by") or "")
+    if folder and folder in links:
+        who = f"[{latest.get('study') or who}]({'#' + links[folder]})" + (
+            f" · {latest['sequence']}" if latest.get("sequence") else ""
+        )
+    elif set_by.startswith("loop ") and set_by.split(" ", 1)[1] in links:
+        loop_id = set_by.split(" ", 1)[1]
+        who = f"[loop {loop_id}]({'#' + links[loop_id]})"
+    elif set_by and not who:
+        who = f"set by {set_by}"
     if not who and latest.get("promoted_from"):
         who = f"promoted from campaign {latest['promoted_from']}"
     when = str(latest.get("written") or "")[5:16]

@@ -66,11 +66,20 @@ def _html(markdown: str) -> str:
     disk (``file:``), as the page is printed here, never served."""
     import mistune  # pylint: disable=import-outside-toplevel
 
+    from .report import anchor  # pylint: disable=import-outside-toplevel
+
     class Renderer(mistune.HTMLRenderer):
         def safe_url(self, url: str) -> str:
             if url.startswith("file:"):
                 return escape(url)
             return super().safe_url(url)
+
+        def heading(self, text: str, level: int, **attrs) -> str:
+            # An id as GitHub makes one, so the report's own links (a
+            # design variable to the study that set it) land in the PDF
+            # as they do in a Markdown viewer.
+            plain = re.sub(r"<[^>]+>", "", text)
+            return f'<h{level} id="{anchor(plain)}">{text}</h{level}>\n'
 
     render = mistune.create_markdown(
         renderer=Renderer(escape=True), plugins=["table", "strikethrough"]

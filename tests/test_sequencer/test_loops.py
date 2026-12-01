@@ -637,3 +637,26 @@ def test_a_remade_study_keeps_its_place_in_the_queue(project):
     lp.set_entry_files(project, loop_id, "sweep", {"task.yaml": "value: 2.0\n"})
     lp.remake_queued(project, loop_id, "sweep")
     assert project.queue.ids() == [before, "L01-sweep-r1a1", after]
+
+
+def test_the_report_shows_what_a_loop_set_and_where_from(project):
+    from qdesignoptimizer.sequencer.engine import report as rp
+    from qdesignoptimizer.sequencer.engine.workspace import Workspace
+
+    project.add_loop(_spec())
+    other = project.add("B.measure")
+    Runner(project).run()
+    workspace = Workspace([project])
+    (picked,) = (r for r in rp.completed_runs(workspace) if r["study"] == other)
+    runs = rp.collect(workspace, [picked["key"]])
+    added = sorted(r["id"] for r in runs if r.get("writer_only"))
+    # The studies the loop's step came from and was confirmed by.
+    assert "L01-sweep-r1a1" in added and "L01-sweep-r2a1" in added
+    full = rp.full(runs, None, flow=False)
+    (row,) = (line for line in full.splitlines() if line.startswith("| B_value"))
+    assert "| RO1_RF1_g | 11.795 MHz ± 5% | 11.795 MHz (-0.00 %) |" in row
+    assert "step after round 1, from [L01-sweep-r1a1](#study-l01-sweep-r1a1)" in row
+    assert "confirmed by [L01-sweep-r2a1](#study-l01-sweep-r2a1) (converged)" in row
+    assert "[loop L01](#l01-tune-g)" in row
+    (final,) = (line for line in full.splitlines() if line.startswith("| A_value"))
+    assert "when converged, from [L01-sweep-r2a1]" in final
