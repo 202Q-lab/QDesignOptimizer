@@ -19,6 +19,8 @@ _SUFFIXES = (
     ("_kappa", 1e6, "MHz", 4),
     ("_nonlin", 1e6, "MHz", 4),
     ("_charge_line_limited_t1", 1e-6, "us", 4),
+    # QDO keeps capacitances in fF (Maxwell form: a mutual one negative).
+    ("_capacitance", 1.0, "fF", 5),
 )
 
 #: The table's columns (Notion takes them as the header row).

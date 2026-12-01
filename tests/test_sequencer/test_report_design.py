@@ -266,3 +266,20 @@ def test_a_value_a_loop_set_links_to_the_loops_section():
     assert "set by loop L01" in rp._set_by(
         variable, {}
     )  # pylint: disable=protected-access
+
+
+def test_a_campaigns_design_is_titled_with_its_campaign():
+    assert (
+        rp.design_title({"name": "PBC V10", "project": "p", "campaign": ""})
+        == "PBC V10"
+    )
+    assert (
+        rp.design_title({"name": "PBC V10", "project": "p", "campaign": "rf1/g_redo"})
+        == "PBC V10 · campaign rf1/g_redo"
+    )
+    assert rp.design_title({"project": "p", "campaign": "c"}) == "p · campaign c"
+
+
+def test_a_capacitance_is_shown_in_ff():
+    assert qdo_report.value("a_to_b_capacitance", -2.6452) == "-2.6452 fF"
+    assert qdo_report.value("resonator_1_freq", 6e9) == "6 GHz"

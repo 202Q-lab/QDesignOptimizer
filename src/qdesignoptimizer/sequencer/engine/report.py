@@ -623,9 +623,11 @@ def design_picture_name(n: int) -> str:
 
 
 def design_title(design: dict) -> str:
-    """A design's name: its README heading, else its project's."""
-    return design.get("name") or design["project"] + (
-        f" ({design['campaign']})" if design.get("campaign") else ""
+    """A design's name: its README heading, else its project's; with its
+    campaign, so the designs of one project's campaigns tell apart."""
+    name = design.get("name") or design["project"]
+    return name + (
+        f" · campaign {design['campaign']}" if design.get("campaign") else ""
     )
 
 
