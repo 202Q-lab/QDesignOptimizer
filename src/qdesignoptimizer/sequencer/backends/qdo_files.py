@@ -221,7 +221,48 @@ def is_active(entry: Any) -> bool:
 
 #: An opt-target entry's own fields, beside the OptTarget's.
 NAME, TOLERANCE, SIMULATION = "name", "tolerance", "simulation"
-ENTRY_KEYS = {NAME, "why", ACTIVE, TOLERANCE, SIMULATION}
+#: Which studies a target is for, by study key (``B1.ro_bare``) or
+#: pattern (``*.ro_bare``): ``only_in`` -- those alone; ``not_in`` --
+#: all but those. Without them, every study whose modes it names.
+ONLY_IN, NOT_IN = "only_in", "not_in"
+ENTRY_KEYS = {NAME, "why", ACTIVE, TOLERANCE, SIMULATION, ONLY_IN, NOT_IN}
+
+
+def _known_kinds() -> list[str]:
+    """QDO's parameter kinds (``names_parameters``): what a target's
+    ``target_param_type`` may be."""
+    from qdesignoptimizer.utils import names_parameters as names
+
+    return [
+        names.FREQ,
+        names.KAPPA,
+        names.NONLIN,
+        names.CHARGE_LINE_LIMITED_T1,
+        names.CAPACITANCE,
+    ]
+
+
+def for_study(entry: dict, task: str) -> bool:
+    """Whether an opt-target entry is for study ``task`` (``only_in`` /
+    ``not_in``, matched as patterns against the study's key and its
+    kind -- the part after the subsystem, ``ro_bare`` of ``B1.ro_bare``)."""
+    from fnmatch import fnmatchcase
+
+    kind = task.split(".", 1)[-1]
+
+    def hits(patterns) -> bool:
+        if isinstance(patterns, str):
+            patterns = [patterns]
+        return any(
+            fnmatchcase(task, str(p)) or fnmatchcase(kind, str(p))
+            for p in patterns or []
+        )
+
+    if entry.get(ONLY_IN) and not hits(entry[ONLY_IN]):
+        return False
+    return not (entry.get(NOT_IN) and hits(entry[NOT_IN]))
+
+
 SIMULATIONS = ("eigenmode", "capacitance")
 
 
@@ -502,6 +543,14 @@ def data_to_target(entry: dict):
     extra = set(entry) - allowed
     if extra:
         raise CodecError(f"unknown target field(s) {sorted(extra)}")
+    kind = entry.get("target_param_type")
+    if isinstance(kind, str) and kind not in _known_kinds():
+        # A misspelt kind ("nonlin") makes a parameter no simulation
+        # gives: the target would be switched off without a word.
+        raise CodecError(
+            f"target_param_type {kind!r} is not one of QDO's kinds: "
+            f"{', '.join(_known_kinds())}"
+        )
     cls = resolve_ref(OPT_TARGET, "class")
     kwargs = {f: decode(entry[f]) for f in _TARGET_FIELDS if f in entry}
     prop = entry.get("prop_to")

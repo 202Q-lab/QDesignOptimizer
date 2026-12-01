@@ -8,7 +8,7 @@
         [--hold] (on hold, to fill in first) [--simulation-only] (every target off)
         [--analysis FILE] (an analysis of its results: function, args)
         [--values FILE ...] (its own design values; one study per file)
-    python -m qdesignoptimizer.sequencer <sequencer.py> sequence <file.yaml or key> [--campaign KEY]
+    python -m qdesignoptimizer.sequencer <sequencer.py> sequence <file.yaml or key> [--campaign KEY] [--needs ID ...]
         [--by NAME] [--why TEXT]
     python -m qdesignoptimizer.sequencer <sequencer.py> decide [<sNN> continue|restart]
         (a study sequence half run when the project's code changed waits
@@ -184,6 +184,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_sequence = sub.add_parser("sequence", help="queue every study of one")
     p_sequence.add_argument("sequence")
+    p_sequence.add_argument(
+        "--needs",
+        action="append",
+        default=[],
+        metavar="ID",
+        help="a study (or loop) queued before that every study of it waits "
+        "for: another sequence's, say (repeatable)",
+    )
     p_sequence.add_argument(
         "--campaign", default=None, help="queue them in this campaign"
     )
@@ -418,12 +426,19 @@ def _command(args, workspace: Workspace) -> int:
                 spec = replace(spec, campaign=args.campaign)
             if spec.loop:
                 loop_id = project.add_loop(
-                    spec, added_by=args.by, why=args.why, workspace=workspace
+                    spec,
+                    added_by=args.by,
+                    why=args.why,
+                    workspace=workspace,
+                    needs=args.needs,
                 )
                 print(f"started loop {loop_id}: {spec.label}")
                 return 0
             ids = workspace.added(
-                project, project.add_sequence(spec, added_by=args.by, why=args.why)
+                project,
+                project.add_sequence(
+                    spec, added_by=args.by, why=args.why, needs=args.needs
+                ),
             )
             print(f"queued {len(ids)} {words.task}(s): {', '.join(ids)}")
             return 0
@@ -432,7 +447,9 @@ def _command(args, workspace: Workspace) -> int:
         if args.command == "check-templates":
             bad = 0
             for name, project in workspace.projects.items():
-                for key, problems in project.check_templates().items():
+                summaries: dict[str, list[str]] = {}
+                found = project.check_templates(summaries=summaries)
+                for key, problems in found.items():
                     shown = workspace.key(name, key)
                     if problems:
                         bad += 1
@@ -441,6 +458,8 @@ def _command(args, workspace: Workspace) -> int:
                             print(f"  - {problem}")
                     else:
                         print(f"{shown}: ok")
+                    for line in summaries.get(key) or []:
+                        print(f"    {line}")
             print("every template checks out" if not bad else f"{bad} do not")
             return 2 if bad else 0
         if args.command == "check":

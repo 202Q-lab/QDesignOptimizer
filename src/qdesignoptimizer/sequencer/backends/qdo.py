@@ -135,6 +135,10 @@ The template's "=..." values (a capacitance study's mode_freq_GHz, for
 one) are filled in when the study starts, from the parameter targets and
 design variables it runs with; type a number to fix one."""
 
+#: A line of a generated opt_targets.yaml's header saying why a target
+#: is off or left out for this study.
+TARGET_NOTE = "not here: "
+
 _TARGETS_HEADER = """\
 OptTargets for {task}, generated {when}:
 every opt target of the project whose modes are all modes of this
@@ -503,11 +507,14 @@ class QDOBackend(SwitchableStore):
         # when the study starts (resolve_inputs).
         built = qf.load_object(evaluate(ministudy, p, v, "ministudy"))
         study = put_back(qf.to_file_data(built), ministudy)
+        reasons: dict[str, str] = {}
         entries = study_targets(
             built,
             candidates,
             self.project.parameter_targets(),
             self._design_components(),
+            task=task,
+            reasons=reasons,
         )
         by = template.call_text()
         when = _now()
@@ -517,9 +524,30 @@ class QDOBackend(SwitchableStore):
             ),
             TARGETS: dump_yaml(
                 {"targets": entries},
-                _TARGETS_HEADER.format(task=task, when=when),
+                _TARGETS_HEADER.format(task=task, when=when)
+                + "".join(
+                    f"\n{TARGET_NOTE}{name} -- {why}"
+                    for name, why in sorted(reasons.items())
+                ),
             ),
         }, by
+
+    def targets_summary(self, folder: Path) -> list[str]:
+        """A queued study's opt targets as ``check-templates`` lists
+        them: those on, and each one switched off or left out with why."""
+        path = Path(folder) / TARGETS
+        if not path.is_file():
+            return []
+        text = path.read_text("utf-8")
+        entries = (yaml.safe_load(text) or {}).get("targets") or []
+        on = [str(e.get("name")) for e in entries if e.get("active", True)]
+        lines = [f"targets on: {', '.join(on) if on else 'none'}"]
+        lines += [
+            line.split(TARGET_NOTE, 1)[1].strip()
+            for line in text.splitlines()
+            if TARGET_NOTE in line
+        ]
+        return lines
 
     #: The file of a study's own design values (``add --values``).
     values_file = VARIABLES
@@ -2255,6 +2283,8 @@ def study_targets(
     candidates: list[dict],
     params: dict | None = None,
     design_components=None,
+    task: str = "",
+    reasons: dict[str, str] | None = None,
 ) -> list[dict]:
     """The opt-target entries a study takes from the project's: every
     one whose modes are all modes of its MiniStudy. One the study's
@@ -2268,12 +2298,16 @@ def study_targets(
             fail on it after the first solve.
         design_components: Every component of the built design, when
             known, for ``measures_capacitance``.
+        task: The study's key, for an entry's ``only_in`` / ``not_in``.
+        reasons: Filled with ``{name: why}`` of each entry left out by
+            ``only_in`` / ``not_in`` or switched off here.
 
     Raises:
         TemplateError: If an entry does not build an OptTarget.
     """
     from . import qdo_files as qf
 
+    reasons = {} if reasons is None else reasons
     modes, produced = study_modes(study), study_parameters(study)
     out, names = [], set()
     on_vars: set[str] = set()
@@ -2301,6 +2335,11 @@ def study_targets(
             }
             if not involved or not involved <= modes:
                 continue
+        if task and not qf.for_study(entry, task):
+            reasons[str(entry.get("name"))] = (
+                "left out: only_in/not_in keeps it from this study"
+            )
+            continue
         if entry.get("name") in names:
             # Unique as written, the same once filled in ("{r}_freq" and
             # "x_freq"): the study would chase one parameter twice.
@@ -2312,15 +2351,28 @@ def study_targets(
         entry = dict(entry)
         variables = {str(v) for t in built if (v := getattr(t, "design_var", None))}
         parameters = {p for t in built if (p := _target_parameter(t))}
-        if qf.is_active(entry) and (
-            not target_produced(study, entry, built, produced, design_components)
-            or (params is not None and not parameters <= set(params))
+        why = ""
+        if qf.is_active(entry):
+            if not target_produced(study, entry, built, produced, design_components):
+                why = "switched off: this study's simulations do not give its parameter"
+            elif params is not None and not parameters <= set(params):
+                why = (
+                    "switched off: its parameter has no value in the parameter "
+                    f"targets ({', '.join(sorted(parameters - set(params)))})"
+                )
             # The first target that tunes a variable (or chases a
             # parameter) has it; a second would make QDO refuse the study.
-            or variables & on_vars
-            or parameters & on_params
-        ):
+            elif variables & on_vars:
+                why = "switched off: another target already tunes " + ", ".join(
+                    sorted(variables & on_vars)
+                )
+            elif parameters & on_params:
+                why = "switched off: another target already chases " + ", ".join(
+                    sorted(parameters & on_params)
+                )
+        if why:
             entry[qf.ACTIVE] = False
+            reasons[str(entry.get("name"))] = why
         if qf.is_active(entry):
             on_vars |= variables
             on_params |= parameters

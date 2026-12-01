@@ -749,3 +749,53 @@ def test_a_template_s_expression_uses_the_targets_as_the_study_starts(tiny):
     queued = yaml.safe_load((folder / "inputs" / "ministudy.yaml").read_text("utf-8"))
     assert ran["args"]["delta_f"] == pytest.approx(2e-3)
     assert queued["args"]["delta_f"] == "=p['resonator_x_kappa'] / 1e9"
+
+
+# -- targets: their kind, the studies they are for, what a study gets --------
+
+
+def _targets_text(**over) -> str:
+    data = yaml.safe_load(_TARGETS)
+    for name, keys in over.items():
+        for target in data["targets"]:
+            if target["name"] == name:
+                target.update(keys)
+    return yaml.safe_dump(data)
+
+
+def test_a_misspelt_target_kind_is_refused_not_switched_off(tiny):
+    qdo_project, project = tiny
+    (qdo_project.root / "opt_targets" / "resonators.yaml").write_text(
+        _targets_text(x_nonlin={"target_param_type": "nonlin"})
+    )
+    problems = " ".join(project.check_templates()["X.freq"])
+    assert "'nonlin' is not one of QDO's kinds" in problems
+    assert "nonlinearity" in problems
+
+
+def test_only_in_and_not_in_keep_a_target_from_other_studies(tiny):
+    qdo_project, project = tiny
+    (qdo_project.root / "opt_targets" / "resonators.yaml").write_text(
+        _targets_text(x_nonlin={"only_in": ["*.other_study"]})
+    )
+    files = _files(project, project.add("X.freq"))
+    names = [t["name"] for t in yaml.safe_load(files["opt_targets.yaml"])["targets"]]
+    assert names == ["x_freq"]
+    assert "not here: x_nonlin -- left out: only_in/not_in" in files["opt_targets.yaml"]
+    (qdo_project.root / "opt_targets" / "resonators.yaml").write_text(
+        _targets_text(x_nonlin={"only_in": ["freq"]}, x_freq={"not_in": ["X.freq"]})
+    )
+    files = _files(project, project.add("X.freq"))
+    names = [t["name"] for t in yaml.safe_load(files["opt_targets.yaml"])["targets"]]
+    assert names == ["x_nonlin"]
+
+
+def test_check_templates_lists_what_each_study_gets(tiny):
+    qdo_project, project = tiny
+    (qdo_project.root / "opt_targets" / "resonators.yaml").write_text(
+        _targets_text(x_nonlin={"only_in": ["nothing"]})
+    )
+    summaries: dict = {}
+    assert project.check_templates(summaries=summaries)["X.freq"] == []
+    assert summaries["X.freq"][0] == "targets on: x_freq"
+    assert "x_nonlin -- left out" in summaries["X.freq"][1]

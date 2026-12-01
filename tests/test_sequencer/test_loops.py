@@ -660,3 +660,17 @@ def test_the_report_shows_what_a_loop_set_and_where_from(project):
     assert "[loop L01](#l01-tune-g)" in row
     (final,) = (line for line in full.splitlines() if line.startswith("| A_value"))
     assert "when converged, from [L01-sweep-r2a1]" in final
+
+
+def test_a_sequence_or_loop_can_wait_for_studies_queued_before(project, capsys):
+    from qdesignoptimizer.sequencer.engine.sequence import parse_sequence as _parse
+
+    first = project.add("B.measure")
+    ids = project.add_sequence(
+        _parse({"version": 1, "studies": [{"task": "A.measure"}]}, "one"),
+        needs=[first],
+    )
+    assert project.job(ids[0]).needs == [first]
+    loop_id = project.add_loop(_spec(), needs=[first])
+    (queued,) = (i for i in project.queue.ids() if i.startswith(loop_id))
+    assert first in project.job(queued).needs

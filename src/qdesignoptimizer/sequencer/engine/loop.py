@@ -323,8 +323,10 @@ def start(
     added_by: str = "",
     why: str = "",
     workspace=None,
+    needs: list[str] | None = None,
 ) -> str:
-    """Start a loop from a study sequence with ``repeat:``. Returns its id;
+    """Start a loop from a study sequence with ``repeat:``. ``needs``:
+    studies (or loops) queued before it that every study of it waits for. Returns its id;
     its first study is queued at once (or it waits for the loop that
     runs in the project).
 
@@ -361,6 +363,7 @@ def start(
             "untaken": False,
             "flags": {},
             "then": "",
+            "needs": [x for x in needs or [] if x],
         }
         save(project, state)
     advance(project, workspace)
@@ -809,7 +812,9 @@ def _queue_entry(project, state: dict, workspace) -> None:
     names = {e["name"] for e in _entries(state)}
     latest = dict(state.get("latest") or {})
     needs_named = {n: latest[n] for n in latest}
-    external = [n for n in entry.get("needs") or [] if n not in names]
+    external = [n for n in entry.get("needs") or [] if n not in names] + [
+        n for n in state.get("needs") or [] if n not in (entry.get("needs") or [])
+    ]
     try:
         project.add(
             entry["task"],

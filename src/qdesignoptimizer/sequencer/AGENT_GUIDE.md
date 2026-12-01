@@ -46,6 +46,64 @@ for.
 - **JSON in PowerShell**: the shell strips the quotes of JSON given on
   the command line. Write it to a file and pass `--settings @file.json`.
 
+## A project for a new chip
+
+A chip becomes a sequencer project in a folder of its own beside its
+design code, made once with the person (the templates and the adapter
+are theirs: say what you write). The tutorial's `coupled_transmon_chip`
+is the example to copy; `demo/chip_qdo` a small one.
+
+1. **Folder**: `simulations/sequencer.py` (the adapter), `ministudies/`,
+   `opt_targets/`, `parameter_targets.py` (`PARAM_TARGETS`,
+   `PARAM_SPECS`), `design_variables.json` (the store), `study_sequences/`,
+   `README.md` (its first heading and paragraph name the design in
+   reports), `modes.yaml` (the report's qubit table), and a `CLAUDE.md`
+   saying what an agent may do (copy the tutorial's).
+2. **The store**: a copy of the chip's design-variables file (the one its
+   notebooks load). From then on the sequencer writes it; do not edit it
+   by hand (`campaign set` does, with a record).
+3. **The adapter**: copy the tutorial's and change
+   - where the chip's code is and the function that builds the design;
+   - the subsystems (`{subject}` and any other placeholder a template
+     uses) and `code_files` (the chip's code: a change holds a sequence);
+   - `before_step`: never close or kill Ansys there (other work may use
+     it); leave it empty unless the chip needs a reset;
+   - set `design.gds_path` to a folder under `out/`: qiskit-metal routes
+     otherwise write `main_xyline.txt` wherever the command runs;
+   - `parameter_targets()` and `parameter_specs()` from
+     `parameter_targets.py`.
+4. **MiniStudy templates** from the chip's own study functions, in a
+   small script kept in the project (`tools/make_ministudies.py`):
+   `qf.to_file_data(study)` then
+   `write_ministudy(<project>/"ministudies", name, data, overwrite=True)`,
+   a `{placeholder}` where subsystems differ. A function that no longer
+   runs on this QDO (a removed keyword: `hfss_wire_bond_size`,
+   `mode_type`) is copied by hand without it. Junction entries
+   (`jj_setup` keys) are not filled from placeholders: one file per
+   subsystem there.
+5. **Opt targets**: QDO's helpers, or written out; `target_param_type`
+   is one of `freq`, `kappa`, `nonlinearity`, `charge_line_limited_t1`,
+   `capacitance` (anything else is refused). A study takes every target
+   whose modes it has: keep one from studies it does not belong in with
+   `only_in: [<study or pattern>, ...]` or `not_in:` (`*.ro_bare`,
+   `B1.rf_kappa`) -- a coupled model that only sees dressed modes must
+   not take the bare-frequency targets.
+6. **Tolerances**: every target the person cares about gets one in
+   `PARAM_SPECS` (a loop needs it on its `until` output). If the chip
+   does not say, ask; a guess is marked as one in the file.
+7. **Check**: `check-templates` fills in every template and builds the
+   chip (no solve) and lists, per study, the targets it gets and why any
+   is off or left out -- read that list. An open cut the study check
+   refuses is either a mistake or listed under `extra:
+   deliberate_open_cuts`.
+8. **First runs** (with the person, who starts the runner): one
+   simulation-only study per kind (`add --simulation-only`), to see the
+   modes come out with the right names and, for Q3D, to read the net
+   names a capacitance target needs.
+9. **Sequences**: one file per subsystem (a sequence is not a family);
+   one sequence waits for another's studies with `sequence <file>
+   --needs <id>`.
+
 ## Commands
 
 | What | Command |
@@ -58,7 +116,7 @@ for.
 | Set a value worked out outside a study, with a record | `campaign set [<campaign>] NAME=VALUE --why "..."` |
 | Queue a study with an analysis of its results | `add <study> --analysis fit.yaml --why "..."` |
 | Run a completed study's analysis again (no solve) | `reanalyse <id or folder> [--analysis other.yaml]` |
-| Queue a study sequence (one with `repeat:` starts a loop) | `sequence <name or file.yaml> --why "..."` |
+| Queue a study sequence (one with `repeat:` starts a loop) | `sequence <name or file.yaml> --why "..." [--needs <id>]` |
 | Loops: list, show one, press a button, edit | `loop` / `loop L01` / `loop L01 stop-after-round\|resume\|more\|apply-step` (only when the person says) / `loop L01 edit --from changes.yaml` |
 | Reorder | `move <id> --first / --last / --to N / --before <id> / --after <id>` |
 | Change one file of a queued or held study | `write <id> <file> --from <path>` (or the text on standard input) |

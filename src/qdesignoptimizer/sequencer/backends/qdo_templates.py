@@ -510,18 +510,24 @@ def check_name(name: str) -> None:
         raise TemplateError(f"{name!r}: use letters, digits, _ and - only")
 
 
-def write_ministudy(ministudy_dir: Path, name: str, ministudy: dict) -> Path:
+def write_ministudy(
+    ministudy_dir: Path, name: str, ministudy: dict, overwrite: bool = False
+) -> Path:
     """Write a study's MiniStudy as ``ministudies/<name>.yaml``.
 
     The template is for one subsystem, names as they are; turn it into a
     family by putting ``{placeholders}`` where the names differ.
+
+    Args:
+        overwrite: Replace an existing file (a script that writes a
+            project's templates again); else one is refused.
 
     Raises:
         TemplateError: For a bad name, or a file that already exists.
     """
     check_name(name)
     path = Path(ministudy_dir) / f"{name}.yaml"
-    if path.exists():
+    if path.exists() and not overwrite:
         raise TemplateError(f"{path.name} already exists; pick another name")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(dump_yaml(ministudy, _MINISTUDY_HEADER), encoding="utf-8")

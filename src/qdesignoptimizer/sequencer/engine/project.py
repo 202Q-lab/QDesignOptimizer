@@ -1023,7 +1023,9 @@ class Project:
         completed."""
         return self.queue.next_sequence_id()
 
-    def check_templates(self, deep: bool = True) -> dict[str, list[str]]:
+    def check_templates(
+        self, deep: bool = True, summaries: dict[str, list[str]] | None = None
+    ) -> dict[str, list[str]]:
         """Fill in every queueable study and check it, without queueing:
         ``{key: problems}`` ([] for one that would run).
 
@@ -1054,11 +1056,22 @@ class Project:
                 found[spec.key] = self.problems(
                     job_id, deep=deep, folder=scratch.folder(job_id)
                 )
+                summary = getattr(self.backend, "targets_summary", None)
+                if summaries is not None and summary is not None:
+                    try:
+                        summaries[spec.key] = list(summary(scratch.folder(job_id)))
+                    except Exception:  # noqa: BLE001 -- a summary, not a check
+                        summaries[spec.key] = []
                 scratch.remove(job_id)
         return found
 
     def add_loop(
-        self, spec: SequenceSpec, added_by: str = "", why: str = "", workspace=None
+        self,
+        spec: SequenceSpec,
+        added_by: str = "",
+        why: str = "",
+        workspace=None,
+        needs: list[str] | None = None,
     ) -> str:
         """Start a loop (a study sequence with ``repeat:``,
         ``engine/loop.py``). Returns its id (``L03``); its first study is
@@ -1082,12 +1095,17 @@ class Project:
                 added_by,
                 why,
                 workspace,
+                needs=needs,
             )
         except lp.LoopError as exc:
             raise QueueError(str(exc)) from exc
 
     def add_sequence(
-        self, spec: SequenceSpec, added_by: str = "", why: str = ""
+        self,
+        spec: SequenceSpec,
+        added_by: str = "",
+        why: str = "",
+        needs: list[str] | None = None,
     ) -> list[str]:
         """Queue every study of a study sequence under a fresh study sequence id.
 
@@ -1173,7 +1191,10 @@ class Project:
                                     if e.save
                                 ]
                             )
-                        ],
+                        ]
+                        # Studies queued before the sequence (another
+                        # sequence's, a loop) it waits for: every entry.
+                        + [x for x in needs or [] if x],
                         notes=entry.notes,
                         added_by=added_by,
                         why=why,
