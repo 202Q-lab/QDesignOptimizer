@@ -82,11 +82,17 @@ For a session that continues this work. Written 2026-12-01.
    - Ansys memory over many rebuilds (the notebooks restart AEDT per sweep point);
    - the chip's `mini_studies.py` no longer runs on current QDO
      (`hfss_wire_bond_size`, `mode_type`).
-4. **GUI**:
-   - Insert result (loop editor) adds at the end of the box;
-   - the loop editor's step, first round and when-converged are YAML boxes;
-   - "Edit for next rounds" shows files as text;
-   - whether the report's links jump inside the GUI's report view is unchecked.
+4. **GUI**: done (2026-12-01): Insert result goes in at the cursor
+   (`assets/insert_at_cursor.js`); the loop's step, first round and
+   when-converged are rows of fields (`app/loop_forms.py`; YAML shown only
+   for what the rows cannot hold); Edit for next rounds draws files as
+   forms with duplicate / switch off / remove; the report's links jump
+   inside the GUI's report view (`assets/report_links.js`); queued studies
+   and a loop's chain say their study type (`engine/job.py` `study_type`:
+   ANMod optimization -- `Words.optimization` -- parameter sweep, single
+   iteration; completed rows do not, `result.json` has no settings). Not there: adding
+   a new item to a file's list in Edit for next rounds (the study editor's
+   Add).
 5. **Not yet seen by the person in the browser**: the review fixes of `89b17d4`.
 6. An independent GUI review (a fresh agent clicking through) was proposed, not run.
 

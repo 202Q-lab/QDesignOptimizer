@@ -265,8 +265,9 @@ def test_a_loop_study_is_edited_for_the_next_rounds_in_the_gui(loop_bridge):
     assert "anticrossing" in entry["analysis"]
     drawn = str(layout.loop_entry_view(entry))
     assert "task.yaml" in drawn and "Save for next rounds" in drawn
-    data = _yaml.safe_load(entry["files"]["task.yaml"])
-    data["step"] = 0.5
+    # The file is a form, not its text.
+    assert "'type': 'leff'" in drawn and "Textarea" not in drawn
+    step = {"type": "leff", "file": "task.yaml", "path": '["step"]'}
     app = build_app(project=loop_bridge.project)
     save = _callback(app, "_loop_entry_save")
     token = _triggered('{"index":"L01::sweep","type":"lesave"}.n_clicks')
@@ -278,8 +279,12 @@ def test_a_loop_study_is_edited_for_the_next_rounds_in_the_gui(loop_bridge):
                 {"type": "leset", "name": "settings"},
                 {"type": "leset", "name": "analysis"},
             ],
-            [_yaml.safe_dump(data)],
+            [entry["files"]["task.yaml"]],
             [{"type": "lefile", "name": "task.yaml"}],
+            ["0.5"],
+            [step],
+            [],
+            [],
             0,
         )
     finally:
@@ -288,6 +293,9 @@ def test_a_loop_study_is_edited_for_the_next_rounds_in_the_gui(loop_bridge):
     assert "task.yaml" in msg["text"] and back == {"kind": "loop", "key": "L01"}
     (row,) = loop_bridge.snapshot()["loops"]
     assert row["chain"]["studies"][0]["edited"]
+    again = loop_bridge.loop_entry_view("L01::sweep")
+    assert _yaml.safe_load(again["files"]["task.yaml"])["step"] == 0.5
+    assert again["files"]["task.yaml"].startswith("# fake task")  # header kept
     # Unchanged: nothing is kept.
     again = loop_bridge.loop_entry_view("L01::sweep")
     assert (
@@ -556,3 +564,120 @@ def test_the_simulations_column_asks_the_backend_once_per_change(tmp_path):
     bridge.snapshot()
     assert len(calls) == 2
     qs._SIMULATIONS_SEEN.clear()  # pylint: disable=protected-access
+
+
+def test_an_untouched_entry_form_keeps_its_file_as_written():
+    text = "# a header\nvalue: 1.0\nitems: [a, b]\n"
+    assert Bridge.loop_entry_file("task.yaml", text, {'["value"]': "1.0"}) == text
+    changed = Bridge.loop_entry_file("task.yaml", text, {'["value"]': "2"})
+    assert changed.startswith("# a header") and "value: 2" in changed
+    with pytest.raises(GuiError, match="not a number"):
+        Bridge.loop_entry_file("task.yaml", text, {'["value"]': "x"})
+
+
+def test_an_entry_files_item_is_duplicated_and_switched_off_in_place(loop_bridge):
+    import yaml as _yaml
+
+    from .test_loops import _spec
+
+    loop_bridge.project.add_loop(_spec(max_rounds=1))
+    Runner(loop_bridge.project).run()
+    text = "targets:\n- {name: a, value: 1}\n- {name: b, value: 2}\n"
+    app = build_app(project=loop_bridge.project)
+    op = _callback(app, "_loop_entry_op")
+    ids = [{"type": "lefile", "name": "t.yaml"}]
+    field = {"type": "leff", "file": "t.yaml", "path": '["targets", 0, "value"]'}
+    token = _triggered(
+        '{"file":"t.yaml","op":"duplicate","path":"[\\"targets\\", 0]",'
+        '"type":"lefop"}.n_clicks'
+    )
+    try:
+        texts, panes, msg = op([1], [text], ids, ["5"], [field])
+    finally:
+        context_value.reset(token)
+    assert msg["ok"], msg
+    data = _yaml.safe_load(texts[0])
+    # The form's edit is kept, and the item is copied with it.
+    assert [t["value"] for t in data["targets"]] == [5, 5, 2]
+    assert "lefop" in str(panes[0])
+    token = _triggered(
+        '{"file":"t.yaml","op":"toggle","path":"[\\"targets\\", 2]",'
+        '"type":"lefop"}.n_clicks'
+    )
+    try:
+        texts, _, _ = op([1], texts, ids, [], [])
+    finally:
+        context_value.reset(token)
+    assert _yaml.safe_load(texts[0])["targets"][2]["active"] is False
+
+
+def test_a_loop_block_is_typed_added_to_and_removed_from_as_rows(bridge):
+    app = build_app(project=bridge.project)
+    typed = _callback(app, "_loop_rows_typed")
+    add = _callback(app, "_loop_rows_add")
+
+    def row_ids(block, fields, n):
+        return [
+            {"type": "lrow", "block": block, "field": f, "index": i}
+            for i in range(n)
+            for f in fields
+        ]
+
+    ids = row_ids("set", ("var", "value", "lo", "hi"), 1)
+    token = _triggered('{"block":"set","field":"value","index":0,"type":"lrow"}.value')
+    try:
+        out = typed(["B_value", "=v['B_value'] * 2", "50um", "200um"], ids, "", "", "")
+    finally:
+        context_value.reset(token)
+    assert (
+        out[0] == "B_value:\n  value: =v['B_value'] * 2\n  range:\n  - 50um\n  - 200um"
+    )
+    assert out[1] is no_update and out[2] is no_update  # other blocks untouched
+    assert out[3] == ""
+    token = _triggered('{"block":"first","type":"lrowadd"}.n_clicks')
+    try:
+        out = add([1], [], [], [], [{"label": "sweep", "value": "sweep"}], "", "", "")
+    finally:
+        context_value.reset(token)
+    first_rows = out[1]
+    assert out[0] is no_update and len(first_rows) == 1
+    assert "'field': 'study'" in str(first_rows) and "sweep" in str(first_rows)
+    token = _triggered('{"block":"set","index":0,"type":"lrowdel"}.n_clicks')
+    try:
+        out = add(
+            [0],
+            [1],
+            ["B_value", "=1", "", ""],
+            ids,
+            [],
+            "B_value:\n  value: '=1'",
+            "",
+            "",
+        )
+    finally:
+        context_value.reset(token)
+    assert out[0] == [] and out[3] == ""
+
+
+def test_a_study_says_its_type(loop_bridge):
+    from qdesignoptimizer.sequencer.engine.backend import Words
+    from qdesignoptimizer.sequencer.engine.job import study_type
+
+    from .test_loops import _spec
+
+    assert study_type({"sweep": {"A_value": [1, 2]}}) == "Parameter sweep"
+    assert study_type({"iterations": 1}) == "Single iteration"
+    assert study_type({"iterations": 4}, simulation_only=True) == "Single iteration"
+    assert study_type({"iterations": 4}) == "Optimization"
+    qdo = Words(optimization="ANMod optimization")
+    assert study_type({}, words=qdo) == "ANMod optimization"
+    # The loop's sweep study says so in its chain, and in the queue.
+    loop_bridge.project.add_loop(_spec())
+    snap = loop_bridge.snapshot()
+    (sweep,) = snap["loops"][0]["chain"]["studies"][:1]
+    assert sweep["study_type"] == "Parameter sweep"
+    assert "sweep · Parameter sweep (until)" in str(
+        layout.loop_chain_line(snap["loops"][0]["chain"])
+    )
+    assert snap["rows"][0]["study_type"] == "Parameter sweep"
+    assert "qs-tag-type" in str(layout.queue_table(snap, None))

@@ -119,6 +119,7 @@ WORDS = Words(
     subject="subsystem",
     store="design variables",
     live="solve",
+    optimization="ANMod optimization",
 )
 
 SEQUENCE_DIR = "study_sequences"

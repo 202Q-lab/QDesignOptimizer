@@ -48,6 +48,7 @@ from ..engine.job import (
     numbers,
     parse_completed,
     parse_job,
+    study_type,
 )
 from ..engine.lease import (
     LEASE_FILE,
@@ -625,6 +626,9 @@ class Bridge:
                     "notes": job.notes,
                     "added_by": job.added_by,
                     "simulation_only": job.simulation_only,
+                    "study_type": study_type(
+                        job.settings, job.simulation_only, project.words
+                    ),
                     "loop": _loop_tag(job.loop),
                     "loop_id": str((job.loop or {}).get("id") or ""),
                     "loop_held": _loop_held(project, job),
@@ -684,6 +688,9 @@ class Bridge:
                         "notes": job.notes,
                         "added_by": job.added_by,
                         "simulation_only": job.simulation_only,
+                        "study_type": study_type(
+                            job.settings, job.simulation_only, project.words
+                        ),
                         "loop": _loop_tag(job.loop),
                         "loop_id": str((job.loop or {}).get("id") or ""),
                         "loop_held": _loop_held(project, job),
@@ -961,6 +968,7 @@ class Bridge:
             "settings": _settings_flow(entry.get("settings")),
             "analysis": _settings_flow(entry.get("analysis")),
             "files": files,
+            "forms": {name: entry_data(name, text) for name, text in files.items()},
             "source": source,
             "queued": queued,
             "edited": name in (state.get("edited") or {}),
@@ -999,6 +1007,29 @@ class Bridge:
         except (lp.LoopError, QueueError) as exc:
             raise GuiError(str(exc)) from exc
         return "; ".join(said) or "nothing changed"
+
+    @staticmethod
+    def loop_entry_file(
+        name: str,
+        text: str,
+        edits: dict | None = None,
+        path: list | None = None,
+        op: str = "",
+    ) -> str:
+        """A file of a loop's study in Edit for next rounds with its
+        form's edits written in, and an item duplicated, switched or
+        removed (``op`` at ``path``); its text as it was when that
+        changes nothing."""
+        try:
+            before = _parse(name, text or "")
+            data = forms.apply(before, edits or {})
+            if op:
+                data = forms.operate(data, tuple(path or ()), op)
+        except forms.FormError as exc:
+            raise GuiError(f"{name}: {exc}") from exc
+        except (ValueError, yaml.YAMLError) as exc:
+            raise GuiError(f"{name} does not read: {exc}") from exc
+        return text if data == before else _render(name, data, text)
 
     def _keep_entry_edit(self, selected: dict, tab: str) -> None:
         """A loop study open in Edit for next rounds holds its lease (the
@@ -2585,6 +2616,16 @@ def _parse(name: str, text: str):
     return yaml.safe_load(text) if text.strip() else {}
 
 
+def entry_data(name: str, text: str) -> Any:
+    """A file of a loop's study as its form shows it, or None when it
+    does not read as data a form can show (it is then shown as text)."""
+    try:
+        data = _parse(name, text or "")
+    except (ValueError, yaml.YAMLError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def _render(name: str, data, old: str | None) -> str:
     """A study file's text from its data, keeping its comment header."""
     if name.endswith(".json"):
@@ -3071,6 +3112,11 @@ def _loop_chain(project, state: dict) -> dict[str, Any]:
             {
                 "name": entry["name"],
                 "task": entry["task"],
+                "study_type": study_type(
+                    shown.get("settings"),
+                    bool(shown.get("simulation_only")),
+                    project.words,
+                ),
                 "until": entry["name"] == until,
                 "in_step": k > at,
                 "state": where,

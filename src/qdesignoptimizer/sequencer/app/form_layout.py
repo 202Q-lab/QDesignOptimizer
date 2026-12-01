@@ -7,6 +7,8 @@ Ids, for the callbacks:
   duplicate / toggle / remove one list item;
 * ``{"type": "fo", "file": <name>, "key": <value name>, "part":
   "set"|"value"}`` -- an override row of an optional file;
+* ``{"type": "leff", ...}`` / ``{"type": "lefop", ...}`` -- the same
+  for a file of a loop's study in Edit for next rounds (``entry_form``);
 * ``{"type": "file-save", "name": <name>}`` -- the file's Save button;
 * ``{"type": "fadd", "file": <name>, "path": <forms.key>}`` and its
   ``{"type": "fadd-choice", ...}`` -- add a new item (a capacitance
@@ -25,6 +27,10 @@ from dash import dcc, html
 from . import forms
 
 _ON = "on"
+#: The id types of a study file's fields and of its list items' buttons.
+_IDS = ("ff", "fop")
+#: The same in Edit for next rounds (its own callbacks).
+ENTRY_IDS = ("leff", "lefop")
 
 
 def file_form(spec: dict, editable: bool) -> list:
@@ -88,6 +94,12 @@ def file_form(spec: dict, editable: bool) -> list:
             )
         )
     return out
+
+
+def entry_form(name: str, data: Any) -> Any:
+    """A file of a loop's study in Edit for next rounds: its form, items
+    duplicated, switched off or removed in place (ids ``ENTRY_IDS``)."""
+    return _section(forms.build(data, name), name, True, ids=ENTRY_IDS)
 
 
 def form_values(spec: dict, editable: bool = True) -> dict:
@@ -267,8 +279,8 @@ def _hover(item: forms.Field) -> str:
     return f"{known} ({item.kind})" if known else item.kind
 
 
-def _field(item: forms.Field, name: str, editable: bool) -> Any:
-    ident = {"type": "ff", "file": name, "path": forms.key(item.path)}
+def _field(item: forms.Field, name: str, editable: bool, ids=_IDS) -> Any:
+    ident = {"type": ids[0], "file": name, "path": forms.key(item.path)}
     if item.kind == "bool":
         control: dcc.Checklist | dcc.Input = dcc.Checklist(
             id=ident,
@@ -300,10 +312,12 @@ def _section(
     addable=None,
     skip=frozenset(),
     picked=frozenset(),
+    ids=_IDS,
 ):
     """A form's section, drawn. ``skip``: paths of sections not drawn
     (another study's); ``picked``: keys of fields set by clicking, put
-    in a closed "as text" fold."""
+    in a closed "as text" fold; ``ids``: the id types of its fields and
+    its items' buttons."""
     addable = addable or {}
     body: list[Any] = []
     if section.item and editable:
@@ -312,7 +326,7 @@ def _section(
         def op(action, text, title):
             return html.Button(
                 text,
-                id={"type": "fop", "file": name, "path": path, "op": action},
+                id={"type": ids[1], "file": name, "path": path, "op": action},
                 className="qs-btn qs-btn-small",
                 title=title,
                 n_clicks=0,
@@ -346,14 +360,14 @@ def _section(
                     ),
                     html.Div(
                         className="qs-sec-body",
-                        children=[_field(f, name, editable) for f in clicked],
+                        children=[_field(f, name, editable, ids) for f in clicked],
                     ),
                 ],
             )
         )
-    body += [_field(f, name, editable) for f in section.fields if f not in clicked]
+    body += [_field(f, name, editable, ids) for f in section.fields if f not in clicked]
     body += [
-        _section(c, name, editable, depth + 1, addable, skip, picked)
+        _section(c, name, editable, depth + 1, addable, skip, picked, ids)
         for c in section.children
         if c.path not in skip
     ]

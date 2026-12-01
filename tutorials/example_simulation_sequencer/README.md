@@ -592,9 +592,7 @@ and agents alike: `python -m qdesignoptimizer.sequencer guide`.
   sweep with an analysis, a goal worked out from it, and a loop that
   tunes Q1's readout kappa (two rounds, a few minutes).
 - Loops have run in Ansys only on that small Q3D case; the Purcell
-  filter loop (eigenmode sweeps, hours a round) has not run yet. In the
-  loop editor, Insert result adds the text at the end of the step: move
-  it where it belongs.
+  filter loop (eigenmode sweeps, hours a round) has not run yet.
 
 ## Open questions
 

@@ -11,7 +11,7 @@ import yaml
 from dash import dash_table, dcc, html
 
 from ..engine.report import FLOW_TEXT
-from . import form_layout, forms, theme
+from . import form_layout, forms, loop_forms, theme
 
 #: The project picker's last entry: opens the connected folders.
 CONNECT = "__connect__"
@@ -767,6 +767,7 @@ def queue_table(snap: dict, selected: dict | None) -> Any:
                             row,
                             _campaign_tag(row.get("campaign")),
                             _by_tag(row),
+                            _type_tag(row),
                             _measure_tag(row),
                             _loop_study_tag(row),
                             _editing_tag(row),
@@ -870,6 +871,7 @@ def held_table(snap: dict, selected: dict | None) -> Any:
                             row,
                             _campaign_tag(row.get("campaign")),
                             _by_tag(row),
+                            _type_tag(row),
                             _measure_tag(row),
                             _loop_study_tag(row),
                             _editing_tag(row),
@@ -1041,6 +1043,34 @@ def section_titles(snap: dict) -> tuple:
             jump.append(" \u00b7 ")
         jump.append(html.A(title, href=f"#{target}"))
     return (*titles, jump)
+
+
+#: What each study type means, on hover of its tag.
+STUDY_TYPE_HOVER = {
+    "Parameter sweep": "one solve per value of its sweep setting, one "
+    "iteration each; nothing is written back (an analysis may fit the points)",
+    "Single iteration": "one solve; nothing is stepped (iterations: 1, or "
+    "simulation only)",
+}
+
+
+def _type_tag(row: dict) -> list:
+    """A study's type: the project's optimization, a parameter sweep or
+    a single iteration (``engine/job.py`` ``study_type``)."""
+    kind = row.get("study_type")
+    if not kind:
+        return []
+    return [
+        html.Span(
+            kind,
+            className="qs-tag qs-tag-type",
+            title=STUDY_TYPE_HOVER.get(
+                kind,
+                "steps its design variables towards the targets, an iteration "
+                "a solve (its iterations, else the project's)",
+            ),
+        )
+    ]
 
 
 def _measure_tag(row: dict) -> list:
@@ -3810,6 +3840,126 @@ def loop_from_form(form: dict) -> dict[str, Any]:
     }
 
 
+#: Hover of the loop form's Insert result.
+INSERT_HOVER = (
+    "what the studies declare, with units: put in at the cursor of the "
+    "expression box last clicked (step, first round or when converged); "
+    "with none, at the end of the step's last value"
+)
+
+#: A loop row's fields: (placeholder, width; "" stretches).
+_LOOP_FIELDS = {
+    "var": ("design variable", "150px"),
+    "value": ("", ""),
+    "lo": ("low", "80px"),
+    "hi": ("high", "80px"),
+    "study": ("study", "130px"),
+    "key": ("key (settings)", "120px"),
+}
+_LOOP_VALUE_HINT = {
+    "set": "=v['B_value'] * p['g'] / r['sweep']['g']",
+    "finally": "=r['sweep']['Lc'] + p['delta'] / r['sweep']['slope']",
+    "first": "{sweep: {A_value: [8167um, 8187um]}}",
+}
+
+
+def loop_rows(block: str, rows: list[dict], names: list[str]) -> list:
+    """A loop block's rows: one design variable (for ``first``, one
+    study's key) a row, each with its Remove."""
+    out = []
+    for n, item in enumerate(rows):
+        cells: list[Any] = []
+        for name in loop_forms.FIELDS[block]:
+            ident = {"type": "lrow", "block": block, "field": name, "index": n}
+            value = item.get(name, "")
+            hint, width = _LOOP_FIELDS[name]
+            style = {"width": width} if width else {"flex": "1", "minWidth": "200px"}
+            if name == "study":
+                cells.append(
+                    html.Div(
+                        dcc.Dropdown(
+                            id=ident,
+                            options=sorted({*names, *([value] if value else [])}),
+                            value=value or None,
+                            placeholder=hint,
+                            clearable=False,
+                        ),
+                        style=style,
+                    )
+                )
+                continue
+            expr = name == "value"
+            cells.append(
+                dcc.Input(
+                    id=ident,
+                    value=value,
+                    type="text",
+                    placeholder=_LOOP_VALUE_HINT[block] if expr else hint,
+                    className="qs-input" + (" qs-mono qs-expr" if expr else ""),
+                    style=style,
+                )
+            )
+        cells.append(
+            html.Button(
+                "\u2715",
+                id={"type": "lrowdel", "block": block, "index": n},
+                className="qs-btn qs-btn-small",
+                title="remove this row",
+                n_clicks=0,
+            )
+        )
+        out.append(html.Div(cells, className="qs-bar", style={"flexWrap": "nowrap"}))
+    return out
+
+
+def loop_block(block: str, text: str, names: list[str]) -> Any:
+    """A loop block (``set``, ``first``, ``finally``) as rows of fields.
+    Its YAML is kept in a hidden box (``seq`` id ``loop_<block>``, what
+    the editor saves), shown instead when the rows cannot hold it."""
+    rows = loop_forms.rows(block, text or "")
+    fallback = rows is None
+    return html.Div(
+        [
+            html.Div(
+                id={"type": "lrows", "block": block},
+                children=[] if fallback else loop_rows(block, rows, names),
+            ),
+            html.Div(
+                className="qs-bar",
+                style={"display": "none"} if fallback else {},
+                children=[
+                    html.Button(
+                        "+ key" if block == "first" else "+ design variable",
+                        id={"type": "lrowadd", "block": block},
+                        className="qs-btn qs-btn-small",
+                        n_clicks=0,
+                    ),
+                ],
+            ),
+            html.Div(
+                (
+                    "Written in a form the fields cannot show: edit it as YAML."
+                    if fallback
+                    else ""
+                ),
+                id={"type": "lrowsnote", "block": block},
+                className="qs-small qs-muted",
+            ),
+            dcc.Textarea(
+                id={"type": "seq", "name": f"loop_{block}"},
+                value=text or "",
+                className="qs-input qs-expr",
+                style={
+                    "height": "70px",
+                    "fontFamily": "monospace",
+                    "width": "100%",
+                    **({} if fallback else {"display": "none"}),
+                },
+            ),
+        ]
+    )
+
+
 def loop_form(view: dict) -> Any:
     """Repeat as a loop: until which output, the step, how many rounds,
     round 1's values and what is set once converged; checked as typed."""
@@ -3821,15 +3971,6 @@ def loop_form(view: dict) -> Any:
             className="qs-frow",
             title=hint,
             children=[html.Label(label), child],
-        )
-
-    def area(name, placeholder, height="70px"):
-        return dcc.Textarea(
-            id={"type": "seq", "name": name},
-            value=values[name],
-            placeholder=placeholder,
-            className="qs-input",
-            style={"height": height, "fontFamily": "monospace", "width": "100%"},
         )
 
     return html.Details(
@@ -3870,12 +4011,9 @@ def loop_form(view: dict) -> Any:
             ),
             row(
                 "step (set:)",
-                area(
-                    "loop_set",
-                    "B_value: {value: \"=v['B_value'] * p['g'] / r['sweep']['g']\", "
-                    "range: [50um, 200um]}",
-                ),
-                "design variables worked out from the round, each clamped to its range",
+                loop_block("set", values["loop_set"], names),
+                "design variables worked out from the round, each clamped to "
+                "its range [low, high]",
             ),
             html.Div(
                 className="qs-bar",
@@ -3884,11 +4022,10 @@ def loop_form(view: dict) -> Any:
                         dcc.Dropdown(
                             id="loop-insert",
                             options=[],
-                            placeholder="Insert result into the step ...",
+                            placeholder="Insert result at the cursor ...",
                         ),
                         style={"minWidth": "280px"},
-                        title="what the studies declare, with units: added at the "
-                        "end of the step",
+                        title=INSERT_HOVER,
                     ),
                 ],
             ),
@@ -3928,19 +4065,13 @@ def loop_form(view: dict) -> Any:
             ),
             row(
                 "first round",
-                area(
-                    "loop_first",
-                    "sweep: {settings: {sweep: {A_value: [8167um, 8187um, ...]}}}",
-                ),
-                "round 1's keys for an entry, where its expressions read a run "
+                loop_block("first", values["loop_first"], names),
+                "round 1's keys for a study, where its expressions read a run "
                 "that does not exist yet",
             ),
             row(
                 "when converged",
-                area(
-                    "loop_finally",
-                    "A_value: {value: \"=r['sweep']['Lc'] + p['delta'] / r['sweep']['slope']\"}",
-                ),
+                loop_block("finally", values["loop_finally"], names),
                 "design variables set once, when the loop has converged",
             ),
             html.Div(id="loop-check", className="qs-small"),
@@ -4017,6 +4148,7 @@ def loop_chain_line(chain: dict) -> Any:
         hover = "\n".join(f"{k}: {v}" for k, v in (s.get("settings") or {}).items())
         label = (
             s["name"]
+            + (f" · {s['study_type']}" if s.get("study_type") else "")
             + (" (until)" if s.get("until") else "")
             + (" *" if s.get("edited") else "")
         )
@@ -4047,6 +4179,12 @@ def loop_chain_table(chain: dict, editable: bool = False) -> Any:
                     html.Td(
                         [
                             html.B(s["name"]),
+                            html.Br(),
+                            html.Span(
+                                s.get("study_type", ""),
+                                className="qs-small",
+                                title=STUDY_TYPE_HOVER.get(s.get("study_type"), ""),
+                            ),
                             html.Br(),
                             html.Span(s["task"], className="qs-small qs-muted"),
                         ]
@@ -4213,6 +4351,27 @@ def loop_chain_table(chain: dict, editable: bool = False) -> Any:
     )
 
 
+def loop_entry_pane(name: str, form_data: Any, text: str) -> Any:
+    """One file in Edit for next rounds: its form, or, for one that does
+    not read as data, its text."""
+    if form_data is not None:
+        return form_layout.entry_form(name, form_data)
+    return html.Div(
+        [
+            html.B(name),
+            html.Div(
+                "Not read as data a form can show: edit it as text.",
+                className="qs-small qs-muted",
+            ),
+            dcc.Textarea(
+                id={"type": "leraw", "name": name},
+                value=text,
+                style={"width": "100%", "height": "220px", "fontFamily": "monospace"},
+            ),
+        ]
+    )
+
+
 def loop_entry_view(data: dict) -> Any:
     """A loop's study, edited for the next rounds: its settings, analysis
     and files, filled in from where they come from now."""
@@ -4251,20 +4410,19 @@ def loop_entry_view(data: dict) -> Any:
             ],
         )
 
+    forms_of = data.get("forms") or {}
     files = [
         html.Div(
-            [
-                html.B(name, style={"display": "block", "marginTop": "6px"}),
-                dcc.Textarea(
-                    id={"type": "lefile", "name": name},
-                    value=text,
-                    style={
-                        "width": "100%",
-                        "height": "220px",
-                        "fontFamily": "monospace",
-                    },
+            style={"marginTop": "6px"},
+            children=[
+                # The file's text as last drawn; its form's edits are
+                # written into it when saved (or when an item is changed).
+                dcc.Store(id={"type": "lefile", "name": name}, data=text),
+                html.Div(
+                    id={"type": "lefpane", "name": name},
+                    children=loop_entry_pane(name, forms_of.get(name), text),
                 ),
-            ]
+            ],
         )
         for name, text in sorted((data.get("files") or {}).items())
     ]

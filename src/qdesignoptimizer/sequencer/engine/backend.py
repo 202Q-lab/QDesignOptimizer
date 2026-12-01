@@ -31,6 +31,9 @@ class Words:
     subject: str = "subject"
     store: str = "store"
     live: str = "live"
+    #: What a study that steps its values towards targets is called
+    #: (``engine/job.py`` ``study_type``).
+    optimization: str = "Optimization"
 
 
 @dataclass(frozen=True)

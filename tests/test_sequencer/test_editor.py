@@ -520,3 +520,34 @@ def test_the_editor_checks_a_loop_as_it_is_typed(tmp_path):
     assert any("not in um" in x for x in bad["problems"])
     bad = bridge.loop_check(_loop_form(until_output="RO1_RF1_delta"))
     assert any("no tolerance" in x for x in bad["problems"])
+
+
+def test_a_loops_blocks_read_into_rows_and_back_unchanged(tmp_path):
+    from qdesignoptimizer.sequencer.app import loop_forms
+    from qdesignoptimizer.sequencer.app.queue_state import _loop_fields
+
+    bridge = _loop_bridge(tmp_path)
+    bridge.save_sequence(
+        "tune_g",
+        _loop_form(**{"finally": "A_value: {value: \"=r['sweep']['Lc'] + 1*um\"}"}),
+        overwrite=False,
+    )
+    fields = bridge.sequence_view("tune_g")["loop"]
+    for block in ("set", "first", "finally"):
+        rows = loop_forms.rows(block, fields[block])
+        assert rows, block
+        assert loop_forms.text(block, rows) == (fields[block], [])
+    (step,) = loop_forms.rows("set", fields["set"])
+    assert step["var"] == "B_value" and step["lo"] == "50um"
+    (first,) = loop_forms.rows("first", fields["first"])
+    assert first["study"] == "sweep" and first["key"] == "settings"
+    assert first["value"].startswith("{sweep: {A_value: [8167um")
+    # Drawn as rows; the YAML kept, hidden, for saving.
+    drawn = str(layout.loop_form(bridge.sequence_view("tune_g")))
+    assert "'type': 'lrow'" in drawn and "'display': 'none'" in drawn
+    # What the rows cannot hold is shown as YAML.
+    assert loop_forms.rows("set", "B_value: 3") is None
+    assert loop_forms.rows("finally", "A: {value: 1, range: [0, 2]}") is None
+    assert _loop_fields({})["set"] == ""
+    text, problems = loop_forms.text("set", [{"var": "", "value": "=1"}])
+    assert text == "" and problems == ["row 1: name the design variable"]

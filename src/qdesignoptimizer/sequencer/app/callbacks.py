@@ -10,8 +10,57 @@ from dash import ALL, Dash, Input, Output, State, ctx, dcc, html, no_update
 from dash.exceptions import PreventUpdate
 
 from ..engine.job import numbers
-from . import form_layout, forms, layout
-from .queue_state import HOLD_MARK, Bridge, GuiError
+from . import form_layout, forms, layout, loop_forms
+from .queue_state import HOLD_MARK, Bridge, GuiError, entry_data
+
+#: The loop blocks drawn as rows (``loop_forms``), in the editor's order.
+LOOP_BLOCKS = ("set", "first", "finally")
+
+
+def _loop_rows_from(values, ids) -> dict[str, list[dict]]:
+    """Each loop block's rows from its fields on the page."""
+    rows: dict[str, dict[int, dict]] = {b: {} for b in LOOP_BLOCKS}
+    for i, v in zip(ids or [], values or []):
+        rows[i["block"]].setdefault(i["index"], {})[i["field"]] = v or ""
+    return {b: [r[n] for n in sorted(r)] for b, r in rows.items()}
+
+
+def _loop_blocks(rows: dict, texts, only: str) -> tuple:
+    """Block ``only``'s YAML (no_update when it is as it was) and its
+    note; no_update for the other blocks (one shown as YAML is left
+    alone)."""
+    out, notes = [], []
+    for block, before in zip(LOOP_BLOCKS, texts):
+        if block != only:
+            out.append(no_update)
+            notes.append(no_update)
+            continue
+        text, problems = loop_forms.text(block, rows[block])
+        out.append(no_update if text == (before or "") else text)
+        notes.append("; ".join(problems))
+    return (*out, *notes)
+
+
+def _entry_texts(texts, text_ids, ff, ff_ids, raws, raw_ids) -> dict[str, str]:
+    """Edit for next rounds: each file's text with its form's edits
+    written in (or as typed, for one shown as text).
+
+    Raises:
+        GuiError: For an edit that cannot go into its file.
+    """
+    edits: dict[str, dict] = {}
+    for i, v in zip(ff_ids or [], ff or []):
+        edits.setdefault(i["file"], {})[i["path"]] = v
+    raw = {i["name"]: v or "" for i, v in zip(raw_ids or [], raws or [])}
+    out = {}
+    for i, text in zip(text_ids or [], texts or []):
+        name = i["name"]
+        out[name] = (
+            raw[name]
+            if name in raw
+            else Bridge.loop_entry_file(name, text or "", edits.get(name))
+        )
+    return out
 
 
 def trig_type(trig) -> str:
@@ -127,20 +176,27 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         Input({"type": "lesave", "index": ALL}, "n_clicks"),
         State({"type": "leset", "name": ALL}, "value"),
         State({"type": "leset", "name": ALL}, "id"),
-        State({"type": "lefile", "name": ALL}, "value"),
+        State({"type": "lefile", "name": ALL}, "data"),
         State({"type": "lefile", "name": ALL}, "id"),
+        State({"type": "leff", "file": ALL, "path": ALL}, "value"),
+        State({"type": "leff", "file": ALL, "path": ALL}, "id"),
+        State({"type": "leraw", "name": ALL}, "value"),
+        State({"type": "leraw", "name": ALL}, "id"),
         State("rev", "data"),
         prevent_initial_call=True,
     )
-    def _loop_entry_save(_clicks, sets, set_ids, texts, text_ids, rev):
+    def _loop_entry_save(
+        _clicks, sets, set_ids, texts, text_ids, ff, ff_ids, raws, raw_ids, rev
+    ):
         """Edit for next rounds: a loop study's settings, analysis and
-        files kept for every later study of it; back to the loop."""
+        files (their forms' edits written in) kept for every later study
+        of it; back to the loop."""
         if not _clicked():
             raise PreventUpdate
         key = ctx.triggered_id["index"]
         fields = {i["name"]: v for i, v in zip(set_ids or [], sets or [])}
-        files = {i["name"]: v or "" for i, v in zip(text_ids or [], texts or [])}
         try:
+            files = _entry_texts(texts, text_ids, ff, ff_ids, raws, raw_ids)
             text = bridge.loop_entry_save(
                 key, fields.get("settings") or "", fields.get("analysis") or "", files
             )
@@ -150,6 +206,50 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
             (rev or 0) + 1,
             _msg(text),
             {"kind": "loop", "key": key.rpartition("::")[0]},
+        )
+
+    @app.callback(
+        Output({"type": "lefile", "name": ALL}, "data"),
+        Output({"type": "lefpane", "name": ALL}, "children"),
+        Output("message", "data", allow_duplicate=True),
+        Input({"type": "lefop", "file": ALL, "path": ALL, "op": ALL}, "n_clicks"),
+        State({"type": "lefile", "name": ALL}, "data"),
+        State({"type": "lefile", "name": ALL}, "id"),
+        State({"type": "leff", "file": ALL, "path": ALL}, "value"),
+        State({"type": "leff", "file": ALL, "path": ALL}, "id"),
+        prevent_initial_call=True,
+    )
+    def _loop_entry_op(_clicks, texts, text_ids, ff, ff_ids):
+        """Edit for next rounds: an item of a file (an opt target, a
+        capacitance study) duplicated, switched on or off, or removed;
+        the file's other edits kept. Saved with Save for next rounds."""
+        if not _clicked():
+            raise PreventUpdate
+        trig = ctx.triggered_id
+        name = trig["file"]
+        names = [i["name"] for i in text_ids or []]
+        edits = {
+            i["path"]: v for i, v in zip(ff_ids or [], ff or []) if i["file"] == name
+        }
+        try:
+            text = bridge.loop_entry_file(
+                name,
+                dict(zip(names, texts or []))[name],
+                edits,
+                forms.unkey(trig["path"]),
+                trig["op"],
+            )
+        except GuiError as exc:
+            keep = [no_update] * len(names)
+            return keep, keep, _msg(str(exc), False)
+        data = entry_data(name, text)
+        return (
+            [text if n == name else no_update for n in names],
+            [
+                layout.loop_entry_pane(n, data, text) if n == name else no_update
+                for n in names
+            ],
+            _msg(f"{name}: changed here; Save for next rounds keeps it"),
         )
 
     @app.callback(
@@ -1839,21 +1939,89 @@ def register_editor_callbacks(app, bridge) -> None:
             )
         except GuiError as exc:
             result = {"problems": [str(exc)]}
-        return layout.loop_check_view(result), result.get("insert") or [], names
+        # A loop that does not parse (an expression being typed) lists no
+        # results: Insert result keeps what it listed.
+        insert = result.get("insert") or (no_update if result.get("problems") else [])
+        return layout.loop_check_view(result), insert, names
+
+    # Insert result: at the cursor of the expression box last clicked
+    # (assets/insert_at_cursor.js), then the picker is cleared.
+    app.clientside_callback(
+        "function (picked) { return window.qsInsertAtCursor(picked); }",
+        Output("loop-insert", "value"),
+        Input("loop-insert", "value"),
+        prevent_initial_call=True,
+    )
 
     @app.callback(
         Output({"type": "seq", "name": "loop_set"}, "value"),
-        Output("loop-insert", "value"),
-        Input("loop-insert", "value"),
+        Output({"type": "seq", "name": "loop_first"}, "value"),
+        Output({"type": "seq", "name": "loop_finally"}, "value"),
+        Output({"type": "lrowsnote", "block": "set"}, "children"),
+        Output({"type": "lrowsnote", "block": "first"}, "children"),
+        Output({"type": "lrowsnote", "block": "finally"}, "children"),
+        Input({"type": "lrow", "block": ALL, "field": ALL, "index": ALL}, "value"),
+        State({"type": "lrow", "block": ALL, "field": ALL, "index": ALL}, "id"),
         State({"type": "seq", "name": "loop_set"}, "value"),
+        State({"type": "seq", "name": "loop_first"}, "value"),
+        State({"type": "seq", "name": "loop_finally"}, "value"),
         prevent_initial_call=True,
     )
-    def _loop_insert(picked, text):
-        """Insert result: the picked ``r['entry']['output']`` at the end
-        of the step."""
-        if not picked:
+    def _loop_rows_typed(values, ids, *texts):
+        """A loop's step, first round or when-converged rows, typed: the
+        YAML the editor saves, and what in them cannot be read."""
+        trig = ctx.triggered_id
+        if not isinstance(trig, dict):
             raise PreventUpdate
-        return (text or "") + picked, None
+        return _loop_blocks(_loop_rows_from(values, ids), texts, trig["block"])
+
+    @app.callback(
+        Output({"type": "lrows", "block": "set"}, "children"),
+        Output({"type": "lrows", "block": "first"}, "children"),
+        Output({"type": "lrows", "block": "finally"}, "children"),
+        Output({"type": "seq", "name": "loop_set"}, "value", allow_duplicate=True),
+        Output({"type": "seq", "name": "loop_first"}, "value", allow_duplicate=True),
+        Output({"type": "seq", "name": "loop_finally"}, "value", allow_duplicate=True),
+        Output({"type": "lrowsnote", "block": "set"}, "children", allow_duplicate=True),
+        Output(
+            {"type": "lrowsnote", "block": "first"}, "children", allow_duplicate=True
+        ),
+        Output(
+            {"type": "lrowsnote", "block": "finally"},
+            "children",
+            allow_duplicate=True,
+        ),
+        Input({"type": "lrowadd", "block": ALL}, "n_clicks"),
+        Input({"type": "lrowdel", "block": ALL, "index": ALL}, "n_clicks"),
+        State({"type": "lrow", "block": ALL, "field": ALL, "index": ALL}, "value"),
+        State({"type": "lrow", "block": ALL, "field": ALL, "index": ALL}, "id"),
+        State({"type": "seq", "name": "loop_until_after"}, "options"),
+        State({"type": "seq", "name": "loop_set"}, "value"),
+        State({"type": "seq", "name": "loop_first"}, "value"),
+        State({"type": "seq", "name": "loop_finally"}, "value"),
+        prevent_initial_call=True,
+    )
+    def _loop_rows_add(_adds, _dels, values, ids, names, *texts):
+        """Add a row to a loop block, or remove one."""
+        if not _clicked():
+            raise PreventUpdate
+        trig = ctx.triggered_id
+        rows = _loop_rows_from(values, ids)
+        block = trig["block"]
+        if trig["type"] == "lrowadd":
+            rows[block].append({f: "" for f in loop_forms.FIELDS[block]})
+        else:
+            rows[block].pop(trig["index"])
+        names = [o if isinstance(o, str) else o.get("value") for o in names or []]
+        drawn = [
+            (
+                layout.loop_rows(b, rows[b], [n for n in names if n])
+                if b == block
+                else no_update
+            )
+            for b in LOOP_BLOCKS
+        ]
+        return (*drawn, *_loop_blocks(rows, texts, block))
 
     @app.callback(
         Output("seq-rows-view", "children"),

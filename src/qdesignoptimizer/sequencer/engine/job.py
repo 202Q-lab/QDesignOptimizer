@@ -169,6 +169,29 @@ class Job:
         return out
 
 
+#: A study's type besides the backend's optimization (``study_type``).
+PARAMETER_SWEEP = "Parameter sweep"
+SINGLE_ITERATION = "Single iteration"
+
+
+def study_type(
+    settings: dict | None, simulation_only: bool = False, words: Words = Words()
+) -> str:
+    """What a study does: a parameter sweep (it has a ``sweep`` setting:
+    one solve per value, nothing written back), a single iteration
+    (``iterations: 1``, or simulation only: nothing is stepped), else
+    the backend's optimization (``words.optimization``: steps its design
+    variables towards the targets, the project's iterations when none
+    are given)."""
+    settings = settings or {}
+    if settings.get("sweep"):
+        return PARAMETER_SWEEP
+    iterations = settings.get("iterations")
+    if simulation_only or str(iterations).strip() == "1":
+        return SINGLE_ITERATION
+    return words.optimization
+
+
 def parse_job(raw: Any, words: Words = Words(), folder_id: str = "") -> Job:
     """Parse a ``job.yaml`` mapping.
 
