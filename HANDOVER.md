@@ -1,0 +1,97 @@
+# Handover: the simulation sequencer (PR #56)
+
+For a session that continues this work. Written 2026-12-01.
+
+## Where things are
+
+- **PR**: 202Q-lab/QDesignOptimizer#56, branch `claude/simulation-framework-b9c89e`
+  (66 commits on `main`), pushed up to `89b17d4`. CI has never been looked at:
+  the person checks it; do not log in to GitHub for it.
+- **Worktree**: `C:\Users\marer\code\QDesignOptimizer\.claude\worktrees\simulation-framework-b9c89e`
+- **Code**: `src/qdesignoptimizer/sequencer/`
+  - `engine/`: queue, runner and worker, sequences, loops (`loop.py`), sweeps,
+    analyses, `r` expressions and units, campaigns, reports (`report.py`, PDF),
+    pre-figures drawn ahead (`prefigures.py`), CLI (`cli.py`).
+  - `backends/`: `qdo.py` (QDO projects: MiniStudy templates, opt targets,
+    write-back), `fake.py` (tests and demo; a toy anticrossing with `toy`,
+    `noise`).
+  - `app/`: the Dash GUI (`layout.py`, `callbacks.py`, `queue_state.py` is the
+    bridge to the engine, `forms.py` / `form_layout.py` the file forms).
+- **Docs**:
+  - `src/qdesignoptimizer/sequencer/AGENT_GUIDE.md`, printed by `python -m qdesignoptimizer.sequencer guide`:
+    how an agent works the queue, including "A project for a new chip".
+  - `tutorials/example_simulation_sequencer/README.md`: for people; also the online docs page.
+  - `src/qdesignoptimizer/sequencer/PLAN_sweeps_and_loops.md`: the design. Steps 0-4 are built; step 5 (the
+    Purcell loop run on a real chip) is not.
+  - The skill `.claude/skills/purcell-filter-via-g-from-anticrossing/SKILL.md`.
+- **Examples**: `tutorials/example_simulation_sequencer/` --
+  - `coupled_transmon_chip/` (QDO, needs Ansys; `study_sequences/tune_Q1_kappa_loop.yaml`
+    is the loop the Ansys test runs);
+  - `demo/chip_qdo/` (QDO on a dummy solver, no Ansys;
+    `study_sequences/tune_R1_kappa_loop.yaml`).
+
+## Environments and commands
+
+- Tests and the GUI: `C:\Users\marer\AppData\Local\anaconda3\envs\qdo-ci\python.exe`.
+  It has Dash but not the PBC chips' packages (`quantum_metal_contrib`).
+- Ansys and chip code: `...\envs\qdesignenv-new\python.exe`. It has no Dash.
+  For a GUI on a real chip, run the GUI in qdo-ci with
+  `QDO_WORKER_PYTHON=<qdesignenv-new python>`: the worker runs the chip's code there.
+- Tests (from the worktree, bash):
+  `PYTHONPATH=src QDO_PDF_BROWSER=none <qdo-ci python> -m pytest tests -p no:faulthandler -q`
+  -- 838 pass, about 7-11 min. Ansys tests: `QDO_ANSYS=1`, `-m ansys`, in
+  qdesignenv-new (about 3 min each). Run Ansys tests only when the person agrees.
+- pre-commit: `...\envs\qdo-ci\Scripts\pre-commit.exe run` (black reformats;
+  stage and run again).
+- The tests set `QDO_DRAW_AHEAD=0` (conftest) so no background drawing starts.
+
+## The person's rules (keep them)
+
+- Commit or push only when asked; never touch CI.
+- Never start, kill or close Ansys (AEDT) processes. Never run the queue
+  (`run`) or Ansys solves without the person's OK.
+- Their own GUI runs on port 8051: do not kill it.
+- Never commit `.claude/launch.json`, `main_xyline.txt`, `PR_DESCRIPTION.md`
+  (local files in the worktree).
+- They work over Remote Control: send files with SendUserFile, and end each
+  turn with one question and its choices. They prefer short answers.
+- Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+
+## Scratch projects (not in git; in this session's scratchpad)
+
+`C:\Users\marer\AppData\Local\Temp\claude\95028c2289959093\62d719b0-2f5d-4d53-ae14-c9b7aa267ba0\scratchpad\`
+- `pbc11/`: a copy of PBC V10's design as a stand-in "PBC11" (`design_v11/`)
+  and a sequencer project for it set up by a fresh agent from the docs
+  (`project/`, store in `seqhome/`). 7 studies queued, nothing solved;
+  pre-figures drawn. Its `B1.ro_rf` still takes the bare-frequency targets
+  (needs `only_in`). GUI: launch config `pbc11` (port 8097).
+- `pbc_v10/project`: the hand-made V10 project from the Purcell tune-up
+  (72 completed Ansys runs; its report was generated).
+- `qdo_loop/`, `loop_demo/`: demo copies with loops run on the dummy and fake solvers.
+- Launch configs for all of these are in the worktree's `.claude/launch.json`.
+
+## Open items
+
+1. **The full Purcell loop on a real chip** (plan step 5): never run.
+2. **PBC11, to finish**: add `only_in` to keep the bare-frequency targets out of
+   `B<b>.ro_rf`; sequences for branches 2-4, qubits 2-4 and the ATS; then one
+   simulation-only study per kind with the person.
+3. **QDO-side gaps** found by the PBC11 trial:
+   - no S11 (scattering) kappa study;
+   - no automatic check that solved modes get the right names;
+   - Ansys memory over many rebuilds (the notebooks restart AEDT per sweep point);
+   - the chip's `mini_studies.py` no longer runs on current QDO
+     (`hfss_wire_bond_size`, `mode_type`).
+4. **GUI**:
+   - Insert result (loop editor) adds at the end of the box;
+   - the loop editor's step, first round and when-converged are YAML boxes;
+   - "Edit for next rounds" shows files as text;
+   - whether the report's links jump inside the GUI's report view is unchecked.
+5. **Not yet seen by the person in the browser**: the review fixes of `89b17d4`.
+6. An independent GUI review (a fresh agent clicking through) was proposed, not run.
+
+## How to pick up
+
+Read this file, `AGENT_GUIDE.md` and the plan's status line; `git log
+--oneline -15` for what changed last. Ask the person what to do next; do
+not start long Ansys work unasked.
