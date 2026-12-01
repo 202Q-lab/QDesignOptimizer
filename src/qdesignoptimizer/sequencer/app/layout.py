@@ -418,6 +418,12 @@ def _editor_area() -> Any:
                     ),
                 ],
             ),
+            # The lower part: what is open, under a divider and a title
+            # saying what it is and whether it is viewed or edited.
+            html.Div(
+                id="details-title",
+                style={"display": "none"},
+            ),
             html.Div(id="details-problems"),
             # Only redrawn when something is picked: the first study after
             # a start takes seconds (the worker imports the backend), and
@@ -1265,6 +1271,7 @@ def details(data: dict | None, words: dict, editing: bool = False) -> Any:
                 data.get("settings_keys") or (),
                 data.get("campaigns"),
                 disabled=not editable,
+                variables=data.get("sweep_variables") or {},
             )
         )
     else:
@@ -1533,7 +1540,9 @@ def _help(name: str) -> str:
     )
 
 
-def _job_form(job: dict, keys=(), campaigns=None, disabled: bool = False) -> Any:
+def _job_form(
+    job: dict, keys=(), campaigns=None, disabled: bool = False, variables=None
+) -> Any:
     def field(label, child, name=""):
         return html.Div(
             className="qs-field",
@@ -1543,25 +1552,31 @@ def _job_form(job: dict, keys=(), campaigns=None, disabled: bool = False) -> Any
 
     settings = job.get("settings") or {}
     rows = [
-        html.Div(
-            className="qs-frow",
-            title=_help(name),
-            children=[
-                html.Label(name, style={"cursor": "help"}),
-                dcc.Input(
-                    id={"type": "jf", "name": f"setting:{name}"},
-                    value=_setting_text(settings.get(name)),
-                    placeholder=(
-                        "none: an ordinary study that tunes"
-                        if name == "sweep"
-                        else (
-                            "no limit" if name == "timeout_hours" else "project default"
-                        )
+        (
+            sweep_editor(settings.get("sweep"), variables or {}, disabled)
+            if name == "sweep"
+            else html.Div(
+                className="qs-frow",
+                title=_help(name),
+                children=[
+                    html.Label(name, style={"cursor": "help"}),
+                    dcc.Input(
+                        id={"type": "jf", "name": f"setting:{name}"},
+                        value=_setting_text(settings.get(name)),
+                        placeholder=(
+                            "none: an ordinary study that tunes"
+                            if name == "sweep"
+                            else (
+                                "no limit"
+                                if name == "timeout_hours"
+                                else "project default"
+                            )
+                        ),
+                        className="qs-input",
+                        disabled=disabled,
                     ),
-                    className="qs-input",
-                    disabled=disabled,
-                ),
-            ],
+                ],
+            )
         )
         for name in _setting_names(job, keys)
     ]
@@ -4321,3 +4336,333 @@ def _simulations_cell(row: dict) -> list:
     """What a study solves, one line each (``HFSS eigenmode · 15 passes``,
     ``Q3D: capacitance matrix``)."""
     return [html.Div(line) for line in row.get("simulations") or []]
+
+
+# -- the sweep editor ----------------------------------------------------------
+
+
+def sweep_rows_from(value: Any) -> list[dict]:
+    """A sweep setting as the editor's rows: ``{var, mode, values,
+    start, stop, points}`` -- ``range`` for ``=linspace(a, b, n)``, else
+    ``list`` (its values, or one expression, as written)."""
+    rows = []
+    for var, given in (value or {}).items() if isinstance(value, dict) else []:
+        row = {
+            "var": var,
+            "mode": "list",
+            "values": "",
+            "start": "",
+            "stop": "",
+            "points": "",
+        }
+        if isinstance(given, str):
+            found = re.fullmatch(r"\s*=\s*linspace\((.*)\)\s*", given)
+            parts = [x.strip() for x in found.group(1).split(",")] if found else []
+            if (
+                len(parts) == 3
+                and _plain_quantity(parts[0])
+                and _plain_quantity(parts[1])
+                and parts[2].isdigit()
+            ):
+                row.update(mode="range", start=parts[0], stop=parts[1], points=parts[2])
+            else:
+                row["values"] = given
+        elif isinstance(given, list):
+            row["values"] = ", ".join(str(x) for x in given)
+        else:
+            row["values"] = str(given)
+        rows.append(row)
+    return rows
+
+
+def _plain_quantity(text: str) -> bool:
+    """``8167um``, ``0.5``: a quantity, not an expression."""
+    from ..engine import units
+
+    try:
+        units.parse_quantity(text)
+    except units.UnitError:
+        return False
+    return True
+
+
+def sweep_compose(rows: list[dict], variables: dict) -> tuple[dict, list[str], str]:
+    """The editor's rows as a sweep setting: ``(sweep, problems,
+    summary)`` -- each value checked against its variable's unit, the
+    lists' lengths against each other."""
+    from ..engine import units
+
+    sweep: dict = {}
+    problems: list[str] = []
+    counts: dict[str, int | None] = {}
+    for n, row in enumerate(rows, 1):
+        var = (row.get("var") or "").strip()
+        if not var:
+            if any(
+                (row.get(k) or "").strip()
+                for k in ("values", "start", "stop", "points")
+            ):
+                problems.append(f"row {n}: pick the design variable")
+            continue
+        if variables and var not in variables:
+            problems.append(f"{var} is not a design variable of this study")
+        unit = None
+        try:
+            unit = (
+                units.parse_quantity(variables.get(var))[1]
+                if var in variables
+                else None
+            )
+        except units.UnitError:
+            unit = None
+
+        def check(text: str, what: str) -> None:
+            text = text.strip()
+            if not text or text.startswith("=") or unit is None:
+                return
+            try:
+                _, given = units.parse_quantity(text)
+            except units.UnitError as exc:
+                problems.append(f"{var}: {what} {text!r}: {exc}")
+                return
+            if not given.same_dimension(unit):
+                problems.append(
+                    f"{var}: {what} {text!r} is not in the unit of {variables[var]!r}"
+                    + (" (give it a unit)" if given.dimensionless else "")
+                )
+
+        if row.get("mode") == "range":
+            start, stop, points = (
+                (row.get(k) or "").strip() for k in ("start", "stop", "points")
+            )
+            check(start, "from")
+            check(stop, "to")
+            if not (start and stop and points):
+                problems.append(f"{var}: give from, to and points")
+                continue
+            if not points.isdigit() or int(points) < 1:
+                problems.append(f"{var}: points must be a whole number")
+                continue
+            sweep[var] = f"=linspace({start}, {stop}, {int(points)})"
+            counts[var] = int(points)
+        else:
+            text = (row.get("values") or "").strip()
+            if not text:
+                problems.append(f"{var}: give its values")
+                continue
+            if text.startswith("="):
+                sweep[var] = text  # one expression: its points when it runs
+                counts[var] = None
+                continue
+            items = [x.strip() for x in text.strip("[]").split(",") if x.strip()]
+            for item in items:
+                check(item, "value")
+            sweep[var] = items
+            counts[var] = len(items)
+    known = {c for c in counts.values() if c is not None}
+    if len(known) > 1:
+        problems.append(
+            "the lists are stepped together, so they need one length: "
+            + ", ".join(f"{k} {c}" for k, c in counts.items() if c is not None)
+        )
+    if not sweep:
+        summary = "none: an ordinary study that tunes"
+    elif known:
+        summary = f"{known.pop()} points" + (
+            f", {len(sweep)} variables stepped together" if len(sweep) > 1 else ""
+        )
+    else:
+        summary = "points worked out when it runs"
+    return sweep, problems, summary
+
+
+def _sweep_row(n: int, row: dict, options: list, disabled: bool) -> Any:
+    def box(field, value, placeholder, width):
+        return dcc.Input(
+            id={"type": "sw", "field": field, "index": n},
+            value=value,
+            placeholder=placeholder,
+            disabled=disabled,
+            debounce=True,
+            className="qs-input",
+            style={"width": width},
+        )
+
+    ranged = row.get("mode") == "range"
+    return html.Div(
+        className="qs-bar",
+        style={"flexWrap": "wrap", "gap": "4px"},
+        children=[
+            html.Div(
+                dcc.Dropdown(
+                    id={"type": "sw", "field": "var", "index": n},
+                    options=options,
+                    value=row.get("var") or None,
+                    placeholder="design variable to sweep",
+                    disabled=disabled,
+                ),
+                style={"minWidth": "300px", "flex": "2"},
+            ),
+            dcc.RadioItems(
+                id={"type": "sw", "field": "mode", "index": n},
+                options=[
+                    {"label": " values", "value": "list", "disabled": disabled},
+                    {
+                        "label": " from / to / points",
+                        "value": "range",
+                        "disabled": disabled,
+                    },
+                ],
+                value="range" if ranged else "list",
+                inline=True,
+                inputStyle={"marginLeft": "8px"},
+            ),
+            html.Div(
+                box(
+                    "values",
+                    row.get("values", ""),
+                    "8167um, 8187um, 8207um (or =linspace(...))",
+                    "100%",
+                ),
+                style={
+                    "flex": "3",
+                    "minWidth": "220px",
+                    "display": "none" if ranged else "block",
+                },
+            ),
+            html.Div(
+                [
+                    box("start", row.get("start", ""), "from: 8167um", "110px"),
+                    box("stop", row.get("stop", ""), "to: 8277um", "110px"),
+                    box("points", row.get("points", ""), "points: 8", "80px"),
+                ],
+                style={"display": "flex" if ranged else "none", "gap": "4px"},
+            ),
+            *(
+                []
+                if disabled
+                else [
+                    html.Button(
+                        "\u2715",
+                        id={"type": "swdel", "index": n},
+                        className="qs-icon",
+                        title="take this variable out of the sweep",
+                        n_clicks=0,
+                    )
+                ]
+            ),
+        ],
+    )
+
+
+def sweep_rows(rows: list[dict], variables: dict, disabled: bool) -> list:
+    options = [
+        {"label": f"{k}  (now {v})", "value": k}
+        for k, v in sorted((variables or {}).items())
+    ]
+    return [_sweep_row(n, row, options, disabled) for n, row in enumerate(rows)]
+
+
+def sweep_editor(value: Any, variables: dict, disabled: bool) -> Any:
+    """The sweep setting as an editor: a row per swept design variable
+    (picked from the study's own, its current value shown), its values or
+    from/to/points; checked as typed. What it writes is the ``sweep``
+    setting (kept in the hidden field the form saves)."""
+    rows = sweep_rows_from(value)
+    sweep, problems, summary = sweep_compose(rows, variables)
+    return html.Div(
+        className="qs-field",
+        title=_help("sweep"),
+        children=[
+            html.Label("sweep", style={"cursor": "help"}),
+            dcc.Store(id="sw-vars", data=variables or {}),
+            html.Div(id="sw-rows", children=sweep_rows(rows, variables, disabled)),
+            *(
+                []
+                if disabled
+                else [
+                    html.Button(
+                        "+ variable to sweep",
+                        id="sw-add",
+                        className="qs-btn qs-btn-small",
+                        n_clicks=0,
+                        title="sweep a design variable; several are stepped "
+                        "together (point i takes entry i of each)",
+                    )
+                ]
+            ),
+            html.Div(id="sw-check", children=sweep_check_view(problems, summary)),
+            dcc.Input(
+                id={"type": "jf", "name": "setting:sweep"},
+                value=_setting_text(value),
+                style={"display": "none"},
+            ),
+        ],
+    )
+
+
+def sweep_check_view(problems: list[str], summary: str) -> Any:
+    if problems:
+        return html.Ul(
+            [html.Li(x) for x in problems],
+            className="qs-small",
+            style={"color": "#b71c1c", "margin": "2px 0"},
+        )
+    return html.Div(summary, className="qs-small qs-muted")
+
+
+def details_title(selected: dict | None) -> tuple[Any, dict]:
+    """The editor pane's lower title: what is open (a study, a template,
+    a loop, a study sequence, a campaign, a report, a new study) and
+    whether it is viewed or edited -- and its style (hidden for nothing)."""
+    selected = selected or {}
+    kind, key = selected.get("kind") or "", str(selected.get("key") or "")
+    short = key.replace("@hold/", "")
+    if kind == "loopentry":
+        loop, _, name = key.rpartition("::")
+        text, mode = f"{name} of loop {loop}, for the next rounds", "Editing"
+    else:
+        what = {
+            "queue": ("study", short),
+            "hold": ("study on hold", short),
+            "completed": ("completed study", short),
+            "template": ("template", short),
+            "loop": ("loop", short),
+            "sequence": ("study sequence", short),
+            "new-sequence": ("new study sequence", ""),
+            "campaign": ("campaign", short.rpartition("::")[2]),
+            "new-campaign": ("new campaign", ""),
+            "report": ("report", ""),
+            "new-study": ("new study", ""),
+            "new-blank": ("new blank study", ""),
+            "new-from-template": ("new study from a template", ""),
+            "new-template": ("new template", ""),
+        }.get(kind)
+        if what is None:
+            return "", {"display": "none"}
+        text = f"{what[0]} {what[1]}".strip()
+        editing = bool(selected.get("edit")) or kind in (
+            "sequence",
+            "new-sequence",
+            "new-campaign",
+            "new-study",
+            "new-blank",
+            "new-from-template",
+            "new-template",
+        )
+        mode = "Editing" if editing else "Viewing"
+    colour = "#e65100" if mode == "Editing" else "#0d47a1"
+    return (
+        [
+            html.Span(f"{mode} ", style={"color": colour, "fontWeight": 700}),
+            html.Span(text, style={"fontWeight": 600}),
+        ],
+        {
+            "borderTop": "3px solid #cfd8dc",
+            "marginTop": "14px",
+            "paddingTop": "10px",
+            "marginBottom": "6px",
+            "fontSize": "15px",
+            "textTransform": "none",
+        },
+    )

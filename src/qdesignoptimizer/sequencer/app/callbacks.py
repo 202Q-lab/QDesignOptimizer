@@ -1754,6 +1754,59 @@ def register_editor_callbacks(app, bridge) -> None:
         )
 
     @app.callback(
+        Output("details-title", "children"),
+        Output("details-title", "style"),
+        Input("selected", "data"),
+    )
+    def _details_title(selected):
+        """What the editor pane's lower part shows, and viewed or edited."""
+        return layout.details_title(selected)
+
+    @app.callback(
+        Output("sw-rows", "children"),
+        Input("sw-add", "n_clicks"),
+        Input({"type": "swdel", "index": ALL}, "n_clicks"),
+        Input({"type": "sw", "field": "mode", "index": ALL}, "value"),
+        State({"type": "sw", "field": ALL, "index": ALL}, "value"),
+        State({"type": "sw", "field": ALL, "index": ALL}, "id"),
+        State("sw-vars", "data"),
+        prevent_initial_call=True,
+    )
+    def _sweep_rows(_add, _dels, _modes, values, ids, variables):
+        """A variable added to the sweep or taken out, or a row switched
+        between values and from/to/points: the rows drawn again."""
+        trig = ctx.triggered_id
+        if trig is None:
+            raise PreventUpdate
+        rows = _sweep_rows_from(values, ids)
+        if trig == "sw-add":
+            if not _clicked():
+                raise PreventUpdate
+            rows.append({"var": "", "mode": "list"})
+        elif isinstance(trig, dict) and trig.get("type") == "swdel":
+            if not _clicked():
+                raise PreventUpdate
+            rows.pop(trig["index"])
+        return layout.sweep_rows(rows, variables or {}, False)
+
+    @app.callback(
+        Output({"type": "jf", "name": "setting:sweep"}, "value"),
+        Output("sw-check", "children"),
+        Input({"type": "sw", "field": ALL, "index": ALL}, "value"),
+        State({"type": "sw", "field": ALL, "index": ALL}, "id"),
+        State("sw-vars", "data"),
+        prevent_initial_call=True,
+    )
+    def _sweep_compose(values, ids, variables):
+        """The sweep setting from the editor's rows, checked as typed."""
+        rows = _sweep_rows_from(values, ids)
+        sweep, problems, summary = layout.sweep_compose(rows, variables or {})
+        text = (
+            layout._setting_text(sweep) if sweep else ""
+        )  # pylint: disable=protected-access
+        return text, layout.sweep_check_view(problems, summary)
+
+    @app.callback(
         Output("loop-check", "children"),
         Output("loop-insert", "options"),
         Output({"type": "seq", "name": "loop_until_after"}, "options"),
@@ -1974,3 +2027,11 @@ def follow_selection(snap: dict, selected: dict | None):
     # Not found: taken but not started yet, or removed. Stay; the next
     # look that finds it moves the editor.
     return None
+
+
+def _sweep_rows_from(values, ids) -> list[dict]:
+    """The sweep editor's rows from its fields."""
+    rows: dict[int, dict] = {}
+    for value, i in zip(values or [], ids or []):
+        rows.setdefault(i["index"], {})[i["field"]] = value or ""
+    return [rows[n] for n in sorted(rows)]

@@ -398,3 +398,122 @@ def test_a_file_field_says_what_it_is_on_hover():
     )  # pylint: disable=protected-access
     odd = forms.Field(path=("x",), label="x", kind="text", value="")
     assert form_layout._hover(odd) == "text"  # pylint: disable=protected-access
+
+
+# -- the sweep editor ----------------------------------------------------------
+
+VARS = {"design_var_length_resonator_RF1": "8200 um", "design_var_coupl": "110 um"}
+
+
+def test_a_sweep_reads_into_rows_and_back():
+    value = {
+        "design_var_length_resonator_RF1": ["8167um", "8187um", "8207um"],
+        "design_var_coupl": "=linspace(100um, 120um, 3)",
+    }
+    rows = layout.sweep_rows_from(value)
+    assert rows[0]["mode"] == "list" and rows[0]["values"] == "8167um, 8187um, 8207um"
+    assert rows[1]["mode"] == "range"
+    assert (rows[1]["start"], rows[1]["stop"], rows[1]["points"]) == (
+        "100um",
+        "120um",
+        "3",
+    )
+    sweep, problems, summary = layout.sweep_compose(rows, VARS)
+    assert sweep == value and problems == []
+    assert summary == "3 points, 2 variables stepped together"
+    # An expression too rich for from/to/points stays as written.
+    rows = layout.sweep_rows_from(
+        {"design_var_coupl": "=linspace(r['s']['Lc'] - 5*um, r['s']['Lc'], 4)"}
+    )
+    assert rows[0]["mode"] == "list" and rows[0]["values"].startswith("=linspace(r[")
+
+
+def test_the_sweep_editor_checks_as_typed():
+    def problems_of(rows):
+        return layout.sweep_compose(rows, VARS)[1]
+
+    assert layout.sweep_compose([], VARS)[2] == "none: an ordinary study that tunes"
+    assert any(
+        "not in the unit" in p
+        for p in problems_of(
+            [{"var": "design_var_coupl", "mode": "list", "values": "7GHz, 8GHz"}]
+        )
+    )
+    assert any(
+        "give it a unit" in p
+        for p in problems_of(
+            [{"var": "design_var_coupl", "mode": "list", "values": "100, 110"}]
+        )
+    )
+    assert any(
+        "need one length" in p
+        for p in problems_of(
+            [
+                {"var": "design_var_coupl", "mode": "list", "values": "100um, 110um"},
+                {
+                    "var": "design_var_length_resonator_RF1",
+                    "mode": "range",
+                    "start": "8100um",
+                    "stop": "8300um",
+                    "points": "3",
+                },
+            ]
+        )
+    )
+    assert any(
+        "not a design variable" in p
+        for p in problems_of([{"var": "nope", "mode": "list", "values": "1um"}])
+    )
+    assert any(
+        "pick the design variable" in p
+        for p in problems_of([{"var": "", "mode": "list", "values": "1um"}])
+    )
+
+
+def test_the_sweep_editor_callbacks_compose_the_setting(bridge):
+    app = build_app(project=bridge.project)
+    compose = _callback(app, "_sweep_compose")
+    ids = [
+        {"type": "sw", "field": f, "index": 0}
+        for f in ("var", "mode", "values", "start", "stop", "points")
+    ]
+    text, check = compose(
+        ["design_var_coupl", "range", "", "100um", "120um", "5"], ids, VARS
+    )
+    assert text == "{design_var_coupl: '=linspace(100um, 120um, 5)'}"
+    assert "5 points" in str(check)
+    rows = _callback(app, "_sweep_rows")
+    token = _triggered("sw-add.n_clicks")
+    try:
+        drawn = rows(
+            1, [], [], ["design_var_coupl", "list", "100um", "", "", ""], ids, VARS
+        )
+    finally:
+        context_value.reset(token)
+    assert len(drawn) == 2  # the row there, and the new one
+
+
+def test_the_editor_pane_says_what_is_open_and_how():
+    def text(selected):
+        children, style = layout.details_title(selected)
+        return "".join(c.children for c in children) if children else "", style
+
+    assert text({"kind": "queue", "key": "s004-x"})[0] == "Viewing study s004-x"
+    assert (
+        text({"kind": "queue", "key": "s004-x", "edit": True})[0]
+        == "Editing study s004-x"
+    )
+    assert text({"kind": "hold", "key": "@hold/x-1"})[0] == "Viewing study on hold x-1"
+    assert (
+        text({"kind": "template", "key": "B4.ro_kappa"})[0]
+        == "Viewing template B4.ro_kappa"
+    )
+    assert text({"kind": "loop", "key": "L01"})[0] == "Viewing loop L01"
+    assert text({"kind": "loopentry", "key": "L01::sweep"})[0] == (
+        "Editing sweep of loop L01, for the next rounds"
+    )
+    assert (
+        text({"kind": "sequence", "key": "tune_B1"})[0]
+        == "Editing study sequence tune_B1"
+    )
+    assert text(None) == ("", {"display": "none"})

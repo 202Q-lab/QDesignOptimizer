@@ -1334,6 +1334,11 @@ class Bridge:
             "has_inputs": (folder / INPUTS).is_dir(),
             "has_resolved": (folder / RESOLVED).is_dir(),
             "settings_keys": sorted(project.backend.settings_keys()),
+            "sweep_variables": (
+                _sweep_variables(project, folder, campaign)
+                if kind in ("queue", "hold")
+                else {}
+            ),
             "campaigns": _campaign_keys(project),
             "problems": (self._problems(key) if kind in ("queue", "hold") else []),
             "warnings": (project.warnings(local) if kind in ("queue", "hold") else []),
@@ -3129,3 +3134,19 @@ def _simulations(project, folder, job) -> list[str]:
         sizes = {len(v) for v in sweep.values() if isinstance(v, list)}
         found.append(f"× {sizes.pop()} points" if len(sizes) == 1 else "× each point")
     return found
+
+
+def _sweep_variables(project, folder: Path, campaign) -> dict[str, Any]:
+    """The design variables a study could sweep, with the values it
+    would run with now: its store's, its own file's on top."""
+    try:
+        values = dict(project.store_values(campaign or ""))
+    except Exception:  # noqa: BLE001 -- the editor offers none
+        return {}
+    own = getattr(project.backend, "values_file", None)
+    if own and (Path(folder) / own).is_file():
+        try:
+            values.update(json.loads((Path(folder) / own).read_text("utf-8")))
+        except (OSError, ValueError):
+            pass
+    return values
