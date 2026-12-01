@@ -25,6 +25,8 @@ from . import state as st
 log = logging.getLogger("qdesignoptimizer.sequencer.prefigures")
 
 CACHE = ".prefigures.json"
+#: ``QDO_DRAW_AHEAD=0``: no drawing ahead (the tests).
+OFF_ENV = "QDO_DRAW_AHEAD"
 #: The Python the background process runs in (as the worker's).
 PYTHON_ENV = "QDO_WORKER_PYTHON"
 
@@ -40,7 +42,8 @@ def signature(project, folder: Path, campaign: str | None) -> str:
     dot-files) and its store's design values."""
     digest = hashlib.sha256()
     for path in sorted(Path(folder).iterdir()):
-        if path.is_file() and not path.name.startswith("."):
+        # Not job.yaml: a note or a setting does not change the pictures.
+        if path.is_file() and not path.name.startswith(".") and path.name != "job.yaml":
             digest.update(path.name.encode())
             digest.update(path.read_bytes())
     try:
@@ -66,14 +69,22 @@ def load(project, folder: Path, campaign: str | None) -> list[dict] | None:
     return pictures if isinstance(pictures, list) else None
 
 
-def keep(project, folder: Path, campaign: str | None, pictures: list[dict]) -> None:
+def keep(
+    project,
+    folder: Path,
+    campaign: str | None,
+    pictures: list[dict],
+    drawn_from: str | None = None,
+) -> None:
     """Keep pictures just drawn (best effort: a study that started
-    meanwhile has moved, and then nothing is kept)."""
+    meanwhile has moved, and then nothing is kept). ``drawn_from``: the
+    signature taken BEFORE drawing -- an edit made while drawing then
+    does not match, and the pictures are drawn again when asked."""
     try:
         st.write_json(
             Path(folder) / CACHE,
             {
-                "signature": signature(project, folder, campaign),
+                "signature": drawn_from or signature(project, folder, campaign),
                 "pictures": _plain(pictures),
                 "drawn": st.now(),
             },
@@ -88,8 +99,9 @@ def make(project, folder: Path, campaign: str | None) -> list[dict]:
     Raises:
         Exception: Whatever drawing raised.
     """
+    drawn_from = signature(project, folder, campaign)
     pictures = list(project.backend.preview(folder, campaign=campaign) or [])
-    keep(project, folder, campaign, pictures)
+    keep(project, folder, campaign, pictures, drawn_from)
     return pictures
 
 
@@ -97,7 +109,7 @@ def start_background(project_ref: str, ids: list[str]) -> None:
     """Draw these queued studies' pictures in a process of their own
     (one for all of them, one after the other), so queueing never waits.
     Its output goes to ``out/logs/prefigures.log``."""
-    if not ids:
+    if not ids or os.environ.get(OFF_ENV) == "0":
         return
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     try:

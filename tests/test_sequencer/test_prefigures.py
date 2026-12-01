@@ -88,3 +88,43 @@ def test_the_command_draws_and_keeps_them(tmp_path, capsys, monkeypatch):
 def test_the_worker_python_can_be_another(monkeypatch):
     monkeypatch.setenv(pf.PYTHON_ENV, r"C:\envs\chip\python.exe")
     assert pf.python() == r"C:\envs\chip\python.exe"
+
+
+def test_pictures_drawn_while_the_study_changed_are_not_kept_as_current(tmp_path):
+    bridge, _ = _bridge(tmp_path)
+    project = bridge.project
+    job_id = project.add("A.calibrate")
+    folder = project.queue.folder(job_id)
+
+    def slow_preview(folder_, campaign=None):
+        # Edited while it is being drawn.
+        (folder / "task.yaml").write_text("value: 5.0\n", "utf-8")
+        return [dict(PICTURE)]
+
+    project.backend.preview = slow_preview
+    pf.make(project, folder, None)
+    assert pf.load(project, folder, None) is None  # drawn from the old files
+
+
+def test_a_note_does_not_throw_the_pictures_away(tmp_path):
+    bridge, _ = _bridge(tmp_path)
+    project = bridge.project
+    job_id = project.add("A.calibrate")
+    folder = project.queue.folder(job_id)
+    pf.make(project, folder, None)
+    job = (folder / "job.yaml").read_text("utf-8")
+    (folder / "job.yaml").write_text(job.replace("notes: ''", "notes: a note"), "utf-8")
+    assert pf.load(project, folder, None) == [PICTURE]
+
+
+def test_studies_queued_elsewhere_are_drawn_ahead_once(tmp_path, monkeypatch):
+    bridge, _ = _bridge(tmp_path)
+    started = []
+    monkeypatch.setattr(pf, "start_background", lambda ref, ids: started.append(ids))
+    first = bridge.project.add("A.calibrate")  # as an agent or a loop queues
+    bridge.snapshot()
+    bridge.snapshot()
+    assert started == [[first]]
+    second = bridge.project.add("B.measure")
+    bridge.snapshot()
+    assert started == [[first], [second]]

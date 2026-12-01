@@ -517,3 +517,42 @@ def test_the_editor_pane_says_what_is_open_and_how():
         == "Editing study sequence tune_B1"
     )
     assert text(None) == ("", {"display": "none"})
+
+
+def test_a_sweep_of_expressions_stays_a_list():
+    value = {"design_var_coupl": ["=r['s']['Lc'] - 5*um", "=min(r['s']['Lc'], 9*um)"]}
+    rows = layout.sweep_rows_from(value)
+    sweep, problems, summary = layout.sweep_compose(rows, VARS)
+    assert sweep == value and summary == "2 points"
+    assert layout.split_items("[1um, =min(a, b), 'x, y']") == [
+        "1um",
+        "=min(a, b)",
+        "'x, y'",
+    ]
+    # One expression typed (not a list): stays one expression.
+    one = [
+        {"var": "design_var_coupl", "mode": "list", "values": "=linspace(1um, 2um, 3)"}
+    ]
+    assert layout.sweep_compose(one, VARS)[0] == {
+        "design_var_coupl": "=linspace(1um, 2um, 3)"
+    }
+
+
+def test_the_simulations_column_asks_the_backend_once_per_change(tmp_path):
+    from qdesignoptimizer.sequencer.app import queue_state as qs
+
+    bridge = Bridge(project=make_project(tmp_path))
+    calls = []
+    bridge.project.backend.simulations_summary = lambda folder: calls.append(1) or [
+        "HFSS"
+    ]
+    job_id = bridge.project.add("A.calibrate")
+    for _ in range(3):
+        assert bridge.snapshot()["rows"][0]["simulations"] == ["HFSS"]
+    assert len(calls) == 1
+    (bridge.project.queue.folder(job_id) / "task.yaml").write_text(
+        "value: 3.0\n", "utf-8"
+    )
+    bridge.snapshot()
+    assert len(calls) == 2
+    qs._SIMULATIONS_SEEN.clear()  # pylint: disable=protected-access

@@ -851,6 +851,7 @@ class Bridge:
             },
             "catalog": catalog_rows,
             "loops": self.loops(),
+            **self._drawing_ahead(),
             "campaigns": self.campaigns(),
             "code": {"rev": self._code_rev, "note": self._code_note},
         }
@@ -2270,22 +2271,54 @@ class Bridge:
             kept = pf.load(project, folder, campaign or None)
             if kept is not None:
                 return kept
+        drawn_from = (
+            pf.signature(project, folder, campaign or None)
+            if kind in ("queue", "hold")
+            else None
+        )
         try:
             pictures = hook(folder, campaign=campaign or None)
         except Exception as exc:  # noqa: BLE001 -- shown to the user
             raise GuiError(f"cannot draw it: {type(exc).__name__}: {exc}") from exc
-        if kind in ("queue", "hold"):
-            pf.keep(project, folder, campaign or None, list(pictures or []))
+        if drawn_from is not None:
+            pf.keep(project, folder, campaign or None, list(pictures or []), drawn_from)
         return pictures
 
     def _draw_ahead(self, project, ids: list[str]) -> None:
         """Start drawing new studies' pre-figures in the background (a
-        backend that draws none: nothing)."""
+        backend that draws none: nothing); each study once."""
         from ..engine import prefigures as pf
 
+        asked = self.__dict__.setdefault("_drawn_ahead", set())
+        ids = [i for i in ids if (id(project), i) not in asked]
         if getattr(project.backend, "preview", None) is None or not ids:
             return
+        asked.update((id(project), i) for i in ids)
         pf.start_background(str(Path(project.out).parent), list(ids))
+
+    def _drawing_ahead(self) -> dict:
+        """Start drawing ahead what needs it; nothing to show (a dict to
+        merge into the snapshot, empty)."""
+        try:
+            self._draw_ahead_queued()
+        except Exception:  # noqa: BLE001 -- a convenience, never the page
+            pass
+        return {}
+
+    def _draw_ahead_queued(self) -> None:
+        """Every queued or held study without kept pictures (queued by an
+        agent, a loop, a requeue): drawn ahead too, once each."""
+        from ..engine import prefigures as pf
+
+        for project in self.workspace.projects.values():
+            missing = [
+                job_id
+                for queue in (project.queue, project.hold)
+                for job_id in queue.ids()
+                if not (queue.folder(job_id) / pf.CACHE).is_file()
+            ]
+            if missing:
+                self._draw_ahead(project, missing)
 
     def _queued_folder(self, key: str):
         """A queued or held study's project, folder and campaign."""
@@ -3118,17 +3151,29 @@ def _settings_short(settings: dict) -> str:
     return ", ".join(parts)
 
 
+#: ``{folder: (its files' signature, what it simulates)}``: the column
+#: asks the backend (a worker round trip) only when a study's files change.
+_SIMULATIONS_SEEN: dict[str, tuple] = {}
+
+
 def _simulations(project, folder, job) -> list[str]:
     """What a queued study simulates (its backend's
     ``simulations_summary``), a sweep's points counted; [] when the
-    backend does not say."""
+    backend does not say. Kept per folder until its files change: every
+    refresh of the queue asks, and the worker may be busy for long."""
     hook = getattr(project.backend, "simulations_summary", None)
     if hook is None:
         return []
-    try:
-        found = list(hook(folder) or [])
-    except Exception:  # noqa: BLE001 -- a column, not a check
-        return []
+    sig = _folder_scan(Path(folder))[0]
+    seen = _SIMULATIONS_SEEN.get(str(folder))
+    if seen is not None and seen[0] == sig:
+        found = list(seen[1])
+    else:
+        try:
+            found = list(hook(folder) or [])
+        except Exception:  # noqa: BLE001 -- a column, not a check
+            return []
+        _SIMULATIONS_SEEN[str(folder)] = (sig, list(found))
     sweep = (job.settings or {}).get("sweep")
     if found and isinstance(sweep, dict):
         sizes = {len(v) for v in sweep.values() if isinstance(v, list)}

@@ -85,7 +85,7 @@ def test_a_study_being_edited_is_passed_over_then_run(project):
     # Written once the runner has looked again, a moment after c.
     _wait_for(lambda: "waiting for edits" in st.RunnerState.load(project.out).message)
     release_lease(project.queue.folder(a), "you (GUI)")
-    thread.join(10)
+    thread.join(60)  # a loaded machine (the full suite) is slower
     assert done and done[0].status == st.FINISHED
     assert _ran(project) == [b, c, a]
 

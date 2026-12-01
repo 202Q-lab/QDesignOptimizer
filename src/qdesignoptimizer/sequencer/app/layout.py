@@ -4369,10 +4369,37 @@ def sweep_rows_from(value: Any) -> list[dict]:
                 row["values"] = given
         elif isinstance(given, list):
             row["values"] = ", ".join(str(x) for x in given)
+            row["is_list"] = True
         else:
             row["values"] = str(given)
         rows.append(row)
     return rows
+
+
+def split_items(text: str) -> list[str]:
+    """A typed list's items: split at commas outside brackets and quotes,
+    so ``=min(a, b)`` or ``=r['s']['Lc'] - 5*um`` stays one item; a list
+    in brackets is unwrapped first."""
+    text = text.strip()
+    if text.startswith("[") and text.endswith("]"):
+        text = text[1:-1]
+    items, depth, quote, current = [], 0, "", ""
+    for char in text:
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+        elif char == "," and depth == 0:
+            items.append(current.strip())
+            current = ""
+            continue
+        current += char
+    items.append(current.strip())
+    return [x for x in items if x]
 
 
 def _plain_quantity(text: str) -> bool:
@@ -4450,11 +4477,11 @@ def sweep_compose(rows: list[dict], variables: dict) -> tuple[dict, list[str], s
             if not text:
                 problems.append(f"{var}: give its values")
                 continue
-            if text.startswith("="):
-                sweep[var] = text  # one expression: its points when it runs
+            items = split_items(text)
+            if len(items) == 1 and items[0].startswith("=") and not row.get("is_list"):
+                sweep[var] = items[0]  # one expression: its points when it runs
                 counts[var] = None
                 continue
-            items = [x.strip() for x in text.strip("[]").split(",") if x.strip()]
             for item in items:
                 check(item, "value")
             sweep[var] = items
@@ -4537,6 +4564,11 @@ def _sweep_row(n: int, row: dict, options: list, disabled: bool) -> Any:
                     box("points", row.get("points", ""), "points: 8", "80px"),
                 ],
                 style={"display": "flex" if ranged else "none", "gap": "4px"},
+            ),
+            dcc.Input(
+                id={"type": "sw", "field": "is_list", "index": n},
+                value="1" if row.get("is_list") else "",
+                style={"display": "none"},
             ),
             *(
                 []

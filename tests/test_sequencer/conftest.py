@@ -24,3 +24,10 @@ def _own_user_home(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("QDO_DEMO_SOLVE_SECONDS", "0")
     # No browser opens to print a report as PDF (test_report_pdf does).
     monkeypatch.setenv("QDO_PDF_BROWSER", "none")
+
+
+@pytest.fixture(autouse=True)
+def _no_drawing_ahead(monkeypatch):
+    """The GUI draws queued studies' pre-figures in processes of their
+    own; the tests start none."""
+    monkeypatch.setenv("QDO_DRAW_AHEAD", "0")
