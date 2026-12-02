@@ -857,7 +857,6 @@ class DesignAnalysis:
             kappa = fit_result["fr"] * 1e9 / fit_result["Ql"]
             log.info("Scattering study for %s yields kappa = %s Hz", mode, kappa)
 
-        scattering_study.plot(title=f"Scattering study for {mode}")
         return kappa, Sij
 
     def optimize_target(
@@ -998,6 +997,13 @@ class DesignAnalysis:
                 save_figures=save_figures,
                 save_path=self.save_path,
             )
+
+        # After plot_progress, which closes all open figures
+        if simulate_eigenmodes:
+            for scattering_study in self.mini_study.scattering_parameters_studies:
+                scattering_study.plot(
+                    title=f"Scattering study for {scattering_study.component_of_interest}"
+                )
 
     def overwrite_parameters(self):
         """Overwirte the original design_variables.json file with new values."""

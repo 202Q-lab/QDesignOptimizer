@@ -136,7 +136,9 @@ class CapacitanceMatrixStudy:
         # back to qiskit_metal's default (wb_size=5), which draws oversized,
         # overlapping bonds on tightly spaced meanders.
         lom_analysis.sim.renderer.options["wb_size"] = self.hfss_wire_bond_size
-        lom_analysis.sim.renderer.options["wb_threshold"] = self.hfss_wire_bond_threshold
+        lom_analysis.sim.renderer.options["wb_threshold"] = (
+            self.hfss_wire_bond_threshold
+        )
         lom_analysis.sim.renderer.options["wb_offset"] = self.hfss_wire_bond_offset
 
         lom_analysis.sim.run(
@@ -171,6 +173,12 @@ class ModeDecayStudy(ABC, CapacitanceMatrixStudy):
             function. Defaults to an empty dict.
         percent_error (float, optional): Target simulation error. Defaults to 0.5.
         nbr_passes (int, optional): Maximum simulation passes. Defaults to 10.
+        hfss_wire_bond_size (int, optional): Size parameter for wire bonds, see
+            CapacitanceMatrixStudy. Defaults to 2.
+        hfss_wire_bond_offset (str, optional): Offset parameter for wire bonds (with unit).
+            Defaults to "0um".
+        hfss_wire_bond_threshold (str, optional): Threshold parameter for wire bonds (with unit).
+            Defaults to "300um".
 
     """
 
@@ -188,6 +196,9 @@ class ModeDecayStudy(ABC, CapacitanceMatrixStudy):
         render_qiskit_metal_kwargs: Optional[dict] = None,
         percent_error: float = 0.5,
         nbr_passes: int = 10,
+        hfss_wire_bond_size: int = 2,
+        hfss_wire_bond_offset: str = "0um",
+        hfss_wire_bond_threshold: str = "300um",
     ):
         super().__init__(
             qiskit_component_names=qiskit_component_names,
@@ -198,6 +209,9 @@ class ModeDecayStudy(ABC, CapacitanceMatrixStudy):
             render_qiskit_metal_kwargs=render_qiskit_metal_kwargs,
             percent_error=percent_error,
             nbr_passes=nbr_passes,
+            hfss_wire_bond_size=hfss_wire_bond_size,
+            hfss_wire_bond_offset=hfss_wire_bond_offset,
+            hfss_wire_bond_threshold=hfss_wire_bond_threshold,
         )
         self.mode = mode
         self.mode_freq_GHz = mode_freq_GHz
@@ -255,6 +269,12 @@ class ModeDecayIntoChargeLineStudy(ModeDecayStudy):
             function. Defaults to an empty dict.
         percent_error (float, optional): Target simulation error. Defaults to 0.5.
         nbr_passes (int, optional): Maximum simulation passes. Defaults to 10.
+        hfss_wire_bond_size (int, optional): Size parameter for wire bonds, see
+            CapacitanceMatrixStudy. Defaults to 2.
+        hfss_wire_bond_offset (str, optional): Offset parameter for wire bonds (with unit).
+            Defaults to "0um".
+        hfss_wire_bond_threshold (str, optional): Threshold parameter for wire bonds (with unit).
+            Defaults to "300um".
 
     Note:
         The calculation method differs between grounded and floating designs:
@@ -282,6 +302,9 @@ class ModeDecayIntoChargeLineStudy(ModeDecayStudy):
         render_qiskit_metal_kwargs: Optional[dict] = None,
         percent_error: float = 0.5,
         nbr_passes: int = 10,
+        hfss_wire_bond_size: int = 2,
+        hfss_wire_bond_offset: str = "0um",
+        hfss_wire_bond_threshold: str = "300um",
     ):
         super().__init__(
             mode=mode,
@@ -294,6 +317,9 @@ class ModeDecayIntoChargeLineStudy(ModeDecayStudy):
             render_qiskit_metal_kwargs=render_qiskit_metal_kwargs,
             percent_error=percent_error,
             nbr_passes=nbr_passes,
+            hfss_wire_bond_size=hfss_wire_bond_size,
+            hfss_wire_bond_offset=hfss_wire_bond_offset,
+            hfss_wire_bond_threshold=hfss_wire_bond_threshold,
         )
         self.mode_capacitance_name = mode_capacitance_name
         self.ground_plane_capacitance_name = ground_plane_capacitance_name
@@ -432,6 +458,12 @@ class ResonatorDecayIntoWaveguideStudy(ModeDecayStudy):
             function. Defaults to an empty dict.
         percent_error (float, optional): Target simulation error. Defaults to 0.5.
         nbr_passes (int, optional): Maximum simulation passes. Defaults to 10.
+        hfss_wire_bond_size (int, optional): Size parameter for wire bonds, see
+            CapacitanceMatrixStudy. Defaults to 2.
+        hfss_wire_bond_offset (str, optional): Offset parameter for wire bonds (with unit).
+            Defaults to "0um".
+        hfss_wire_bond_threshold (str, optional): Threshold parameter for wire bonds (with unit).
+            Defaults to "300um".
 
     Note:
         The calculation differs between quarter-wavelength and half-wavelength resonators:
@@ -459,6 +491,9 @@ class ResonatorDecayIntoWaveguideStudy(ModeDecayStudy):
         render_qiskit_metal_kwargs: Optional[dict] = None,
         percent_error: float = 0.5,
         nbr_passes: int = 10,
+        hfss_wire_bond_size: int = 2,
+        hfss_wire_bond_offset: str = "0um",
+        hfss_wire_bond_threshold: str = "300um",
     ):
         super().__init__(
             mode=mode,
@@ -471,6 +506,9 @@ class ResonatorDecayIntoWaveguideStudy(ModeDecayStudy):
             render_qiskit_metal_kwargs=render_qiskit_metal_kwargs,
             percent_error=percent_error,
             nbr_passes=nbr_passes,
+            hfss_wire_bond_size=hfss_wire_bond_size,
+            hfss_wire_bond_offset=hfss_wire_bond_offset,
+            hfss_wire_bond_threshold=hfss_wire_bond_threshold,
         )
         self.resonator_name = resonator_name
         self.waveguide_name = waveguide_name

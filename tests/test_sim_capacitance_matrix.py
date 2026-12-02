@@ -8,6 +8,7 @@ from qiskit_metal import Dict, config
 from qdesignoptimizer.sim_capacitance_matrix import (
     CapacitanceMatrixStudy,
     ModeDecayIntoChargeLineStudy,
+    ResonatorDecayIntoWaveguideStudy,
 )
 
 
@@ -185,6 +186,54 @@ class TestCapacitanceMatrixStudy:
                 assert result is sample_capacitance_matrix
             except Exception as e:
                 pytest.fail(f"Simulate with render test failed with exception: {e}")
+
+
+@pytest.mark.parametrize(
+    "study_class, kwargs",
+    [
+        (CapacitanceMatrixStudy, {}),
+        (
+            ModeDecayIntoChargeLineStudy,
+            {
+                "mode": "qubit_1",
+                "mode_freq_GHz": 5,
+                "mode_capacitance_name": "island_1",
+                "charge_line_capacitance_name": "charge_line",
+                "charge_line_impedance_Ohm": 50,
+            },
+        ),
+        (
+            ResonatorDecayIntoWaveguideStudy,
+            {
+                "mode": "resonator_1",
+                "mode_freq_GHz": 7,
+                "resonator_name": "island_1",
+                "waveguide_name": "charge_line",
+                "impedance_ohm": 50,
+                "resonator_type": "lambda_4",
+            },
+        ),
+    ],
+)
+def test_wire_bond_options_reach_the_renderer(
+    study_class, kwargs, mock_design, mock_lom_analysis
+):
+    study = study_class(
+        qiskit_component_names=["comp1"],
+        hfss_wire_bond_size=5,
+        hfss_wire_bond_offset="1um",
+        hfss_wire_bond_threshold="400um",
+        **kwargs,
+    )
+    with patch(
+        "qdesignoptimizer.sim_capacitance_matrix.LOManalysis",
+        return_value=mock_lom_analysis,
+    ):
+        study.simulate_capacitance_matrix(mock_design)
+    options = mock_lom_analysis.sim.renderer.options
+    assert options["wb_size"] == 5
+    assert options["wb_offset"] == "1um"
+    assert options["wb_threshold"] == "400um"
 
 
 class TestModeDecayIntoChargeLineStudy:

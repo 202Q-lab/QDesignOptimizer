@@ -9,7 +9,7 @@ All notable changes to this project will be documented in this file.
 - Scattering parameter studies, which extract the kappa of a resonator by fitting a driven-modal
   simulation (`ScatteringParametersStudy`, set through `MiniStudy.scattering_parameters_studies`)
 - `hfss_wire_bond_size`, `hfss_wire_bond_offset` and `hfss_wire_bond_threshold` options for
-  `CapacitanceMatrixStudy`
+  `CapacitanceMatrixStudy` and the decay studies based on it
 
 ### Changed
 - **The default wire bonds are smaller, which changes the simulated geometry.** The wire bond span
@@ -17,8 +17,8 @@ All notable changes to this project will be documented in this file.
   tightly folded meanders, which HFSS refuses to solve.
   - `MiniStudy` (eigenmode): the default `hfss_wire_bond_size` is 2 instead of 3. Set
     `hfss_wire_bond_size=3` to reproduce earlier results.
-  - `CapacitanceMatrixStudy`: the defaults are size 2 and threshold `"300um"` instead of size 5 and
-    `"400um"`. Set `hfss_wire_bond_size=5, hfss_wire_bond_threshold="400um"` to reproduce earlier
+  - `CapacitanceMatrixStudy` and the decay studies based on it: the defaults are size 2 and
+    threshold `"300um"` instead of size 5 and `"400um"`. Set `hfss_wire_bond_size=5, hfss_wire_bond_threshold="400um"` to reproduce earlier
     results.
 - The default `minimization_tol` is 1e-17 instead of 1e-12
 

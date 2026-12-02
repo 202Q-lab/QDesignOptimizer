@@ -147,6 +147,28 @@ class TestPlot:
         plt.close("all")
         assert labels == [expected, expected]
 
+    def test_does_not_block_or_pile_up_figures(self):
+        study = make_study()
+        freq = sweep()
+        study.Sij = s_parameters(freq, notch(freq))
+        with patch.object(plt, "show") as show:
+            study.plot(title="study")
+            study.plot(title="study")
+        n_figures = len(plt.get_fignums())
+        plt.close("all")
+        assert n_figures == 1
+        show.assert_called_with(block=False)
+
+
+def test_default_sweep_excludes_a_resonator_200_mhz_away():
+    study = ScatteringParametersStudy([], [], TWO_PORTS)
+    half = study.bandwidth / 2
+    freq = np.linspace(RESONATOR_FREQ - half, RESONATOR_FREQ + half, study.counts)
+    neighbour = notch(freq, fr=RESONATOR_FREQ + 0.2, kappa=5 * SCATTERING_KAPPA)
+    study.Sij = s_parameters(freq, notch(freq) * neighbour * delay(freq))
+    fit = study.fit_resonator(TWO_PORTS, RESONATOR_FREQ)
+    assert fit["fr"] * 1e9 / fit["Ql"] == pytest.approx(SCATTERING_KAPPA, rel=0.02)
+
 
 class TestSimulate:
     @pytest.fixture
@@ -173,6 +195,17 @@ class TestSimulate:
         renderer.modeler.mesh_length.assert_called_once_with(
             "fine_mesh", ["coupler"], MaxLength="2um", RefineInside=True
         )
+
+    def test_warns_about_air_bridges(self, renderer):
+        components = {
+            "plain": SimpleNamespace(),
+            "bridged": SimpleNamespace(get_air_bridge_coordinates=list),
+        }
+        design = SimpleNamespace(variables={}, components=components)
+        study = make_study(qiskit_component_names=list(components))
+        with patch("qdesignoptimizer.sim_scattering_parameters.log") as log:
+            study.simulate_scattering_parameters(design)
+        assert [call.args[1] for call in log.warning.call_args_list] == ["bridged"]
 
     def test_no_fine_mesh_by_default(self, renderer):
         make_study().simulate_scattering_parameters(SimpleNamespace(variables={}))
@@ -277,6 +310,13 @@ class TestWorkflow:
             analysis.system_optimized_params[param(RESONATOR, KAPPA)]
             == EIGENMODE_KAPPAS[RESONATOR]
         )
+
+    def test_figure_stays_open_after_plotting_the_progress(self, study):
+        analysis = make_design_analysis(make_mini_study(study))
+        analysis.plot_settings = {}
+        for _ in range(2):
+            analysis.optimize_target({}, {})
+            assert plt.get_figlabels() == [f"Scattering study for {RESONATOR}"]
 
     def test_skipped_without_new_eigenmode_results(self, study):
         mini_study = make_mini_study(study)

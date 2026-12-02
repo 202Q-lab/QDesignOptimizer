@@ -27,6 +27,9 @@ class ScatteringParametersStudy:
     ``component_of_interest`` and starts from the eigenmode mesh. The components, ports, open
     pins and wire-bond options should therefore match those of the MiniStudy.
 
+    Air bridges which a component defines through ``get_air_bridge_coordinates`` are only drawn
+    in the eigenmode simulation. A warning is logged if they are left out here.
+
     Args:
         qiskit_component_names (list): Names of Qiskit Metal components to include in the
             scattering simulation.
@@ -50,9 +53,9 @@ class ScatteringParametersStudy:
             points grew C:\\Temp to 35GB and filled the system disk.
         component_of_interest (Mode, optional): Mode whose kappa is extracted. Required when the
             study is part of a MiniStudy, and must then be one of its modes.
-        bandwidth (float, optional): Total bandwidth of the sweep in GHz. Defaults to 1GHz.
+        bandwidth (float, optional): Total bandwidth of the sweep in GHz. Defaults to 0.1GHz.
             Keep other resonances out of the sweep, since only one resonance is fitted and it
-            may be the wrong one.
+            may be the wrong one. The sweep should still be several times wider than kappa.
         passes (int, optional): Number of passes for the mesh optimization of the Driven Modal
             setup. Defaults to 10.
         hfss_wire_bond_size (int, optional): Size parameter for wire bonds. The span is
@@ -81,7 +84,7 @@ class ScatteringParametersStudy:
         render_qiskit_metal_kwargs: Optional[dict] = None,
         counts: int = 25000,
         component_of_interest: Optional[Mode] = None,
-        bandwidth: float = 1,
+        bandwidth: float = 0.1,
         passes: int = 10,
         hfss_wire_bond_size: int = 2,
         hfss_wire_bond_offset: str = "0um",
@@ -189,6 +192,11 @@ class ScatteringParametersStudy:
         scattering_analysis_renderer.options["wb_threshold"] = (
             self.hfss_wire_bond_threshold
         )
+        for name in self.qiskit_component_names:
+            if hasattr(design.components[name], "get_air_bridge_coordinates"):
+                log.warning(
+                    "The air bridges of %s are left out of the scattering study.", name
+                )
         scattering_analysis_renderer.clean_active_design()
         scattering_analysis_renderer.render_design(
             selection=self.qiskit_component_names,
@@ -288,19 +296,22 @@ class ScatteringParametersStudy:
         log.info("Scattering analysis %s", fit_result)
         return fit_result
 
-    def plot(self, title: str = "", Sij: Optional[List[str]] = None):
+    def plot(
+        self, title: str = "", Sij: Optional[List[str]] = None, block: bool = False
+    ):
         """Plot magnitude and phase of the simulated scattering parameters.
 
         Args:
-            title (str): Title of the figure.
+            title (str): Title of the figure. An open figure with the same title is replaced.
             Sij (List[str], optional): Scattering parameters to plot, e.g. ["S11", "S21"].
                 Defaults to S11 for one port and S21 for two ports.
+            block (bool): If True, block execution until the figure is closed.
         """
         if not Sij:
             Sij = ["S11"] if len(self.port_list) == 1 else ["S21"]
 
         frequencies = self.Sij[-1].index
-        fig, ax = plt.subplots(1, 2, figsize=(12, 6))
+        fig, ax = plt.subplots(1, 2, figsize=(12, 6), num=title or None, clear=True)
         for name in Sij:
             values = self.Sij[-1][name]
             ax[0].plot(frequencies, 20 * np.log10(np.abs(values)), label=name)
@@ -315,4 +326,4 @@ class ScatteringParametersStudy:
             axis.legend()
         fig.suptitle(title, fontsize=16)
         plt.tight_layout()
-        plt.show()
+        plt.show(block=block)
