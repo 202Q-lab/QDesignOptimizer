@@ -1455,6 +1455,7 @@ class Bridge:
             "settings_keys": sorted(project.backend.settings_keys()),
             "optimization": project.words.optimization,
             "check_names": sorted(project.backend.check_names()),
+            "checks_off": _checks_off(project, job.settings if job else {}),
             "sweep_variables": (
                 _sweep_variables(project, folder, campaign)
                 if kind in ("queue", "hold")
@@ -1973,14 +1974,14 @@ class Bridge:
         except Exception as exc:  # noqa: BLE001 -- shown to the user
             raise GuiError(f"not added: {exc}") from exc
 
-    def save_template_page(self, key: str, part: str, edited: dict) -> tuple[str, str]:
-        """Write a part edited on a template's page to the project's files
+    def save_template_page(self, key: str, edited: dict) -> tuple[str, str]:
+        """Write what was edited on a template's page to the project's files
         (the backend's ``save_template_page``). Returns what was written
         and the key of a study the template makes now."""
         try:
             project, local = self.workspace.locate_task(key)
             files, made = project.backend.save_template_page(
-                local, part, edited, keep=_waiting(project)
+                local, edited, keep=_waiting(project)
             )
         except Exception as exc:  # noqa: BLE001 -- shown to the user
             raise GuiError(f"not saved: {exc}") from exc
@@ -2401,6 +2402,7 @@ class Bridge:
             ],
             "campaigns": _campaign_keys(target),
             "check_names": sorted(target.backend.check_names()),
+            "checks_off": _checks_off(target, {}),
         }
 
     def save_sequence(
@@ -3234,6 +3236,18 @@ def _addable(project, name: str) -> dict:
     try:
         return {forms.key(p): c for p, c in (hook(name) or {}).items()}
     except Exception:  # noqa: BLE001 -- nothing can be added then
+        return {}
+
+
+def _checks_off(project, settings: dict) -> dict[str, str]:
+    """``{check: why}`` of those no study with these settings could pass
+    (``backend.checks_off``); {} for a backend that does not say."""
+    hook = getattr(project.backend, "checks_off", None)
+    if hook is None:
+        return {}
+    try:
+        return hook(settings)
+    except Exception:  # noqa: BLE001 -- the check itself says why
         return {}
 
 

@@ -28,8 +28,8 @@ def page() -> html.Div:
     (runner, queue, on hold, completed, log) of every connected project.
     Left, bottom: the project worked on (connected folders, the project
     picker, its templates and campaigns, each with + New). Right, the
-    full height: the study editor, where whatever is picked is inspected
-    (read only) or edited. The divider between left and right drags
+    full height: the editor, where whatever is picked is inspected (read
+    only) or edited. The dividers between them drag
     (assets/splitter.js).
     """
     return html.Div(
@@ -87,8 +87,18 @@ def page() -> html.Div:
                 className="qs-main",
                 children=[
                     html.Div(
+                        id="qs-left",
                         className="qs-left",
-                        children=[_queue_area(), _project_area()],
+                        children=[
+                            _queue_area(),
+                            html.Div(
+                                id="qs-splitter-rows",
+                                className="qs-splitter qs-splitter-rows",
+                                title="drag to give the queue or the projects "
+                                "more room",
+                            ),
+                            _project_area(),
+                        ],
                     ),
                     html.Div(
                         id="qs-splitter",
@@ -103,8 +113,24 @@ def page() -> html.Div:
     )
 
 
-def _area_head(title: str, tip: str) -> Any:
-    return html.Div(html.H2(title, className="qs-area-title"), title=tip)
+def _area_head(title: str, tip: str, what: str = "", child: Any = None) -> Any:
+    """An area's coloured first row, in view however far it is scrolled;
+    ``what``: said after the title; ``child``: at the row's right."""
+    return html.Div(
+        [
+            html.H2(
+                (
+                    [title, html.Span(f" {what}", className="qs-area-what")]
+                    if what
+                    else title
+                ),
+                className="qs-area-title",
+            ),
+            child,
+        ],
+        title=tip,
+        className="qs-area-head",
+    )
 
 
 def _queue_area() -> Any:
@@ -244,30 +270,17 @@ def _project_area() -> Any:
     return html.Div(
         className="qs-area",
         children=[
-            html.Div(
-                className="qs-navhead",
-                style={"borderBottom": "none", "margin": "0"},
-                children=[
-                    _area_head(
-                        "Projects",
-                        "one project at a time: its templates and campaigns",
-                    ),
-                    html.Div(
-                        className="qs-bar",
-                        style={"margin": "0"},
-                        children=[
-                            html.Button(
-                                "Reload templates",
-                                id="btn-reload",
-                                className="qs-btn qs-btn-small",
-                                title="read the templates, study sequences "
-                                "and adapter (sequencer.py and what it "
-                                "imports) of every project again: after "
-                                "editing them outside the GUI",
-                            ),
-                        ],
-                    ),
-                ],
+            _area_head(
+                "Projects",
+                "one project at a time: its templates and campaigns",
+                child=html.Button(
+                    "Reload templates",
+                    id="btn-reload",
+                    className="qs-btn qs-btn-small",
+                    title="read the templates, study sequences and adapter "
+                    "(sequencer.py and what it imports) of every project "
+                    "again: after editing them outside the GUI",
+                ),
             ),
             html.Div(
                 id="connect-panel",
@@ -372,14 +385,15 @@ def _project_area() -> Any:
 
 
 def _editor_area() -> Any:
-    """The study editor: what is picked, inspected or edited."""
+    """The editor: what is picked, inspected or edited."""
     return html.Div(
         id="details-card",
         className="qs-area qs-editor-area",
         children=[
             _area_head(
-                "Study editor",
-                "a study is inspected (read only) until you press Edit",
+                "Editor",
+                "a study or template is inspected (read only) until you press Edit",
+                "(templates and studies)",
             ),
             html.Div(
                 "Pick a study in the queue, on hold or completed to inspect "
@@ -1346,6 +1360,7 @@ def details(data: dict | None, words: dict, editing: bool = False) -> Any:
                 variables=data.get("sweep_variables") or {},
                 optimization=data.get("optimization") or "Optimization",
                 check_names=data.get("check_names") or (),
+                checks_off=data.get("checks_off"),
             )
         )
     else:
@@ -1454,8 +1469,9 @@ def details(data: dict | None, words: dict, editing: bool = False) -> Any:
                 ),
             ],
             title="Save as template: this study, with your edits, is kept as a "
-            "new template ministudies/<name>.yaml (and its opt targets as "
-            "opt_targets/<name>.yaml), to queue again from the Add menu. The "
+            "new template ministudies/<name>.yaml, to queue again from the Add "
+            "menu. Its opt targets that differ from the project's are kept in "
+            "it, local; the project's are not changed. The "
             "name is suggested from the study's kind and subsystem; change it "
             "freely.",
             style={"display": "inline-flex", "alignItems": "stretch"},
@@ -1539,10 +1555,33 @@ def _mode_bar(data: dict, editing: bool) -> Any:
                 title="move it to the end of the queue (save your edits first)",
             )
         )
+    if data["kind"] == "template":
+        buttons.insert(
+            0,
+            html.Button(
+                "Save template",
+                id={"type": "file-save", "name": "template"},
+                className="qs-btn qs-btn-primary",
+                n_clicks=0,
+                title="check its studies as Validate would, then write its "
+                "MiniStudy and its opt targets; asks first when "
+                "an opt target of the project would change. Studies already "
+                "made keep their own copy",
+            ),
+        )
     return html.Div(
         className="qs-mode qs-mode-edit",
         children=[
-            html.Span([html.B("Editing"), " -- save each part before you leave"]),
+            html.Span(
+                [
+                    html.B("Editing"),
+                    (
+                        " -- nothing is written before Save template"
+                        if data["kind"] == "template"
+                        else " -- save each part before you leave"
+                    ),
+                ]
+            ),
             html.Div(className="qs-bar", style={"margin": "0"}, children=buttons),
         ],
     )
@@ -1586,10 +1625,10 @@ FIELD_HELP = {
         "frequency between passes). Empty: the MiniStudy's own."
     ),
     "checks": (
-        "Checks the study must pass to count as done, comma-separated, e.g. "
-        "converged, mode_identity. A study that fails a check counts as "
-        "failed and writes nothing back (then on failure decides what the "
-        "runner does). Empty: no checks."
+        "What the study must pass to count as done: tick any, or none. A "
+        "study that fails one counts as failed and writes nothing back (then "
+        "on failure decides what the runner does). None ticked: done as soon "
+        "as it has solved."
     ),
     "on_failure": (
         "What the runner does when this study fails (an error, a failed "
@@ -1641,17 +1680,45 @@ ON_FAILURE_OPTIONS = [
 ]
 
 
-def checks_help(names) -> str:
-    """The checks field's hover, with this project's checks."""
-    names = sorted(names or [])
-    if not names:
-        return _help("checks")
-    listed = "; ".join(f"{n}: {CHECK_HELP[n]}" if n in CHECK_HELP else n for n in names)
-    return (
-        "Checks the study must pass to count as done, comma-separated, e.g. "
-        f"{', '.join(names)}. This project's: {listed}. A study that fails a "
-        "check counts as failed and writes nothing back (then on failure "
-        "decides what the runner does). Empty: no checks."
+def checks_list(value) -> list[str]:
+    """Checks as the form has them (a list), or as a file's text."""
+    if isinstance(value, str):
+        value = value.split(",")
+    return [str(c).strip() for c in value or [] if str(c).strip()]
+
+
+def checks_field(ident: dict, value, names, off=None, disabled=False) -> Any:
+    """The checks to pick, one a line, each with what it asks. One that
+    cannot pass here (``off``: ``{name: why}``) can only be taken off; one
+    the project does not have is listed only where it is set."""
+    picked, off = checks_list(value), off or {}
+    options = []
+    for name in [*sorted(names or []), *(c for c in picked if c not in (names or []))]:
+        if name not in (names or []):
+            about = "not a check of this project: take it off"
+        else:
+            about = CHECK_HELP.get(name, "")
+            if name in off:
+                about += f"{'. ' if about else ''}Would always fail: {off[name]}"
+        options.append(
+            {
+                "label": html.Span(
+                    [
+                        html.B(f" {name}"),
+                        html.Span(
+                            f" -- {about}" if about else "", className="qs-muted"
+                        ),
+                    ]
+                ),
+                "value": name,
+                "disabled": disabled or (name in off and name not in picked),
+            }
+        )
+    if not options:
+        return html.Span("this project has none", className="qs-muted qs-small")
+    return html.Div(
+        dcc.Checklist(id=ident, options=options, value=picked, className="qs-checks"),
+        title=_help("checks"),
     )
 
 
@@ -1684,6 +1751,7 @@ def _job_form(
     variables=None,
     optimization: str = "Optimization",
     check_names=(),
+    checks_off=None,
 ) -> Any:
     def field(label, child, name=""):
         return html.Div(
@@ -1785,23 +1853,26 @@ def _job_form(
             html.Div([html.B("How it is solved"), picker, *rows], className="qs-form"),
             *extra,
             html.Div(
-                className="qs-bar",
+                className="qs-field",
                 children=[
                     html.Label(
-                        "checks",
-                        title=checks_help(check_names),
+                        "checks: tick what must hold for the study to count as done "
+                        "(none: done once it has solved)",
+                        title=_help("checks"),
                         style={"cursor": "help"},
                     ),
-                    html.Span(
-                        dcc.Input(
-                            id={"type": "jf", "name": "checks"},
-                            value=", ".join(job.get("checks") or []),
-                            placeholder=", ".join(sorted(check_names or [])) or "none",
-                            style={"width": "200px"},
-                            disabled=disabled,
-                        ),
-                        title=checks_help(check_names),
+                    checks_field(
+                        {"type": "jf", "name": "checks"},
+                        job.get("checks"),
+                        check_names,
+                        checks_off,
+                        disabled,
                     ),
+                ],
+            ),
+            html.Div(
+                className="qs-bar",
+                children=[
                     html.Label(
                         "on failure",
                         title=_help("on_failure"),
@@ -2130,7 +2201,7 @@ def job_fields(job: dict, keys=()) -> dict:
             f"setting:{n}": _setting_text(settings.get(n))
             for n in _setting_names(job, keys)
         },
-        "checks": ", ".join(job.get("checks") or []),
+        "checks": checks_list(job.get("checks")),
         "on_failure": job.get("on_failure", "abort"),
         "save": ["save"] if job.get("save") else [],
         "needs": ", ".join(job.get("needs") or []),
@@ -2340,7 +2411,13 @@ def template_view(data: dict, page: dict | None = None, drafts=None) -> Any:
     if drafts:
         return html.Div(
             [
-                _mode_bar({"kind": "template", "key": data["key"]}, True),
+                html.Div(
+                    className="qs-sticky",
+                    children=[
+                        _mode_bar({"kind": "template", "key": data["key"]}, True),
+                        _template_pane("ask", {"ask": []}),
+                    ],
+                ),
                 *_template_head(data),
                 _rename_bar(data["key"]),
                 template_page(page, drafts),
@@ -2423,7 +2500,7 @@ def template_page(page: dict | None, drafts: dict | None = None) -> Any:
                         ],
                     )
                     for label in panes
-                    if label != "problem" and not label.endswith(" about")
+                    if label not in ("ask", "problem") and not label.endswith(" about")
                 ],
             ),
         ]
@@ -2449,16 +2526,15 @@ def template_panes(page: dict, drafts: dict | None = None) -> dict[str, list]:
         "names, and those are in the MiniStudy and the opt targets."
     )
     return {
-        "problem": (
-            [
-                html.Div(
-                    f"No study can be made of it now: {page['problem']}",
-                    className="qs-problems",
-                )
-            ]
-            if page.get("problem")
-            else []
-        ),
+        "ask": [],
+        "problem": [
+            html.Div(f"{what}: {page[key]}", className="qs-problems")
+            for key, what in (
+                ("problem", "No study can be made of it now"),
+                ("stopped", "Made now, a study of it would not run"),
+            )
+            if page.get(key)
+        ],
         "MiniStudy about": [
             _about(
                 "What is simulated. Each {key} is filled in when a study is "
@@ -2473,14 +2549,16 @@ def template_panes(page: dict, drafts: dict | None = None) -> dict[str, list]:
         "Opt targets about": [
             _about(
                 (
-                    "The project's opt targets (opt_targets/) its studies take: "
-                    "those of the MiniStudy's modes."
+                    "The opt targets its studies take: the project's "
+                    "(opt_targets/) of the MiniStudy's modes, shared by every "
+                    "template with those, and the ones local to this template."
                     if targets
-                    else "Its studies take none of the project's opt targets."
+                    else "Its studies take none of the project's opt targets, and it "
+                    "has none of its own."
                 )
                 + (
-                    " They are shared: a change here is for every template that "
-                    "takes them."
+                    " Change one of the project's, and Save template asks whether "
+                    "that is for the project or a local copy here."
                     if drafts
                     else ""
                 )
@@ -2491,7 +2569,11 @@ def template_panes(page: dict, drafts: dict | None = None) -> dict[str, list]:
             template_edit.form("Opt targets", drafts["Opt targets"])
             if drafts
             else (
-                [form_layout.template_form("Opt targets", page["targets"])]
+                [
+                    form_layout.template_form(
+                        "Opt targets", page["targets"], page.get("origins") or ()
+                    )
+                ]
                 if targets
                 else []
             )
@@ -2674,7 +2756,7 @@ def new_study_view(
     or straight into the queue. ``template``: + New study template, which
     starts as a study on hold, saved as a template once edited. ``mode``
     ``blank`` or ``template`` shows only that way of making it (the
-    Study editor's two New buttons); "" offers both."""
+    Editor's two New buttons); "" offers both."""
     multi = bool(snap.get("multi"))
     tasks = [
         c
@@ -3256,14 +3338,14 @@ def sequence_editor(view: dict) -> Any:
                 "own settings win",
             ),
             row(
-                "checks",
-                dcc.Input(
-                    id={"type": "seq", "name": "d_checks"},
-                    value=d.get("checks", ""),
-                    className="qs-input",
-                    placeholder=", ".join(view.get("check_names") or []),
+                "checks that must hold",
+                checks_field(
+                    {"type": "seq", "name": "d_checks"},
+                    d.get("checks"),
+                    view.get("check_names"),
+                    view.get("checks_off"),
                 ),
-                checks_help(view.get("check_names")),
+                _help("checks"),
             ),
             html.Div(
                 className="qs-bar",
@@ -3459,7 +3541,7 @@ def sequence_fields(view: dict) -> dict:
             "why_ordered": view.get("why_ordered", ""),
             "campaign": view.get("campaign") or None,
             "d_settings": d.get("settings", ""),
-            "d_checks": d.get("checks", ""),
+            "d_checks": checks_list(d.get("checks")),
             "d_save": ["save"] if d.get("save") else [],
             "d_on_failure": d.get("on_failure", "abort"),
             **loop_field_values(view.get("loop") or {}),
@@ -3472,7 +3554,11 @@ def seq_state(fields: dict, rows: list[dict]) -> dict:
     """The sequence editor's fields and study rows, normalised so drawn
     and live values compare equal (None and "" alike)."""
     return {
-        "fields": {k: (v if v not in (None, "") else "") for k, v in fields.items()},
+        "fields": {
+            # The checks in any order: they are listed as they were ticked.
+            k: (sorted(checks_list(v)) if k == "d_checks" else "" if v is None else v)
+            for k, v in fields.items()
+        },
         "rows": [
             [
                 r.get(k) or ""

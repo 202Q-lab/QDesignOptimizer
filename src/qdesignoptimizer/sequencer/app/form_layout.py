@@ -132,10 +132,44 @@ def entry_form(name: str, data: Any) -> Any:
     return _section(forms.build(data, name), name, True, ids=ENTRY_IDS)
 
 
-def template_form(label: str, data: Any) -> Any:
+def template_form(label: str, data: Any, origins=()) -> Any:
     """A template's data, its keys in it, to read (ids of its own: nothing
-    here is a study's field)."""
-    return _section(forms.build(data, label), label, False, ids=("tplf", "tplop"))
+    here is a study's field). ``origins``: whose each opt target is
+    (``mark_origins``)."""
+    section = forms.build(data, label)
+    mark_origins(section, origins)
+    return _section(section, label, False, ids=("tplf", "tplop"))
+
+
+def mark_origins(section: forms.Section, origins) -> None:
+    """Say of each opt target whose it is: the template's own (``local``)
+    or the project's, and who else uses that."""
+    for child, origin in zip(section.children, origins):
+        if origin is None:
+            child.tag = "new"
+        elif origin["local"]:
+            child.tag = "local to this template"
+            child.flag = origin["flag"]
+        else:
+            child.tag = "the project's"
+            child.note = f"{used_by(origin)}. {child.note}"
+
+
+def used_by(origin: dict) -> str:
+    """The other templates that take one of the project's targets."""
+    on, off, unknown = origin["use"], origin["off"], origin["unknown"]
+    parts = []
+    if on:
+        parts.append(f"used by {', '.join(on)}")
+    if off:
+        parts.append(f"taken, switched off, by {', '.join(off)}")
+    text = f"Also {' and '.join(parts)}" if parts else "No other template takes it"
+    if unknown:
+        text += (
+            f", but that is not known of {', '.join(unknown)}: no study can be made "
+            "of it now"
+        )
+    return text
 
 
 def form_values(spec: dict, editable: bool = True) -> dict:
@@ -326,16 +360,27 @@ def _picker(name: str, path: str, choice: dict) -> Any:
     modes): pick one to add to its list, or to set it; the field stays
     typed, for a name the project does not list."""
     multi = bool(choice.get("multi"))
-    if choice.get("what") == "component":
+    what = choice.get("what")
+    if what in ("component", "conductor"):
+        verb = "add" if multi else "pick"
         return html.Div(
             dcc.Dropdown(
                 id={"type": "ffpick", "file": name, "path": path},
                 options=choice.get("options") or [],
                 value=None,
-                placeholder="add a component ...",
+                placeholder=f"{verb} a {what} ...",
                 clearable=False,
+                optionHeight=35 if what == "component" else "auto",
             ),
-            title="the design's components: picked, one is added to the list",
+            title=(
+                "the design's components"
+                if what == "component"
+                else "the conductors of this study's model, read off the design: "
+                "metal that touches is one, under one name"
+            )
+            + (
+                ": picked, one is added to the list" if multi else ": picked, it is set"
+            ),
             style={"width": "180px", "flex": "none"},
         )
     return html.Div(
@@ -434,6 +479,8 @@ def _section(
                 ],
             )
         )
+    if section.flag:
+        body.append(html.Div(section.flag, className="qs-flag qs-small"))
     if section.note:
         body.append(html.Div(section.note, className="qs-muted qs-small"))
     clicked = [f for f in section.fields if forms.key(f.path) in picked]
@@ -488,6 +535,10 @@ def _section(
             )
         )
     title: list[Any] = [html.B(section.title or name)]
+    if section.tag:
+        title.append(
+            html.Span(section.tag, className="qs-tag", style={"marginLeft": "8px"})
+        )
     if not section.active:
         title.append(html.Span("  switched off", className="qs-off-tag"))
     if depth == 0 and not section.item:

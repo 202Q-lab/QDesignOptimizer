@@ -91,7 +91,7 @@ For a session that continues this work. Written 2026-12-01.
    and a loop's chain say their study type (`engine/job.py` `study_type`:
    ANMod optimization -- `Words.optimization` -- parameter sweep, single
    iteration; completed rows do not, `result.json` has no settings); the
-   study editor picks the study type, and a study being edited pauses the
+   editor picks the study type, and a study being edited pauses the
    queue at it (`runner._next`); a MiniStudy's `modes` / a chained study's
    `mode` get a picker of the project's modes (backend hook
    `field_choices`, QDO: read off the parameter targets); the queue's
@@ -113,13 +113,28 @@ For a session that continues this work. Written 2026-12-01.
    `backends/qdo_template_page.py`): its MiniStudy, its opt targets, and
    the parameter targets and design variables those and its components
    use, with the values per input. Edit unlocks the first two
-   (`app/template_edit.py`): a draft on the page until Save, which
-   (`backends/qdo_template_edit.py`) refuses what would leave a template
-   making no study and patches the files' text, comments kept
-   (`engine/yaml_edit.py`). Add to queue and the study
-   sequence editor still list the combined studies (`Q1.resonator_kappa`).
+   (`app/template_edit.py`): a draft on the page until Save template,
+   which writes both or neither (`backends/qdo_template_edit.py`),
+   refuses what would stop a study of any template it touches, as its
+   Validate says it, or leave a target no study takes
+   (`backends/qdo_template_check.py`; what was wrong before the edit is
+   not in its way, and is said on the page), and patches the
+   files' text, comments kept (`engine/yaml_edit.py`). A template can have
+   opt targets of its own (`opt_targets:` in its file), used in place of
+   the project's of the same name; Save template asks whether a change to
+   one of the project's is for the project or a local copy. Save as
+   template (a study's) writes no project opt targets: those that differ
+   are the new template's own. Add to queue and the study sequence editor
+   still list the combined studies (`Q1.resonator_kappa`).
+   The conductors a capacitance study or opt target names are checked
+   against, and picked from, the drawn design's metal
+   (`backends/qdo_conductors.py`; matched the tutorial chip's real
+   matrices). Not checked: whether a pin is in `open_pins`, without which
+   its conductor is grounded and not in the matrix. The checks are tick
+   boxes that say what they ask (`layout.checks_field`); one that cannot
+   pass here is greyed (backend hook `checks_off`). Both dividers drag.
    Not there: adding
-   a new item to a file's list in Edit for next rounds (the study editor's
+   a new item to a file's list in Edit for next rounds (the editor's
    Add).
 5. **Not yet seen by the person in the browser**: the review fixes of `89b17d4`.
 6. An independent GUI review (a fresh agent clicking through) was proposed, not run.

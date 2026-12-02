@@ -44,7 +44,7 @@ connected project (the queue, the studies on hold, the completed ones,
 the log); bottom left the **Projects** area, with the project worked on, one at a time (the picker's last entry,
 **+ Connect or disconnect project folders**, does that, remembered for
 the next start), with its study sequence templates, study templates
-and campaigns, each with **+ New**; right, the **Study editor**, where a
+and campaigns, each with **+ New**; right, the **Editor**, where a
 study opens read only until you press **Edit** (a study that has run
 offers **Edit copy** instead).
 **Add** the study sequence `tune_R1` of `chip_qdo` to the queue, then
@@ -177,7 +177,16 @@ args:
 - In the GUI, click the template to see all of it with `{branch}` in the
   names: its MiniStudy, the opt targets its studies take, and the
   parameter targets and design variables they use. **Edit** there changes
-  the MiniStudy, the `inputs` and the opt targets in their files.
+  the MiniStudy, the `inputs` and the opt targets; **Save template** asks
+  before it changes a target of the project, and can make a local copy
+  in the template instead. It first checks the studies as **Validate**
+  would, and refuses an edit that would stop one.
+- The conductors a capacitance study names (`resonator_name`,
+  `waveguide_name`, ...) are checked against the drawn design: each piece
+  of metal is `<piece>_<component>` (`prime_cpw_tee_1`), and pieces that
+  touch are one conductor, which any of their names stands for. Once the
+  design is built (after a first **Validate**), they are picked from a
+  list.
 - A string starting with `=` is an expression of `p` (the parameter
   targets) and `v` (the design variables). In a MiniStudy it stays in
   the queued file and is evaluated when the study starts, with the
@@ -225,6 +234,13 @@ same design variable are refused before anything runs. That is why
 `Q1_resonator_kappa_eigenmode` (`simulation: eigenmode`) in
 `Q1.qubit_resonator`, from the feedline ports. A MiniStudy that does
 both takes the linewidth from its capacitance study, as QDO does.
+
+A template can have **opt targets of its own** (local), for its studies
+alone: an `opt_targets:` list of the same entries in its file in
+`ministudies/`. One with the name of a project's target is used in its
+place (with `active: false`, neither is); of two for the same parameter,
+the template's own is the one switched on. The template's page marks
+both.
 
 `tolerance` decides the study's `converged` check; a study writes back
 only when its checks pass (with `save: true`). A target without one is
@@ -483,7 +499,7 @@ qdesignoptimizer.sequencer guide` prints them. A chip project's own
 - Add: `add <study>` / `sequence <name>` (straight into the queue; with
   `--hold` on hold). `--by claude` (or `QDO_SEQUENCER_AGENT=claude`) and
   `--why "..."` say who queued it and why: the GUI tags the study
-  "by claude", with the reason on hover and in the study editor.
+  "by claude", with the reason on hover and in the editor.
 - Reorder: `move <id> --first`, `--last`, `--to 3`, `--before <id>`,
   `--after <id>`. Every order write, from the GUI or the command line,
   is made under one machine-wide lock, so two moves never undo each

@@ -155,13 +155,13 @@ class FakeBackend(SwitchableStore):
                 VARIABLES,
                 "Design variables",
                 optional=True,
-                about="Values for this study only",
+                about="Design values for this study only",
             ),
             FileSpec(
                 PARAMS,
                 "Parameter targets",
                 optional=True,
-                about="Targets for this study only; =... filled in at start",
+                about="Parameter targets for this study only; =... filled in at start",
             ),
         ]
 

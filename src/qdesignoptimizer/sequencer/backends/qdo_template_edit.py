@@ -1,11 +1,13 @@
 """Save what is edited on a study template's page, the keys kept.
 
 The MiniStudy goes to the template's file (``ministudies/``), with the
-values each of its keys takes; an opt target to the file of the project's
-opt targets that has it (``opt_targets/``), so for every template that
-takes it. Only what was changed is written (``engine/yaml_edit.py``), and
-nothing when the file was changed meanwhile or a study that could be made
-before could not be made any more.
+values each of its keys takes and the opt targets that are its own
+(local); an opt target of the project to the file that has it
+(``opt_targets/``), so for every template that takes it, or, when that is
+not wanted, as a local copy to the template's. All of it is saved together:
+only what was changed is written (``engine/yaml_edit.py``), and nothing at
+all when a file was changed meanwhile, or a study that could be made before
+could not be made any more or would not run (``qdo_template_check``).
 """
 
 from __future__ import annotations
@@ -19,16 +21,22 @@ from ..engine import state as st
 from ..engine.job import numbers
 from ..engine.yaml_edit import rewrite, same
 from . import qdo_files as qf
+from .qdo_template_check import refuse_not_ready
 from .qdo_templates import (
     INPUTS,
+    LOCAL,
     Template,
     TemplateError,
+    _check_local,
     _read,
     check_name,
     discover_templates,
     evaluate,
+    filled_names,
+    local_targets,
     placeholders_in,
     render,
+    study_values,
     target_files,
     write_targets,
 )
@@ -42,12 +50,16 @@ def version(paths: list[Path]) -> str:
     return digest.hexdigest()
 
 
-def edit_data(backend, template: Template, ministudy: dict, taken: list[dict]) -> dict:
+def edit_data(
+    backend, template: Template, ministudy: dict, taken: list[dict], local: int
+) -> dict:
     """What the page's forms edit: the MiniStudy with every argument in it
     and the values of its keys as text; the opt targets its studies take,
-    as the project's files have them."""
+    as the files have them, the first ``local`` of them the template's
+    own."""
     raw = _read(template.ministudy_file)
     inputs = raw.pop(INPUTS, None) or {}
+    raw.pop(LOCAL, None)
     blanks = sorted(placeholders_in(raw) - set(backend.template_values()))
     return {
         "ministudy": {
@@ -56,6 +68,7 @@ def edit_data(backend, template: Template, ministudy: dict, taken: list[dict]) -
         },
         "targets": {"targets": taken},
         "names": [str(e.get("name")) for e in taken],
+        "local": [str(e.get("name")) for e in taken[:local]],
         "versions": {
             "ministudy": version([template.ministudy_file]),
             "targets": version(target_files(backend.opt_targets_dir)),
@@ -63,77 +76,157 @@ def edit_data(backend, template: Template, ministudy: dict, taken: list[dict]) -
     }
 
 
-# -- the MiniStudy ---------------------------------------------------------
-
-
-def save_ministudy(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-    backend, template: Template, new: dict, was: dict, seen: str, keep: list[str]
-) -> tuple[str, str]:
-    """Write an edited MiniStudy into its template file.
+def save(
+    backend, template: Template, edited: dict[str, dict], keep: list[str]
+) -> tuple[list[str], str]:
+    """Write what was edited on a template's page: all of it or nothing.
 
     Args:
-        new: ``edit_data``'s ``ministudy``, edited.
-        was: The same as it was shown: what is still so is left as the
-            file has it (an argument at its default is not written).
-        seen: Its ``versions`` entry.
+        edited: The parts that were (``ministudy``, ``targets``), each with
+            its data as ``new``, as it ``was`` shown and its ``version``.
+            The targets also with the name each had (``ids``; "" for a new
+            one, None for a new one of the template's own), the ``names`` of
+            those shown, which of them are the template's own (``local``), the
+            ``template``'s version, and ``where`` what was done to the
+            project's goes: ``project``, or ``local`` for copies in the
+            template.
         keep: Studies that must still exist: the ones waiting to run.
 
     Returns:
-        The file's name ("" when nothing changed) and the key of a study
-        the template makes now.
+        The files written and the key of a study the template makes now.
 
     Raises:
         TemplateError: When it cannot be saved; nothing is written.
     """
     path = template.ministudy_file
-    text = path.read_bytes().decode("utf-8")
-    if version([path]) != seen:
+    before = backend.templates()
+    templates, entries = before, backend.project_targets()
+    texts: dict[Path, str] = {}
+    extra: list[dict] = []
+    key = template.key
+    with tempfile.TemporaryDirectory() as tmp:
+        local, shared = _sides(edited.get("targets"))
+        if "ministudy" in edited or local is not None:
+            text = _template_text(backend, path, edited, local)
+            if text != _text(path):
+                texts[path] = text
+                made = _made_of(backend, path, text, Path(tmp), keep)
+                key = key if key in made else next(iter(made))
+                templates = {
+                    k: t for k, t in before.items() if t.ministudy_file != path
+                } | made
+        if shared is not None:
+            changed, extra, entries = _targets_texts(backend, template, shared)
+            texts.update(changed)
+        if texts or extra:
+            own = {k for k, t in before.items() if t.ministudy_file == path}
+            sides = (before, backend.project_targets()), (templates, entries)
+            _refuse_broken(backend, own, *sides)
+            refuse_not_ready(backend, path, *sides)
+        if path in texts:
+            _refuse_unused(
+                backend,
+                [t for t in before.values() if t.ministudy_file == path],
+                list(made.values()),
+                entries,
+            )
+    written = _write(texts, backend.opt_targets_dir, path.stem, extra)
+    backend.forget_templates()
+    return written, key
+
+
+def _write(texts: dict[Path, str], folder: Path, stem: str, extra: list) -> list[str]:
+    """Write the files' texts, and ``extra`` targets as a file of their own:
+    all of them, or on an error (one is open elsewhere) none. Returns their
+    names."""
+    before = {file: _text(file) for file in texts}
+    more = folder / f"{stem}.yaml"
+    if extra and more.exists():
+        raise TemplateError(_MEANWHILE.format(f"{folder.name}/"))
+    done: list[Path] = []
+    try:
+        for file, text in texts.items():
+            st.write_text(file, text)
+            done.append(file)
+        if extra:
+            write_targets(folder, stem, extra)
+    except (OSError, TemplateError) as exc:
+        stuck = []
+        for file in done:
+            try:
+                st.write_text(file, before[file])
+            except OSError:
+                stuck.append(file.name)
+        if extra:
+            more.unlink(missing_ok=True)
+        raise TemplateError(
+            f"{exc}; "
+            + (
+                f"{', '.join(stuck)} could not be put back: look at it"
+                if stuck
+                else "no file was changed"
+            )
+        ) from exc
+    return [file.name for file in texts] + ([more.name] if extra else [])
+
+
+def _text(path: Path) -> str:
+    return path.read_bytes().decode("utf-8")
+
+
+# -- the MiniStudy ---------------------------------------------------------
+
+
+def _template_text(backend, path: Path, edited: dict, local: list[dict] | None) -> str:
+    """The template's file with its MiniStudy as edited, and its own opt
+    targets (``local``, None for as they are). What is still as it was shown
+    is left as the file has it (an argument at its default is not
+    written)."""
+    study = edited.get("ministudy")
+    if (
+        version([path])
+        != (study or edited["targets"])["version" if study else "template"]
+    ):
         raise TemplateError(_MEANWHILE.format(path.name))
     raw = _read(path)
-    given, had = dict(new), dict(was)
-    typed, typed_before = given.pop(INPUTS, None) or {}, had.pop(INPUTS, None) or {}
-    inputs = raw.pop(INPUTS, None)
-    study = slim(given, had, raw)
-    needed = placeholders_in(study) - set(backend.template_values())
-    if typed != typed_before or set(typed) != needed:
-        inputs = _inputs(typed, needed, inputs or {})
-    data = {INPUTS: inputs, **study} if inputs else study
-    out = rewrite(text, data)
-    if out == text:
-        return "", template.key
+    inputs, own = raw.pop(INPUTS, None), raw.pop(LOCAL, None)
+    if study:
+        given, had = dict(study["new"]), dict(study["was"])
+        typed, before = given.pop(INPUTS, None) or {}, had.pop(INPUTS, None) or {}
+        raw = slim(given, had, raw)
+        needed = placeholders_in(raw) - set(backend.template_values())
+        if typed != before or set(typed) != needed:
+            inputs = _inputs(typed, needed, inputs or {})
+    if local is not None:
+        own = local
+        _check_local(own)
+    data = {**({INPUTS: inputs} if inputs else {}), **raw}
+    return rewrite(_text(path), {**data, LOCAL: own} if own else data)
+
+
+def _made_of(
+    backend, path: Path, text: str, folder: Path, keep: list[str]
+) -> dict[str, Template]:
+    """The studies the template makes with ``text`` in its file, tried out
+    in ``folder``; refused when it makes none, or no more one to ``keep``."""
+    folder = folder / path.parent.name
+    folder.mkdir()
+    for other in path.parent.glob("*.yaml"):
+        (folder / other.name).write_bytes(other.read_bytes())
+    (folder / path.name).write_bytes(text.encode("utf-8"))
     subjects = {k: v["values"] for k, v in backend.subjects().items()}
-    before = backend.templates()
-    with tempfile.TemporaryDirectory() as tmp:
-        folder = Path(tmp) / path.parent.name
-        folder.mkdir()
-        for other in path.parent.glob("*.yaml"):
-            (folder / other.name).write_bytes(other.read_bytes())
-        (folder / path.name).write_bytes(out.encode("utf-8"))
-        found, problems = discover_templates(
-            folder, subjects, backend.template_values()
+    found, problems = discover_templates(folder, subjects, backend.template_values())
+    where = f"{path.parent.name}/{path.name}: "
+    for problem in problems:
+        if problem.startswith(where):
+            raise TemplateError(problem.removeprefix(where))
+    gone = sorted((set(keep) & set(backend.templates())) - {t.key for t in found})
+    if gone:
+        raise TemplateError(
+            f"studies of {', '.join(gone)} are waiting to run and would no "
+            "longer be known: run or remove them first"
         )
-        where = f"{path.parent.name}/{path.name}: "
-        for problem in problems:
-            if problem.startswith(where):
-                raise TemplateError(problem.removeprefix(where))
-        gone = sorted((set(keep) & set(before)) - {t.key for t in found})
-        if gone:
-            raise TemplateError(
-                f"studies of {', '.join(gone)} are waiting to run and would no "
-                "longer be known: run or remove them first"
-            )
-        made = {t.key: t for t in found if t.ministudy_file.name == path.name}
-        _refuse_broken(
-            backend,
-            (
-                {k: t for k, t in before.items() if t.ministudy_file == path},
-                backend.project_targets(),
-            ),
-            (made, backend.project_targets()),
-        )
-    st.write_text(path, out)
-    backend.forget_templates()
-    return path.name, template.key if template.key in made else next(iter(made))
+    return {t.key: t for t in found if t.ministudy_file.name == path.name}
 
 
 def slim(new: Any, was: Any, raw: Any) -> Any:
@@ -196,33 +289,59 @@ def _inputs(typed: dict, needed: set[str], had: dict) -> dict:
 # -- the opt targets -------------------------------------------------------
 
 
-def save_targets(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-    backend,
-    template: Template,
-    new: list[dict],
-    ids: list[str],
-    names: list[str],
-    seen: str,
-) -> list[str]:
-    """Write edited opt targets into the project's files.
+def _sides(edited: dict | None) -> tuple[list[dict] | None, dict | None]:
+    """Edited opt targets as the template's own and the project's, each
+    None where nothing changes. Kept local: one of the project's that was
+    changed is a copy in the template; one removed, or whose copy has
+    another name, is also there under its own, switched off."""
+    if edited is None:
+        return None, None
+    names, own = edited["names"], set(edited["local"])
+    was = dict(zip(names, edited["was"]["targets"]))
+    here, shared, ids = [], [], []
+    unnamed = {n for n in names if n not in edited["ids"]}
+    keep = edited.get("where") == "local"
+    for name, entry in zip(edited["ids"], edited["new"]["targets"]):
+        if name is None or name in own:
+            here.append(entry)
+        elif keep and not (name and same(entry, was[name])):
+            here.append(entry)
+            if name and entry.get("name") != name:
+                unnamed.add(name)
+        else:
+            shared.append(entry)
+            ids.append(name)
+    others = [n for n in names if n not in own]
+    if keep:
+        unnamed -= {e.get("name") for e in here}
+        here += [{**was[n], qf.ACTIVE: False} for n in others if n in unnamed]
+    local = None if same(here, [was[n] for n in names if n in own]) else here
+    if keep or (ids == others and same(shared, [was[n] for n in others])):
+        return local, None
+    if edited.get("where") != "project":
+        raise TemplateError(
+            "say whether the project's opt targets change, or copies in the template"
+        )
+    return local, {
+        "new": {"targets": shared},
+        "ids": ids,
+        "names": others,
+        "version": edited["version"],
+    }
 
-    Args:
-        new: The targets as edited.
-        ids: The name each had ("" for one that is new).
-        names: The names of those shown: one not in ``ids`` is removed.
-        seen: Their ``versions`` entry.
 
-    Returns:
-        The files written.
-
-    Raises:
-        TemplateError: When they cannot be saved; nothing is written.
-    """
+def _targets_texts(
+    backend, template: Template, edited: dict
+) -> tuple[dict[Path, str], list[dict], list[dict]]:
+    """The project's files of opt targets that change, with their text; the
+    targets that need a file of their own (``<template>.yaml``); and all of
+    the project's targets as they are then."""
+    new, ids, names = edited["new"]["targets"], edited["ids"], edited["names"]
     folder = backend.opt_targets_dir
     files = target_files(folder)
-    if version(files) != seen:
+    if version(files) != edited["version"]:
         raise TemplateError(_MEANWHILE.format(f"{folder.name}/"))
-    edited = dict(zip(ids, new))
+    now = dict(zip(ids, new))
     held = {path: _read(path) for path in files}
     texts = {}
     for path, data in held.items():
@@ -232,8 +351,8 @@ def save_targets(  # pylint: disable=too-many-arguments,too-many-positional-argu
         for name, entry in zip(here, entries):
             if name not in names:
                 out.append(entry)
-            elif name in edited:
-                out.append(edited[name])
+            elif name in now:
+                out.append(now[name])
             # A new one goes after the one it was put after.
             if name and name in ids:
                 for other, more in zip(
@@ -254,28 +373,20 @@ def save_targets(  # pylint: disable=too-many-arguments,too-many-positional-argu
         extra = []
     entries = [e for data in texts.values() for e in data["targets"]] + extra
     _check_names(entries)
-    _refuse_broken(
-        backend,
-        (backend.templates(), backend.project_targets()),
-        (backend.templates(), entries),
-    )
-    written = []
     if extra:
         stem = template.ministudy_file.stem
         check_name(stem)
         path = folder / f"{stem}.yaml"
         if path in texts:
             texts[path]["targets"] = [*texts[path]["targets"], *extra]
-        else:
-            written.append(write_targets(folder, stem, extra).name)
+            extra = []
+    changed = {}
     for path, data in texts.items():
-        text = path.read_bytes().decode("utf-8")
+        text = _text(path)
         out = rewrite(text, data)
         if out != text:
-            st.write_text(path, out)
-            written.append(path.name)
-    backend.forget_templates()
-    return written
+            changed[path] = out
+    return changed, extra, entries
 
 
 def _has(data: dict, name: str) -> bool:
@@ -305,33 +416,90 @@ _MEANWHILE = (
 )
 
 
-def _refuse_broken(backend, before: tuple, after: tuple) -> None:
+def _refuse_broken(backend, own: set[str], before: tuple, after: tuple) -> None:
     """Refuse an edit after which a study could not be made that could be
-    before. Each side: ``(templates, the project's opt targets)``."""
+    before. Each side: ``(templates, the project's opt targets)``; ``own``:
+    the edited template's studies before."""
     broken = _broken(backend, *after)
     if broken:
         already = _broken(backend, *before)
+        # Of a template that made none, mending one thing at a time is not
+        # refused.
+        mending = bool(own & set(already))
         for key, why in broken.items():
-            # Of a template that made none, mending one thing at a time is
-            # not refused.
-            if key not in already and not (already and key not in before[0]):
+            if key not in already and not (mending and key not in before[0]):
                 raise TemplateError(f"{key} could not be made: {why}")
 
 
 def _broken(backend, templates: dict[str, Template], entries: list) -> dict[str, str]:
     """``{study: why}`` for each that cannot be made of its template."""
-    from .qdo import study_targets
-
-    p, v = dict(backend.project.parameter_targets()), backend.store_values()
-    base, out = backend.template_values(), {}
+    out = {}
     for key, template in templates.items():
         try:
-            data, candidates = render(
-                template, entries, p, v, base, keep_expressions=True
-            )
-            built = qf.load_object(evaluate(data, p, v, "ministudy"))
-            qf.to_file_data(built)
-            study_targets(built, candidates, p, None, task=key)
+            _made(backend, template, entries, None, {})
         except Exception as exc:  # noqa: BLE001 -- why it cannot
             out[key] = str(exc)
     return out
+
+
+def _made(
+    backend, template: Template, entries: list, names: set | None, reasons: dict
+) -> tuple[dict[str, dict], set[str]]:
+    """A study of the template, made but for its files: the opt targets
+    that can be filled in for it by name, and the names of those it
+    takes."""
+    from .qdo import study_targets
+
+    p, v = dict(backend.project.parameter_targets()), backend.store_values()
+    data, candidates = render(
+        template, entries, p, v, backend.template_values(), keep_expressions=True
+    )
+    built = qf.load_object(evaluate(data, p, v, "ministudy"))
+    qf.to_file_data(built)
+    taken = study_targets(
+        built, candidates, p, names, task=template.key, reasons=reasons
+    )
+    return {str(e.get("name")): e for e in candidates}, {
+        str(e.get("name")) for e in taken
+    }
+
+
+def _refuse_unused(
+    backend, before: list[Template], after: list[Template], entries: list
+) -> None:
+    """Refuse an edit after which an opt target of the template's own is in
+    none of its studies: the project's of its name is not either, so they
+    would tune nothing."""
+    unused = _unused(backend, after, entries)
+    if unused:
+        already = _unused(backend, before, backend.project_targets())
+        for name, why in unused.items():
+            if name not in already:
+                raise TemplateError(
+                    f"no study of the template would take its own opt target {name}: "
+                    f"{why}"
+                )
+
+
+def _unused(backend, studies: list[Template], entries: list) -> dict[str, str]:
+    """``{name: why}`` of the template's own opt targets that none of its
+    studies takes; {} when a study cannot be made, so it is not known."""
+    from .qdo import why_left_out
+
+    names = backend.design_component_names()
+    used: set[str] = set()
+    out: dict[str, str] = {}
+    for study in studies:
+        local, reasons = local_targets(study), {}
+        try:
+            candidates, taken = _made(backend, study, entries, names, reasons)
+        except Exception:  # noqa: BLE001 -- _refuse_broken's to say
+            return {}
+        values = study_values(study, backend.template_values())
+        for name, i in filled_names(local, values).items():
+            shown = str(local[i].get("name"))
+            if name in taken:
+                used.add(shown)
+            else:
+                out.setdefault(shown, why_left_out(candidates[name], reasons))
+    return {name: why for name, why in out.items() if name not in used}

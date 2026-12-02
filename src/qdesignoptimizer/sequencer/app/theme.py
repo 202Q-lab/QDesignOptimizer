@@ -74,21 +74,46 @@ body { font-family: "Segoe UI", system-ui, sans-serif; margin: 0;
 .qs-icon { border: none; background: none; cursor: pointer; padding: 0 4px;
            font-size: 14px; color: #546e7a; }
 .qs-icon:hover { color: #1565c0; }
-/* Left (shared queue over project) | divider | study editor. The left
-   width is --qs-left, set by dragging the divider (assets/splitter.js). */
+/* Left (shared queue | divider | projects) | divider | editor. The left
+   width is --qs-left and the queue's height --qs-top, set by dragging the
+   dividers (assets/splitter.js). */
 .qs-main { display: grid; flex: 1; min-height: 0;
            grid-template-columns: var(--qs-left, 42%) 8px minmax(0, 1fr); }
-.qs-left { display: flex; flex-direction: column; gap: 8px; min-height: 0;
+.qs-left { display: flex; flex-direction: column; min-height: 0;
            min-width: 0; }
-.qs-left > .qs-area { flex: 1 1 50%; }
+.qs-left > .qs-area { flex: 1 1 0; }
+.qs-left > .qs-area:first-child { flex: 0 0 var(--qs-top, 50%);
+                                  box-sizing: border-box; }
 .qs-area { background: white; border: 1px solid #cfd8dc; border-radius: 8px;
-           padding: 10px 12px; overflow: auto; min-height: 0; }
+           padding: 0 12px 10px; overflow: auto; min-height: 0; }
 .qs-editor-area { height: 100%; box-sizing: border-box; }
-.qs-area-title { font-size: 13px; text-transform: uppercase;
-                 letter-spacing: 0.06em; color: #1565c0; margin: 0 0 6px; }
+/* An area's first row: its side padding is taken back, so the colour goes
+   from edge to edge. */
+.qs-area-head { display: flex; justify-content: space-between;
+                align-items: center; gap: 8px; height: 34px;
+                box-sizing: border-box; padding: 0 12px;
+                margin: 0 -12px 10px; background: #1f3a5f;
+                position: sticky; top: 0; z-index: 6;
+                /* Scrolled sideways (a wide table), the colour goes on. */
+                box-shadow: 0 0 0 100vw #1f3a5f;
+                clip-path: inset(0 -100vw 0 0); }
+.qs-area-title { font-size: 14px; text-transform: uppercase;
+                 letter-spacing: 0.06em; color: white; margin: 0;
+                 position: sticky; left: 0; }
+.qs-area-what { text-transform: none; letter-spacing: 0; font-weight: 400;
+                color: #cfdcec; }
+/* Jumped to, a heading is below that row, not under it. */
+.qs-area [id^="title-"] { scroll-margin-top: 40px; }
+/* Two classes: over .qs-field label. */
+.qs-checks .dash-options-list-option {
+  display: flex; align-items: flex-start; gap: 7px; padding: 3px 0;
+  font-size: 12px; }
 .qs-splitter { cursor: col-resize; position: relative; }
 .qs-splitter::after { content: ""; position: absolute; top: 0; bottom: 0;
                       left: 3px; width: 2px; background: #cfd8dc; }
+.qs-splitter-rows { cursor: row-resize; flex: 0 0 8px; }
+.qs-splitter-rows::after { top: 3px; bottom: auto; left: 0; right: 0;
+                           width: auto; height: 2px; }
 .qs-splitter:hover::after, .qs-splitter.qs-active::after {
   background: #1565c0; }
 .qs-inset { border: 1px solid #eceff1; border-radius: 6px; padding: 8px;
@@ -102,6 +127,11 @@ body { font-family: "Segoe UI", system-ui, sans-serif; margin: 0;
 .qs-mode-edit { background: #e8f5e9; border: 1px solid #66bb6a; }
 .qs-warning { background: #fff8e1; border: 1px solid #ffb300;
               border-radius: 6px; padding: 8px; margin-bottom: 8px; }
+.qs-sticky { position: sticky; top: 34px; z-index: 5; background: #fff; }
+/* What is asked before unsaved edits go: seen from wherever it was asked. */
+#unsaved-warning { position: sticky; top: 34px; z-index: 6; }
+.qs-flag { background: #fff8e1; border-left: 3px solid #ffb300;
+           padding: 3px 8px; margin: 4px 0; }
 .qs-brow { padding: 2px 4px; border-radius: 4px; }
 .qs-readme { font-size: 13px; }
 /* Narrower than this, the areas stack and the page scrolls. */
@@ -112,9 +142,11 @@ body { font-family: "Segoe UI", system-ui, sans-serif; margin: 0;
   .qs-main { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .qs-splitter { display: none; }
   .qs-area { overflow: visible; }
+  .qs-area-head { clip-path: none; box-shadow: none; }
   /* As tall as what they hold: a long queue must not run under the
      project area (it did, hidden behind it). */
-  .qs-left > .qs-area { flex: none; }
+  .qs-left { gap: 8px; }
+  .qs-left > .qs-area, .qs-left > .qs-area:first-child { flex: none; }
 }
 .qs-seqrow { border-bottom: 1px solid #eceff1; padding: 4px 0; }
 .qs-table { width: 100%; border-collapse: collapse; }

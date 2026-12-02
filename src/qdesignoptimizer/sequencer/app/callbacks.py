@@ -987,11 +987,7 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         try:
             fields = {
                 "settings": _settings_from(form),
-                "checks": [
-                    c.strip()
-                    for c in (form.get("checks") or "").split(",")
-                    if c.strip()
-                ],
+                "checks": layout.checks_list(form.get("checks")),
                 "on_failure": form.get("on_failure") or "abort",
                 "save": bool(form.get("save")),
                 "needs": [
@@ -1088,10 +1084,13 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
             i["path"]: v for i, v in zip(ff_ids or [], ff or []) if i["file"] == name
         }
         if selected["kind"] == "template":
+            typed: dict = {}
+            for i, v in zip(ff_ids or [], ff or []):
+                typed.setdefault(i["file"], {})[i["path"]] = v
             return _template_file(
                 trig,
                 name,
-                edits,
+                typed,
                 next(
                     (
                         v
@@ -1100,7 +1099,6 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
                     ),
                     "",
                 ),
-                form_layout.current_values(ff, ff_ids, [], []),
                 selected,
                 orig or {},
                 rev,
@@ -1193,17 +1191,17 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
             no_update,
         )
 
-    def _template_file(trig, name, edits, choice, now, selected, orig, rev):
+    def _template_file(trig, name, typed, choice, selected, orig, rev):
         """``_file`` on a template's page: an item added, removed or
-        switched stays on the page; Save writes the pane's part and redraws
-        what depends on it, but no other pane with edits of its own."""
+        switched stays on the page (``typed``: each pane's fields); Save
+        template writes all of it and draws the page again."""
         names = [out["id"]["name"] for out in ctx.outputs_list[3]]
         panes = [no_update] * len(names)
         key, kept = selected["key"], dict(orig.get("tpl") or {})
         try:
             if trig["type"] != "file-save":
                 kept[name] = template_edit.change(
-                    bridge, key, kept[name], trig, choice or "", edits
+                    bridge, key, kept[name], trig, choice or "", typed.get(name) or {}
                 )
                 orig = {
                     **orig,
@@ -1213,38 +1211,35 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
                         **template_edit.values(name, kept[name]),
                     },
                 }
-                drawn = template_edit.form(name, kept[name])
-                panes = [drawn if n == name else no_update for n in names]
+                redrawn = {name: template_edit.form(name, kept[name]), "ask": []}
+                panes = [redrawn.get(n, no_update) for n in names]
                 return no_update, _msg("not saved yet"), orig, panes, no_update
-            files, made = template_edit.save(bridge, key, kept[name], edits)
+            if name == "back":
+                panes = [[] if n == "ask" else no_update for n in names]
+                return no_update, no_update, no_update, panes, no_update
+            # What was asked about is what may be saved: with more edits
+            # since, it is asked again.
+            lines = template_edit.shared_changes(kept, typed)
+            more = name != "template" and lines != orig.get("asked")
+            if lines and (name == "template" or more):
+                asked = template_edit.question(lines, more)
+                panes = [asked if n == "ask" else no_update for n in names]
+                orig = {**orig, "asked": lines}
+                return no_update, no_update, orig, panes, no_update
+            files, made = template_edit.save(bridge, key, kept, typed, name)
             page = bridge.template_page(made)
         except GuiError as exc:
+            # Also by the button: the page's message may be out of view.
+            why = html.Div(str(exc), className="qs-problems")
+            panes = [[why] if n == "ask" else no_update for n in names]
             return no_update, _msg(str(exc), False), no_update, panes, no_update
-        text = _msg(f"saved {files}" if files else f"{name}: nothing to save")
         fresh = template_edit.drafts(page)
-        before = orig.get("forms") or {}
-        for other, draft in kept.items():
-            mine = {k: v for k, v in now.items() if k.startswith(f"{other}|")}
-            edited = draft["draft"] != draft["was"] or any(
-                before.get(k) != v for k, v in mine.items()
-            )
-            if other != name and edited:
-                fresh[other] = draft
         drawn = layout.template_panes(page, fresh)
-        panes = [
-            no_update if fresh.get(n) is kept.get(n, ()) else drawn[n] for n in names
-        ]
-        shown = template_edit.all_values(fresh)
-        for other, draft in fresh.items():
-            if draft is kept[other]:
-                shown.update(
-                    {k: v for k, v in before.items() if k.startswith(f"{other}|")}
-                )
         return (
             (rev or 0) + 1,
-            text,
-            {**orig, "tpl": fresh, "forms": shown},
-            panes,
+            _msg(f"saved {files}" if files else "nothing to save"),
+            {"tpl": fresh, "forms": template_edit.all_values(fresh)},
+            [drawn[n] for n in names],
             {**selected, "key": made} if made != key else no_update,
         )
 
@@ -1566,7 +1561,13 @@ def _unsaved(now: dict, fields, field_ids, orig) -> list[str]:
     before = orig.get("forms") or {}
     job = orig.get("job") or {}
     dirty = sorted({k.split("|", 1)[0] for k, v in now.items() if before.get(k) != v})
-    if any(v != job.get(i["name"]) for i, v in zip(field_ids or [], fields or [])):
+
+    def differs(name, value) -> bool:
+        if name == "checks":  # listed in the order they were ticked
+            return sorted(value or []) != sorted(job.get(name) or [])
+        return value != job.get(name)
+
+    if any(differs(i["name"], v) for i, v in zip(field_ids or [], fields or [])):
         dirty.append("job.yaml")
     return dirty
 
@@ -2498,7 +2499,7 @@ def register_editor_callbacks(app, bridge) -> None:
             "campaign": form.get("campaign") or "",
             "defaults": {
                 "settings": form.get("d_settings") or "",
-                "checks": form.get("d_checks") or "",
+                "checks": ", ".join(layout.checks_list(form.get("d_checks"))),
                 "save": bool(form.get("d_save")),
                 "on_failure": form.get("d_on_failure") or "abort",
             },

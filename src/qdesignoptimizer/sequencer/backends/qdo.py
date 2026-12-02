@@ -90,7 +90,7 @@ from ..engine.backend import (
 from ..engine.expressions import Expression
 from ..engine.job import dump_yaml, is_custom, numbers
 from ..engine.sequence import load_sequence_dir
-from . import qdo_record
+from . import qdo_conductors, qdo_record
 from ._store import (
     SwitchableStore,
     read_json,
@@ -99,7 +99,9 @@ from ._store import (
     update_json,
     uses_job_store,
 )
+from .qdo_study_check import value_problems
 from .qdo_templates import (
+    LOCAL,
     MINISTUDY_DIR,
     SUBSYSTEMS_FILE,
     TARGETS_DIR,
@@ -109,12 +111,15 @@ from .qdo_templates import (
     discover_templates,
     dump_subsystems,
     evaluate,
+    filled_names,
     has_expressions,
     load_subsystems,
     load_targets,
+    local_targets,
     put_back,
     read_subsystems,
     render,
+    study_values,
     template_files,
     write_ministudy,
     write_targets,
@@ -414,11 +419,11 @@ class QDOBackend(SwitchableStore):
         whose Qiskit components the design does not have (``{}`` without a
         ``design()`` hook, or when it does not build). Builds the design,
         kept until it changes."""
-        have = self._design_components()
+        have = self.design_component_names()
         if have is None:
             return {}
         found = {
-            key: self._lacking(template, have)
+            key: self.lacking(template, have)
             for key, template in self.templates().items()
             if template.blanks
         }
@@ -427,11 +432,11 @@ class QDOBackend(SwitchableStore):
     def misfit(self, study: str, subject: str, values: dict) -> str:
         """Why the template of ``study`` would not fit a subsystem that is
         not listed yet (``misfits``); "" when it fits or cannot be told."""
-        have = self._design_components()
+        have = self.design_component_names()
         template = self.templates().get(study)
         if have is None or template is None:
             return ""
-        return self._lacking(
+        return self.lacking(
             replace(
                 template,
                 subject=subject,
@@ -440,7 +445,9 @@ class QDOBackend(SwitchableStore):
             have,
         )
 
-    def _lacking(self, template: Template, have: set) -> str:
+    def lacking(self, template: Template, have: set) -> str:
+        """Why a template does not fit a design with the components
+        ``have``; "" when it does."""
         try:
             missing = sorted(component_names(template, self.template_values()) - have)
         except TemplateError as exc:
@@ -452,48 +459,28 @@ class QDOBackend(SwitchableStore):
         (``qdo_template_page``). Builds the design, as ``misfits``."""
         from .qdo_template_page import template_page
 
-        names = self._design_components()
+        names = self.design_component_names()
         design = self._design_cache[1] if names is not None else None
         return template_page(self, key, names, design)
 
-    def save_template_page(  # pylint: disable=too-many-arguments
-        self, key: str, part: str, edited: dict, *, keep: list[str]
+    def save_template_page(
+        self, key: str, edited: dict[str, dict], *, keep: list[str]
     ) -> tuple[str, str]:
-        """Write a part edited on a template's page (``template_page``'s
-        ``edit``) to the project's files (``qdo_template_edit``).
-
-        Args:
-            part: ``ministudy`` or ``targets``.
-            edited: The part as ``new``, as it ``was`` shown, its
-                ``version``, and for the targets the name each had
-                (``ids``) and the ``names`` of those shown.
-            keep: Studies that must still exist: the ones waiting to run.
+        """Write what was edited on a template's page (``template_page``'s
+        ``edit``) to the project's files, all of it or nothing: its
+        arguments and errors are ``qdo_template_edit.save``'s.
 
         Returns:
             What was written ("" for no change), and the key of a study
             the template makes now.
-
-        Raises:
-            TemplateError: When it cannot be saved; nothing is written.
         """
-        from .qdo_template_edit import save_ministudy, save_targets
+        from .qdo_template_edit import save
 
         template = self.templates().get(key)
         if template is None:
             raise TemplateError(f"no study template {key!r}")
-        if part == "ministudy":
-            return save_ministudy(
-                self, template, edited["new"], edited["was"], edited["version"], keep
-            )
-        files = save_targets(
-            self,
-            template,
-            edited["new"]["targets"],
-            edited["ids"],
-            edited["names"],
-            edited["version"],
-        )
-        return ", ".join(files), key
+        files, made = save(self, template, edited, keep)
+        return ", ".join(files), made
 
     def forget_templates(self) -> None:
         """Read the templates anew: a file was written just now."""
@@ -597,14 +584,14 @@ class QDOBackend(SwitchableStore):
                 PARAMS,
                 "Parameter targets",
                 optional=True,
-                about="Targets for this study only; the rest come "
+                about="Parameter targets for this study only; the rest come "
                 "from the project when it starts.",
             ),
             FileSpec(
                 VARIABLES,
                 "Design variables",
                 optional=True,
-                about="Values for this study only; the rest come "
+                about="Design values for this study only; the rest come "
                 "from the project when it starts.",
             ),
         ]
@@ -614,6 +601,14 @@ class QDOBackend(SwitchableStore):
 
     def check_names(self) -> set[str]:
         return {"converged", "mode_identity"}
+
+    def checks_off(self, settings: dict) -> dict[str, str]:
+        """``{check: why}`` of those no study with these settings could
+        pass, whatever it solves."""
+        asked = getattr(self.project, "modes_checked", None)
+        if asked is not None and asked(dict(settings)):
+            return {}
+        return {"mode_identity": "this project's solve does not check the modes"}
 
     def code_files(self) -> list[str]:
         """The project's code, whose change reloads it and holds a half
@@ -667,7 +662,7 @@ class QDOBackend(SwitchableStore):
         if template is None:
             raise KeyError(f"no template {task!r}")
         with self.store_of(campaign):
-            return self._generate_from_template(task, template)
+            return self.files_of(task, template, self.project_targets())
 
     def ministudy(self, task: str):
         """The ``MiniStudy`` a template makes now, filled in exactly as
@@ -678,8 +673,8 @@ class QDOBackend(SwitchableStore):
         files, _ = self.generate(task)
         return self._load_study(yaml.safe_load(files[MINISTUDY]))
 
-    def _generate_from_template(
-        self, task: str, template: Template
+    def files_of(
+        self, task: str, template: Template, project_targets: list[dict]
     ) -> tuple[dict[str, str], str]:
         """Fill a ministudy template for one subsystem and give it the
         project's opt targets that fit; the MiniStudy is rebuilt (and
@@ -690,7 +685,7 @@ class QDOBackend(SwitchableStore):
         p, v = self.project.parameter_targets(), self.store_values()
         ministudy, candidates = render(
             template,
-            self.project_targets(),
+            project_targets,
             p,
             v,
             self.template_values(),
@@ -706,10 +701,22 @@ class QDOBackend(SwitchableStore):
             built,
             candidates,
             self.project.parameter_targets(),
-            self._design_components(),
+            self.design_component_names(),
             task=task,
             reasons=reasons,
         )
+        values = study_values(template, self.template_values())
+        project = filled_names(project_targets, values)
+        taken = {e.get("name") for e in entries}
+        named = {e.get("name"): e for e in candidates}
+        for name in filled_names(local_targets(template), values):
+            why = [reasons.get(name, "")]
+            if name not in taken:
+                why = [f"left out: {why_left_out(named[name], reasons)}"]
+            if name in project:
+                why.append("the project's: its template has one of its own for it")
+            if any(why):
+                reasons[name] = "; ".join(filter(None, why))
         # A helper's target written out (its formula as an expression):
         # the queued file is what runs, every field in view and editable,
         # and a later change of the helper never changes a queued study.
@@ -778,14 +785,14 @@ class QDOBackend(SwitchableStore):
     @uses_job_store
     def save_template(self, folder: Path, job, name: str) -> list[Path]:
         """Write a study's MiniStudy as ``ministudies/<name>.yaml`` ("Save
-        as template"), and those of its opt targets the project does not
-        have yet as ``opt_targets/<name>.yaml``.
+        as template"), with those of its opt targets that are not just the
+        project's as the template's own: the project's are shared, so they
+        are not touched.
 
         The file is ``<subsystem>_<name>.yaml`` when the study has a
         subsystem of the project, so the template stays with it
-        (``<subsystem>.<name>``). A target is the project's by its name
-        (``_new_targets``). The template is for one subsystem, names as
-        they are; to make it a family, put ``{placeholders}`` where the
+        (``<subsystem>.<name>``). The template is for one subsystem, names
+        as they are; to make it a family, put ``{placeholders}`` where the
         names differ.
         """
         folder = Path(folder)
@@ -795,21 +802,10 @@ class QDOBackend(SwitchableStore):
         entries = (
             yaml.safe_load((folder / TARGETS).read_text(encoding="utf-8")) or {}
         ).get("targets") or []
-        from .qdo_templates import check_name
-
-        # A pair, or nothing: the ministudy's name is checked first and
-        # the targets, which can still be refused, are written first.
-        check_name(name)
-        if (self.ministudy_dir / f"{name}.yaml").exists():
-            raise TemplateError(
-                f"ministudies/{name}.yaml already exists; pick another name"
-            )
-        new = self._new_targets(entries, name)
-        written = []
-        if new:
-            written.append(write_targets(self.opt_targets_dir, name, new))
-        written.insert(0, write_ministudy(self.ministudy_dir, name, ministudy))
-        return written
+        own = self._own_targets(entries, name, job)
+        if own:
+            ministudy = {**ministudy, LOCAL: own}
+        return [write_ministudy(self.ministudy_dir, name, ministudy)]
 
     def rename_template(self, key: str, new_name: str) -> Path:
         """Rename the ministudy template behind study ``key``: its file,
@@ -876,9 +872,36 @@ class QDOBackend(SwitchableStore):
             out.append(entry)
         return out
 
+    def _own_targets(self, entries: list, name: str, job) -> list[dict]:
+        """A study's opt targets that its template must have itself: those
+        the project does not have (``_new_targets``) or has otherwise, and
+        those that were its template's own."""
+        from . import qdo_files as qf
+
+        def body(entry):
+            plain = yaml.safe_load(dump_yaml(qf.flatten(entry) or entry))
+            return {k: v for k, v in plain.items() if k != qf.ACTIVE}
+
+        template = self.templates().get(job.task)
+        kept: set = set()
+        if template is not None:
+            values = study_values(template, self.template_values())
+            kept = set(filled_names(local_targets(template), values))
+        forms = self._target_forms()
+        shared = {e["name"] for e in forms}
+        out = self._new_targets(entries, name)
+        for entry in entries:
+            if not isinstance(entry, dict) or entry.get("name") not in shared:
+                continue
+            same = [e for e in forms if e["name"] == entry["name"]]
+            if entry["name"] in kept or body(entry) not in map(body, same):
+                out.append(dict(entry))
+        return out
+
     def _target_forms(self) -> list[dict]:
         """Every project opt target as its file holds it, and as filled
-        in for each subsystem that sets its placeholders."""
+        in for each subsystem that sets its placeholders, by the names its
+        templates have for it too (``{branch}``)."""
         from .qdo_templates import fill
 
         base = self.template_values()
@@ -887,6 +910,10 @@ class QDOBackend(SwitchableStore):
             {**base, **subject["values"], "subject": key}
             for key, subject in self.subjects().items()
         ]
+        for template in self.templates().values():
+            values = study_values(template, base)
+            if values not in value_sets:
+                value_sets.append(values)
         out = []
         for entry in self.project_targets():
             out.append(entry)
@@ -1009,7 +1036,7 @@ class QDOBackend(SwitchableStore):
             self._design_cache = (stamp, design, names)
             return names
 
-    def _design_components(self) -> set[str] | None:
+    def design_component_names(self) -> set[str] | None:
         """Every component name of the built design, or None when the
         project has no ``design()`` or it does not build."""
         try:
@@ -1270,6 +1297,29 @@ class QDOBackend(SwitchableStore):
             pins(getattr(cap, "open_pins", None), where)
         return problems
 
+    def conductors(self, components) -> list[list[str]] | None:
+        """The conductors of a capacitance model of these components, read
+        off the built design (``qdo_conductors``); None when not known."""
+        return qdo_conductors.conductors(self._design_cache[1], components)
+
+    @staticmethod
+    def _no_such_conductors(study, target, conductors) -> list[str]:
+        """The conductors of a capacitance target that no capacitance study
+        has; none said when the design is not known (QDO warns at solve)."""
+        chained = getattr(study, "capacitance_matrix_studies", None) or []
+        nets = [
+            conductors(c.qiskit_component_names) if conductors else None
+            for c in chained
+        ]
+        if not nets or None in nets:
+            return []
+        every = [net for found in nets for net in found]
+        return [
+            why
+            for name in getattr(target, "involved_modes", None) or []
+            if (why := qdo_conductors.unknown(str(name), every))
+        ]
+
     def _design_built(self) -> bool:
         """Whether the design is built and kept (``design_names``): a
         design that failed is not cached, so this is not asked of it
@@ -1316,13 +1366,24 @@ class QDOBackend(SwitchableStore):
             )
         ]
 
+    def deep_problems(self, folder: Path) -> list[str]:
+        """What ``check_folder`` adds with ``deep``, for a study without
+        values of its own."""
+        texts = {
+            name: yaml.safe_load((Path(folder) / name).read_text("utf-8"))
+            for name in (MINISTUDY, TARGETS)
+        }
+        return self._deep_problems(
+            texts, self.store_values(), dict(self.project.parameter_targets())
+        )
+
     def _deep_problems(
         self, texts: dict, variables: dict, params: dict | None = None
     ) -> list[str]:
         from . import qdo_files as qf
 
         problems = []
-        study = None
+        study = conductors = None
         try:
             study = self._load_study(
                 texts[MINISTUDY],
@@ -1336,6 +1397,10 @@ class QDOBackend(SwitchableStore):
                 problems.extend(self._name_problems(study))
                 if self._design_built():
                     problems.extend(self._cut_problems(study))
+                    conductors = self.conductors
+                problems.extend(
+                    f"{MINISTUDY}: {x}" for x in value_problems(study, conductors)
+                )
         except Exception as exc:  # noqa: BLE001
             problems.append(f"{MINISTUDY}: {type(exc).__name__}: {exc}")
         produced = study_parameters(study) if study is not None else None
@@ -1364,9 +1429,12 @@ class QDOBackend(SwitchableStore):
             if produced is not None:
                 for target in built:
                     par = _target_parameter(target)
-                    # A capacitance entry's conductors are only known to
-                    # Ansys: not refused on a guess (QDO warns at solve).
-                    if not _is_capacitance_target(target) and par not in produced:
+                    if _is_capacitance_target(target):
+                        problems.extend(
+                            f"{TARGETS} target {n}: {x}"
+                            for x in self._no_such_conductors(study, target, conductors)
+                        )
+                    elif par not in produced:
                         problems.append(
                             f"{TARGETS} target {n}: this study does not "
                             f"measure {par!r}; switch the target off or "
@@ -1646,18 +1714,19 @@ class QDOBackend(SwitchableStore):
         ``{field path: {"options": [{"value", "label"}], "multi": bool}}``.
         The MiniStudy's ``modes`` and each chained study's ``mode``: the
         project's modes, read off its parameter targets as the mode check
-        reads them (``_param_modes``), lowest target frequency first."""
+        reads them (``_param_modes``), lowest target frequency first. And
+        the conductors a chained study names, once the design is built."""
         if name != MINISTUDY or not isinstance(data, dict):
             return {}
+        out = self.conductor_choices(data, [lambda x: x])
         try:
             targets = dict(self.project.parameter_targets())
         except Exception:  # noqa: BLE001 -- nothing to pick from then
-            return {}
+            return out
         options = mode_options(targets)
         if not options:
-            return {}
+            return out
         args = data.get("args") or {}
-        out: dict[tuple, dict] = {}
         if "modes" in args:
             out[("args", "modes")] = {"options": options, "multi": True}
         for n, chained in enumerate(args.get("capacitance_matrix_studies") or []):
@@ -1666,6 +1735,47 @@ class QDOBackend(SwitchableStore):
                     "options": options,
                     "multi": False,
                 }
+        return out
+
+    def conductor_choices(self, data: dict, fills: list) -> dict[tuple, dict]:
+        """``field_choices`` of the conductors that the chained studies of a
+        MiniStudy's data name; {} while the design is not built.
+
+        Args:
+            fills: Functions that fill in a component's name: one for each
+                study made of the data.
+        """
+        if not self._design_built():
+            return {}
+        out: dict[tuple, dict] = {}
+        chained = (data.get("args") or {}).get("capacitance_matrix_studies")
+        for n, one in enumerate(chained or []):
+            args = (one.get("args") if isinstance(one, dict) else None) or {}
+            names = args.get("qiskit_component_names")
+            options: dict[str, dict] = {}
+            for fill_in in fills if isinstance(names, list) else []:
+                filled = [fill_in(str(x)) for x in names]
+                if any("{" in x for x in filled):
+                    continue  # a key with no value: no component to look up
+                for net in self.conductors(filled) or []:
+                    options.update(
+                        {o["value"]: o for o in qdo_conductors.choices([net])}
+                    )
+            for argument in qdo_conductors.ARGUMENTS if options else ():
+                if argument in args:
+                    ground = {
+                        "value": qdo_conductors.GROUND,
+                        "label": qdo_conductors.GROUND,
+                    }
+                    out[("args", "capacitance_matrix_studies", n, "args", argument)] = {
+                        "options": (
+                            [ground]
+                            if argument == "ground_plane_capacitance_name"
+                            else list(options.values())
+                        ),
+                        "multi": isinstance(args[argument], list),
+                        "what": "conductor",
+                    }
         return out
 
     def make_item(self, name: str, choice: str) -> dict:
@@ -2653,6 +2763,18 @@ def study_targets(
             on_params |= parameters
         out.append(entry)
     return out
+
+
+def why_left_out(entry: dict, reasons: dict[str, str]) -> str:
+    """Why ``study_targets`` (which filled ``reasons``) did not take an
+    entry."""
+    from . import qdo_files as qf
+
+    if why := reasons.get(str(entry.get("name"))):
+        return why.removeprefix("left out: ")
+    if all(_is_capacitance_target(t) for t in qf.entry_targets(entry)):
+        return "no capacitance study of the MiniStudy draws its conductors"
+    return "its modes are not all modes of the MiniStudy"
 
 
 #: A parameter kind's unit, by the name's ending (QDO's

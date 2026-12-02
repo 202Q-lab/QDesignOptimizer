@@ -75,6 +75,17 @@ names a target)::
 When a study is made it takes every target whose modes are all modes of
 its MiniStudy (``QDOBackend``); see there for which start switched on.
 
+**A template's own (local) opt targets** are entries of the same kind in
+its file, for its studies alone::
+
+    opt_targets:
+    - name: "{subject}_freq"
+      ...
+
+One with the name of a project's target is used in its place (with
+``active: false``, neither is); of two for the same parameter or design
+variable, the template's own is the one switched on.
+
 Names a design defines once -- a component, a mode, a pin -- can come
 from the project rather than be typed into every template: an adapter
 with a ``template_values()`` hook supplies ``{name: value}`` to every
@@ -117,6 +128,8 @@ SUBSYSTEMS_FILE = "subsystems.yaml"
 _MINISTUDY_KEYS = {"class", "args", "extra"}
 #: ... and beside it, the values each of its placeholders takes.
 INPUTS = "inputs"
+#: ... and the opt targets that are only for its studies.
+LOCAL = "opt_targets"
 
 _MINISTUDY_HEADER = """\
 MiniStudy template: the MiniStudy alone. Queueing it fills in
@@ -126,7 +139,8 @@ MiniStudy template: the MiniStudy alone. Queueing it fills in
   "=..."  an expression of p['<parameter target>'] and
           v['<design variable>'], as they stand when queued
 and gives the study every opt target (../opt_targets/) whose modes are
-all modes of this MiniStudy."""
+all modes of this MiniStudy; an  opt_targets:  list here is for its
+studies alone, used in place of the project's of the same name."""
 
 _TARGETS_HEADER = """\
 Opt targets of the project. Each has a name, unique in the project; a
@@ -239,11 +253,12 @@ def discover_templates(
         try:
             data = _read(path)
             literals = data.pop(INPUTS, None)
+            _check_local(data.pop(LOCAL, None))
             extra = sorted(set(data) - _MINISTUDY_KEYS)
             if extra:
                 raise TemplateError(
                     f"{extra}: a ministudy template is the MiniStudy "
-                    f"(class, args, extra) and its inputs"
+                    f"(class, args, extra), its inputs and its own opt_targets"
                 )
             if "class" not in data:
                 raise TemplateError("needs class: (the MiniStudy)")
@@ -359,6 +374,51 @@ def _literals(data: Any, needed: set[str]) -> dict[str, tuple]:
     return {str(k): tuple(v) for k, v in data.items()}
 
 
+def _check_local(data: Any) -> None:
+    """Refuse an ``opt_targets:`` of a template that is not a list of named
+    targets.
+
+    Raises:
+        TemplateError: If it is not.
+    """
+    if data is None:
+        return
+    if not isinstance(data, list) or not all(isinstance(e, dict) for e in data):
+        raise TemplateError("opt_targets: a list of opt targets, as in opt_targets/")
+    names = [e.get("name") for e in data]
+    if not all(isinstance(n, str) and n.strip() for n in names):
+        raise TemplateError("every opt target needs a name")
+    twice = sorted({n for n in names if names.count(n) > 1})
+    if twice:
+        raise TemplateError(f"two opt targets of it are called {', '.join(twice)}")
+
+
+def local_targets(template: Template) -> list[dict]:
+    """The template's own opt targets, as its file holds them."""
+    return list(_read(template.ministudy_file).get(LOCAL) or [])
+
+
+def filled_names(entries: list[dict], values: dict) -> dict[str, int]:
+    """``{name: index}`` of the targets that can be filled in with
+    ``values``, by the name they then have."""
+    out: dict[str, int] = {}
+    for i, entry in enumerate(entries):
+        try:
+            name = fill(entry.get("name"), values, {}, {}, expressions=False)
+        except TemplateError:
+            continue  # written for other subsystems
+        out.setdefault(str(name), i)
+    return out
+
+
+def study_values(template: Template, project_values: dict | None = None) -> dict:
+    """What a study's ``{placeholders}`` are filled in with."""
+    values = {**(project_values or {}), **template.values}
+    if template.subject:
+        values["subject"] = template.subject
+    return values
+
+
 def _split_stem(stem: str, subjects: dict) -> tuple[str, str]:
     """``(subject, name)`` of a template without placeholders: the
     longest subsystem key the file name starts with (``squid_kappa`` ->
@@ -460,7 +520,9 @@ def component_names(template: Template, project_values: dict | None = None) -> s
             for inner in value:
                 look(inner)
 
-    look(fill(_read(template.ministudy_file), values, {}, {}, expressions=False))
+    data = _read(template.ministudy_file)
+    data.pop(LOCAL, None)
+    look(fill(data, values, {}, {}, expressions=False))
     return names
 
 
@@ -655,9 +717,10 @@ def render(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     project_values=None,
     keep_expressions: bool = False,
 ) -> tuple[dict, list]:
-    """The ministudy data for one subsystem, and every project opt
-    target that can be filled in with its values (which of them fit the
-    study's modes is the backend's to say).
+    """The ministudy data for one subsystem, and every opt target that
+    can be filled in with its values (which of them fit the study's modes
+    is the backend's to say): the template's own, then the project's that
+    none of those has the name of.
 
     Args:
         targets: The project's entries (``load_targets``).
@@ -671,11 +734,16 @@ def render(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         TemplateError: If the ministudy cannot be read or filled, or a
             target's expression fails.
     """
-    values = {**(project_values or {}), **template.values}
-    if template.subject:
-        values["subject"] = template.subject
+    values = study_values(template, project_values)
     data = _read(template.ministudy_file)
     data.pop(INPUTS, None)
+    # Its own come first: the first target that chases a parameter or
+    # tunes a variable has it (``study_targets``).
+    filled = [
+        fill(entry, values, p, v, f"its own target {entry.get('name')}")
+        for entry in data.pop(LOCAL, None) or []
+    ]
+    own = {entry["name"] for entry in filled}
     ministudy = fill(
         data,
         values,
@@ -684,12 +752,13 @@ def render(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         "ministudy",
         expressions=not keep_expressions,
     )
-    filled = []
     for entry in targets:
         try:
-            filled.append(fill(entry, values, p, v, f"target {entry.get('name')}"))
+            entry = fill(entry, values, p, v, f"target {entry.get('name')}")
         except MissingValue:
             continue  # written for other subsystems
+        if entry.get("name") not in own:
+            filled.append(entry)
     return ministudy, filled
 
 

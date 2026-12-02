@@ -1,28 +1,35 @@
 """What a study template holds, for its page in the GUI, the keys kept.
 
 The same parts a study has, before anything is filled in: the MiniStudy
-(``res_{branch}``), the opt targets its studies take, and the parameter
-targets and design variables those use, with the value of each for every
-subsystem the template fits. Nothing is written.
+(``res_{branch}``), the opt targets its studies take (its own and the
+project's), and the parameter targets and design variables those use, with
+the value of each for every subsystem the template fits. Nothing is
+written.
 """
 
 from __future__ import annotations
 
 import re
+from functools import partial
 from typing import Any
 
 from . import qdo_files as qf
+from .qdo_template_check import listed, study_problems
 from .qdo_template_edit import edit_data
 from .qdo_templates import (
     INPUTS,
+    LOCAL,
     Template,
     TemplateError,
     _read,
     evaluate,
     fill,
+    filled_names,
+    local_targets,
     placeholders_in,
     put_back,
     render,
+    study_values,
 )
 
 _USED = re.compile(r"""\b([pv])\[\s*(['"])(.+?)\2\s*\]""")
@@ -42,8 +49,12 @@ def template_page(
 
     Returns:
         ``ministudy`` and ``targets`` (the data of the two files, keys
-        kept), ``problem`` (why a study cannot be made of it now), ``notes``
-        (``[(target, why it is off)]``), ``studies`` (one column each:
+        kept), ``problem`` (why a study cannot be made of it now), ``stopped``
+        (why one that is made would not run), ``notes``
+        (``[(target, why it is off)]``), ``origins`` (of each target: whether
+        it is ``local``, with a ``flag``, and the other templates that ``use``
+        it, that have it ``off``, and of which it is ``unknown``), ``studies``
+        (one column each:
         ``{"study", "inputs"}``), and ``parameters`` and ``variables``
         (``[{"name", "use", "names", "values"}]``, the last two one per
         study; a value of None is not set). ``edit``: what its forms edit
@@ -79,17 +90,23 @@ class _Page:
         self.v = backend.store_values()
         self.raw = _read(template.ministudy_file)
         self.raw.pop(INPUTS, None)
+        self.raw.pop(LOCAL, None)
+        #: The targets there are: the template's own, then the project's.
+        self.local = local_targets(template)
+        self.entries = [*self.local, *backend.project_targets()]
         self.problem = ""
-        #: The project's entry (its index) -> the studies that have it on.
-        self.on: dict[int, set[str]] = {}
+        self.stopped = ""
+        #: The entry (its index) -> the studies that have it on.
+        self.on: dict[int, set[str]] = {i: set() for i in range(len(self.local))}
+        #: Those of them some study takes, on or off.
+        self.taken: set[int] = set()
+        #: Its own that a study does not take -> why.
+        self.left_out: dict[int, str] = {}
         #: Why a target is off or left out -> the studies it is so in.
         self.notes: dict[tuple[str, str], list[str]] = {}
 
     def values(self, study: Template) -> dict:
-        out = {**self.base, **study.values}
-        if study.subject:
-            out["subject"] = study.subject
-        return out
+        return study_values(study, self.base)
 
     def content(self) -> dict[str, Any]:
         from .qdo import MINISTUDY, TARGETS
@@ -104,6 +121,8 @@ class _Page:
             "ministudy": ministudy,
             "targets": {"targets": entries},
             "problem": self.problem,
+            "stopped": self.stopped,
+            "origins": self._origins(),
             "notes": [
                 (
                     name,
@@ -127,7 +146,8 @@ class _Page:
                     self.backend,
                     self.template,
                     ministudy,
-                    [self.backend.project_targets()[i] for i in sorted(self.on)],
+                    [self.entries[i] for i in sorted(self.on)],
+                    len(self.local),
                 ),
                 "choices": {"ministudy": self._choices(ministudy), "targets": {}},
                 "files": {"ministudy": MINISTUDY, "targets": TARGETS},
@@ -157,33 +177,143 @@ class _Page:
                 built = qf.load_object(evaluate(data, self.p, self.v, "ministudy"))
                 if full is None:
                     full = put_back(qf.to_file_data(built), self.raw, keys=True)
-                self._note(study, entries, built, candidates)
+                self._note(study, built, candidates)
+                self.stopped = self.stopped or self._stopped(study)
             except Exception as exc:  # noqa: BLE001 -- shown on the page
                 self.problem = self.problem or f"{study.key}: {exc}"
         return full if full is not None else self.raw
 
-    def _note(self, study, entries, built, candidates) -> None:
-        from .qdo import study_targets
+    def _stopped(self, study) -> str:
+        """What would stop a study of the template from running."""
+        files, _ = self.backend.files_of(
+            study.key, study, self.backend.project_targets()
+        )
+        found = study_problems(self.backend, study.key, files)
+        return f"{study.key}: {listed(found)}" if found else ""
+
+    def _note(self, study, built, candidates) -> None:
+        from .qdo import study_targets, why_left_out
 
         reasons: dict[str, str] = {}
         taken = study_targets(
             built, candidates, self.p, self.names, task=study.key, reasons=reasons
         )
-        values = self.values(study)
-        index: dict[str, int] = {}
-        for i, entry in enumerate(entries):
-            try:
-                index[str(fill(entry.get("name"), values, {}, {}))] = i
-            except TemplateError:
-                continue  # written for other subsystems
+        index = filled_names(self.entries, self.values(study))
         for entry in taken:
-            on = self.on.setdefault(index[str(entry.get("name"))], set())
+            i = index[str(entry.get("name"))]
+            self.taken.add(i)
+            on = self.on.setdefault(i, set())
             if qf.is_active(entry):
                 on.add(study.key)
+        names = {e.get("name") for e in taken}
+        for entry in candidates:
+            i = index[str(entry.get("name"))]
+            if i < len(self.local) and entry.get("name") not in names:
+                self.left_out.setdefault(i, why_left_out(entry, reasons))
         for name, why in reasons.items():
             if name in index:
-                shown = self._plain(entries[index[name]].get("name"))
+                shown = self._plain(self.entries[index[name]].get("name"))
                 self.notes.setdefault((str(shown), why), []).append(study.key)
+
+    def _origins(self) -> list[dict[str, Any]]:
+        """Of each target shown, whose it is and what to know of that."""
+        used, unknown = self._used_elsewhere()
+        return [
+            {
+                "local": i < len(self.local),
+                "flag": self._flag(i) if i < len(self.local) else "",
+                "use": sorted(t for t, on in used.get(i, {}).items() if on),
+                "off": sorted(t for t, on in used.get(i, {}).items() if not on),
+                "unknown": sorted(unknown - set(used.get(i, {}))),
+            }
+            for i in sorted(self.on)
+        ]
+
+    def _used_elsewhere(self) -> tuple[dict[int, dict[str, bool]], set[str]]:
+        """The other templates that take each of the project's targets,
+        and whether it is on in a study of theirs; and the templates with a
+        study that cannot be made now, of which that is not known."""
+        from .qdo import study_targets
+
+        own, project = len(self.local), self.backend.project_targets()
+        out: dict[int, dict[str, bool]] = {}
+        unknown: set[str] = set()
+        for study in self.backend.templates().values():
+            path = study.ministudy_file
+            if path == self.template.ministudy_file:
+                continue
+            values = self.values(study)
+            try:
+                data, candidates = render(study, project, self.p, self.v, self.base)
+                theirs = filled_names(local_targets(study), values)
+                taken = study_targets(
+                    qf.load_object(data), candidates, self.p, self.names, task=study.key
+                )
+            except Exception:  # noqa: BLE001 -- that template's page says why
+                unknown.add(path.stem)
+                continue
+            index = filled_names(project, values)
+            for entry in taken:
+                name = str(entry.get("name"))
+                if name not in theirs:
+                    by = out.setdefault(own + index[name], {})
+                    by[path.stem] = by.get(path.stem, False) or qf.is_active(entry)
+        return out, unknown
+
+    def _flag(self, i: int) -> str:
+        """What a local target does to the project's: the one of its name
+        is not used, nor one for the same parameter."""
+        from .qdo import _target_parameter
+
+        def chased(entry) -> set:
+            try:
+                built = qf.entry_targets({**entry, qf.ACTIVE: True})
+            except Exception:  # noqa: BLE001 -- the study's own check says why
+                return set()
+            return {p for t in built if (p := _target_parameter(t))}
+
+        named: dict[str, None] = {}
+        rivals: dict[str, None] = {}
+        for study in self.studies:
+            values = self.values(study)
+            try:
+                mine = fill(self.entries[i], values, self.p, self.v)
+            except TemplateError:
+                continue
+            for entry in self.entries[len(self.local) :]:
+                try:
+                    other = fill(entry, values, self.p, self.v)
+                except TemplateError:
+                    continue
+                shown = str(self._plain(entry.get("name")))
+                if other.get("name") == mine.get("name"):
+                    named[shown] = None
+                elif chased(other) & chased(mine):
+                    rivals[shown] = None
+        if i not in self.taken:
+            if i not in self.left_out:
+                return ""  # no study can be made: the page says why
+            why = f"not used: {self.left_out[i]}"
+            if named:
+                why += (
+                    f"; nor is the project's opt target {', '.join(named)}, "
+                    "in whose place it is"
+                )
+            return why
+        parts = []
+        on = qf.is_active(self.entries[i])
+        if named:
+            parts.append(
+                f"used in place of the project's opt target {', '.join(named)}"
+                + ("" if on else ": switched off, so neither is")
+            )
+        if rivals:
+            parts.append(
+                "for the same parameter as the project's opt target "
+                + ", ".join(rivals)
+                + (", which is switched off here" if on and self.on[i] else "")
+            )
+        return "; ".join(parts)
 
     def _plain(self, value: Any) -> Any:
         """As the project wrote it; filled in for a template without
@@ -193,12 +323,11 @@ class _Page:
         return fill(value, self.values(self.template), {}, {}, expressions=False)
 
     def _targets(self) -> list[dict]:
-        """The project's entries the studies take, a helper's written out
-        as the target it makes; off when it is in every study."""
+        """The entries the studies take, a helper's written out as the
+        target it makes; off when it is in every study."""
         out = []
-        entries = self.backend.project_targets()
         for i in sorted(self.on):
-            entry = dict(self._plain(entries[i]))
+            entry = dict(self._plain(self.entries[i]))
             if not self.on[i]:
                 entry[qf.ACTIVE] = False
             out.append(qf.flatten(entry) or entry)
@@ -306,6 +435,9 @@ class _Page:
             path: {**choice, "options": self._keyed(choice["options"])}
             for path, choice in self.backend.field_choices(MINISTUDY, ministudy).items()
         }
+        fills = [partial(_filled_in, self.values(s)) for s in self.studies]
+        for path, choice in self.backend.conductor_choices(ministudy, fills).items():
+            out[path] = {**choice, "options": self._keyed(choice["options"])}
         if self.names:
             components = {
                 "options": self._keyed(
@@ -333,6 +465,13 @@ class _Page:
             if text != option["value"] and set(self._filled(text)) <= known:
                 keyed.append({"value": text, "label": text})
         return keyed + options
+
+
+def _filled_in(values: dict, text: str) -> str:
+    try:
+        return str(fill(text, values, {}, {}, expressions=False))
+    except TemplateError:
+        return text
 
 
 class _Rows:

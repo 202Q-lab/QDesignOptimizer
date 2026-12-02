@@ -15,8 +15,8 @@ args:
     args:
       mode: "resonator_{branch}"
       mode_freq_GHz: "=p['resonator_{branch}_freq'] / 1e9"
-      resonator_name: "res_{branch}"
-      waveguide_name: "tee_{branch}"
+      resonator_name: "second_cpw_tee_{branch}"
+      waveguide_name: "prime_cpw_tee_{branch}"
       impedance_ohm: 50
       qiskit_component_names: ["res_{branch}", "tee_{branch}"]
       resonator_type: lambda_4

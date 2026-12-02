@@ -67,11 +67,11 @@ python -m qdesignoptimizer.sequencer.app tutorials/example_simulation_sequencer/
 ```
 
 Open <http://127.0.0.1:8051>. Three areas, each scrolling on its own;
-drag the divider between left and right to share the width. Top left,
+drag the dividers between them to share the room. Top left,
 the **Shared queue** of every connected project: **Start**, **Stop
 after this study**, **Check queue**, the queue (drag rows to reorder;
 **Add** a study or a study sequence to it), the studies on hold, the
-completed ones and the runner log. Right, the **Study editor**: a study
+completed ones and the runner log. Right, the **Editor**: a study
 you pick opens read only (*Inspecting*); press **Edit** to change one
 that has not run yet (*Editing*, with **Done editing**, and for one on
 hold **Add to queue ▶**). A study that has run stays read only: **Edit
@@ -85,8 +85,8 @@ relative to the repository; hover for the full path), then its study
 sequence templates, study templates and campaigns, each heading with
 **+ New**. Pick a campaign to work in: it opens in the editor, and
 **+ New study** makes studies in it, from a study template or blank,
-on hold or straight into the queue. Below, the editor of whatever you
-pick opens in the Study editor. Each study "solves" for 5 s; a `tune_R1`
+on hold or straight into the queue. Whatever you pick opens in the
+Editor. Each study "solves" for 5 s; a `tune_R1`
 study sequence plus one more study takes about 15 s.
 
 ### Things to try
@@ -128,7 +128,7 @@ study sequence plus one more study takes about 15 s.
   adapter's code (`tune_R1`) opens read-only: save it under a new file
   name and a new name to change it. Every template has a name of its
   own; saving one under a name another has is refused.
-- **New study in the Study editor**: its header has **+ New blank study**
+- **New study in the Editor**: its header has **+ New blank study**
   (a MiniStudy from scratch) and **+ New study from template**; both
   make it in the project and campaign picked on the left, on hold or
   straight into the queue.
@@ -143,9 +143,14 @@ study sequence plus one more study takes about 15 s.
   the bottom of its page.
 - **Check before running**: *Check queue* in the GUI, or `check` in the
   CLI, rebuilds every queued study without solving. For one study,
-  **Validate** in the Study editor checks the same: that its files read,
-  its objects build, the names it gives are in the design and its
+  **Validate** in the Editor checks the same: that its files read,
+  its objects build, the names it gives are in the design (its
+  components, and the conductors of a capacitance study) and its
   targets and values resolve.
+- **Checks after a run**: tick them in a study's Job section; each says
+  what it asks of the result. With none ticked, whatever the solve gives
+  is accepted. One that could never pass in this project is greyed, with
+  the reason.
 - **Pre-renders**: **Pre-render** draws what each solver run
   of a study simulates (its components, with the airbridges the solve
   adds), the chip built with the design variables the study would
@@ -159,10 +164,14 @@ study sequence plus one more study takes about 15 s.
   values now for each input (`R1`, `R2`).
 - **Edit a template**: **Edit** on its page unlocks the MiniStudy (and
   the values each key takes) and the opt targets; a key is typed as it
-  is, `[res_{branch}, tee]`. Nothing is written before **Save**, which
-  changes only those lines of the file and refuses what no study could
-  be made of. The opt targets are the project's: a change is for every
-  template that takes them. Studies already made keep their own copy.
+  is, `[res_{branch}, tee]`. Nothing is written before **Save template**,
+  which saves both, changes only those lines of the files and refuses
+  what would stop a study, as its Validate says it: try a component
+  the design does not have, or `delta_f` 0. Each opt target says whether it is the
+  project's, and who else takes it, or local to this template. Change one
+  of the project's, and Save template asks: change it for every template,
+  or make a local copy in this one, used in its place. Studies already
+  made keep their own copy.
 - **Rename a template**: a study template's page, after **Edit**, has
   **Rename** (its file in `ministudies/`); a study sequence template is renamed by
   changing its file name and saving it. Studies already made keep their

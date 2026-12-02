@@ -78,6 +78,8 @@ class Section:
             off.
         active: False when switched off.
         note: A line under the heading.
+        tag: A word or two beside the heading.
+        flag: What to be aware of, under the heading.
     """
 
     path: tuple
@@ -87,6 +89,8 @@ class Section:
     item: bool = False
     active: bool = True
     note: str = ""
+    tag: str = ""
+    flag: str = ""
 
 
 def key(path) -> str:

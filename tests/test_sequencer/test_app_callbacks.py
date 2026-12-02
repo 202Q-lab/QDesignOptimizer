@@ -394,6 +394,56 @@ def test_every_study_field_explains_itself_on_hover():
     )  # pylint: disable=protected-access
 
 
+def _checks(value, names=("converged", "mode_identity"), off=None, **more):
+    """The checks' options as drawn, by value, and what is ticked."""
+    drawn = layout.checks_field(
+        {"type": "jf", "name": "checks"}, value, names, off, **more
+    )
+    box = drawn.children
+    return {o["value"]: o for o in box.options}, box.value
+
+
+def test_the_areas_have_dividers_and_titles():
+    page = str(layout.page())
+    for part in ("qs-splitter", "qs-splitter-rows", "qs-left", "qs-main"):
+        assert f"id='{part}'" in page, part
+    assert page.count("className='qs-area-head'") == 3
+    assert "'Editor'" in page and "(templates and studies)" in page
+
+
+def test_the_checks_are_ticked_and_say_what_they_ask():
+    options, ticked = _checks("converged")  # as a sequence's file may have it
+    assert list(options) == ["converged", "mode_identity"] and ticked == ["converged"]
+    assert "every target within its tolerance" in str(options["converged"]["label"])
+    assert not any(o["disabled"] for o in options.values())
+    assert all(o["disabled"] for o in _checks([], disabled=True)[0].values())
+
+
+def test_a_check_that_cannot_pass_can_only_be_taken_off():
+    off = {"mode_identity": "this project's solve does not check the modes"}
+    options, _ = _checks([], off=off)
+    assert options["mode_identity"]["disabled"]
+    assert "Would always fail: this project's solve" in str(
+        options["mode_identity"]["label"]
+    )
+    options, ticked = _checks(["mode_identity", "odd"], off=off)
+    assert ticked == ["mode_identity", "odd"]
+    assert not options["mode_identity"]["disabled"] and not options["odd"]["disabled"]
+    assert "not a check of this project" in str(options["odd"]["label"])
+
+
+def test_checks_ticked_in_another_order_are_no_edit():
+    from qdesignoptimizer.sequencer.app.callbacks import _unsaved
+
+    orig = {"job": layout.job_fields({"checks": ["a", "b"]})}
+    ids = [{"type": "jf", "name": "checks"}]
+    assert _unsaved({}, [["b", "a"]], ids, orig) == []
+    assert _unsaved({}, [["b"]], ids, orig) == ["job.yaml"]
+    drawn = layout.sequence_fields({"defaults": {"checks": "a, b"}})
+    live = {**drawn["fields"], "d_checks": ["b", "a"]}
+    assert layout.seq_state(live, []) == drawn
+
+
 def test_a_file_field_says_what_it_is_on_hover():
     from qdesignoptimizer.sequencer.app import form_layout, forms
 
@@ -770,7 +820,7 @@ def test_the_editor_explains_its_fields(bridge):
         "Single iteration",
     ]
     assert "abort: stop the runner here" in form
-    assert "e.g. converged" in form and "comma-separated" in form
+    assert "every target within its tolerance" in form
     assert "Write back on success: when the study succeeds" in form
 
 

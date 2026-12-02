@@ -25,7 +25,7 @@ for.
 - **Say who you are and why.** Set `QDO_SEQUENCER_AGENT=claude` in the
   environment, or pass `--by claude`, and pass `--why "<one line>"` on
   every `add` and `sequence`. The GUI tags the study "by claude"; the
-  reason shows on hover and in the study editor.
+  reason shows on hover and in the editor.
 - **Never start or stop the runner** unless the person (or the
   project's `CLAUDE.md`) says you may: `run` solves in Ansys. Queue
   studies; the person presses Start. A runner already going picks up new
@@ -91,7 +91,9 @@ is the example to copy; `demo/chip_qdo` a small one.
    whose modes it has: keep one from studies it does not belong in with
    `only_in: [<study or pattern>, ...]` or `not_in:` (`*.ro_bare`,
    `B1.rf_kappa`) -- a coupled model that only sees dressed modes must
-   not take the bare-frequency targets.
+   not take the bare-frequency targets. One that only one template needs
+   differently goes in that template's file, as `opt_targets:`: used in
+   place of the project's target of the same name.
 6. **Tolerances**: every target the person cares about gets one in
    `PARAM_SPECS` (a loop needs it on its `until` output). If the chip
    does not say, ask; a guess is marked as one in the file.

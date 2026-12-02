@@ -149,6 +149,15 @@ def _files(project, job_id):
     return {p.name: p.read_text("utf-8") for p in folder.iterdir()}
 
 
+def test_a_check_no_study_can_pass_is_said(tiny):
+    made, project = tiny
+    backend = project.backend
+    assert backend.checks_off({}) == {}
+    assert set(backend.checks_off({"strict_modes": False})) == {"mode_identity"}
+    made.modes_checked = None
+    assert "does not check the modes" in backend.checks_off({})["mode_identity"]
+
+
 def test_generate_writes_the_two_files(tiny):
     _, project = tiny
     job_id = project.add("X.freq", save=True)
@@ -417,7 +426,7 @@ def test_skeleton_problems_are_reported(tiny):
     # A header is not a MiniStudy.
     _skeletons(qdo_project, ministudy="study: {name: res}\n" + _SKELETON)
     project.backend.catalog()
-    assert any("and its inputs" in p for p in project.backend.catalog_problems)
+    assert any("its inputs and its own" in p for p in project.backend.catalog_problems)
 
 
 _MORE_TARGETS = """
