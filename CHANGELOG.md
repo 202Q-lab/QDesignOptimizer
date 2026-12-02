@@ -22,6 +22,10 @@ All notable changes to this project will be documented in this file.
     results.
 - The default `minimization_tol` is 1e-17 instead of 1e-12
 
+### Fixed
+- `DesignAnalysis` simulated the wrong setup if its eigenmode design already existed in Ansys while
+  another design was active
+
 
 ## [0.2.0] - 2026-10-07
 

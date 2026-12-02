@@ -166,7 +166,9 @@ class ScatteringParametersStudy:
         # open, leaving hfss.variable_manager as None.
         for key, value in design.variables.items():
             scattering_analysis_renderer.pinfo.design.set_variable(key, value)
-        scattering_analysis_renderer.add_drivenmodal_setup(
+        # Replace the setup of an earlier run. Otherwise the new setup gets another name.
+        scattering_analysis_renderer.pinfo.design.delete_setup("Setup_QDO")
+        setup = scattering_analysis_renderer.add_drivenmodal_setup(
             name="Setup_QDO",
             max_delta_s=0.001,
             min_passes=self.passes,
@@ -205,15 +207,11 @@ class ScatteringParametersStudy:
             )
         start_freq = center_frequency - self.bandwidth / 2
         stop_freq = center_frequency + self.bandwidth / 2
-        setup = scattering_analysis_renderer.pinfo.get_setup(name="Setup_QDO")
-        try:
-            setup.delete_sweep("Sweep")
-        except Exception:  # pylint: disable=broad-exception-caught
-            pass  # there is no sweep to delete the first time
+        scattering_analysis_renderer.pinfo.get_setup(name=setup.name)
         if eigenmode_setup is not None:
             setup.setup_link(eigenmode_setup)
         scattering_analysis_renderer.add_sweep(
-            setup_name="Setup_QDO",
+            setup_name=setup.name,
             name="Sweep",
             start_ghz=start_freq,
             stop_ghz=stop_freq,
@@ -231,7 +229,7 @@ class ScatteringParametersStudy:
             raise ValueError(
                 "Invalid number of ports. Only 1 or 2 ports are supported."
             )
-        scattering_analysis_renderer.analyze_sweep("Sweep", "Setup_QDO")
+        scattering_analysis_renderer.analyze_sweep("Sweep", setup.name)
         self.Sij = scattering_analysis_renderer.get_params(Sij)
         return self.Sij
 

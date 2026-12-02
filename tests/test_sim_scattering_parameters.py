@@ -226,6 +226,7 @@ def make_design_analysis(mini_study):
     analysis.update_var = MagicMock()
     analysis.run_eigenmodes = MagicMock(side_effect=eigenmode_results)
     analysis.run_epr = MagicMock(return_value=None)
+    analysis._activate_eigenmode_design = MagicMock()
     return analysis
 
 

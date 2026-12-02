@@ -309,6 +309,7 @@ class DesignAnalysis:
 
         self.optimization_results: list[dict] = []
         self.minimization_results: list[dict] = []
+        self._connect_ansys()
         self.setup_eigenmode()
         self._validate_opt_targets()
         self.extracted_junctions_for_epr()
@@ -465,9 +466,12 @@ class DesignAnalysis:
         """Get names of all endcap ports in the design."""
         return [f"endcap_{comp}_{name}" for comp, name, _ in self.mini_study.port_list]
 
-    def setup_eigenmode(self):
-        """Connect to Ansys and configure the eigenmode setup."""
-        log.info("Eigenmode setup")
+    def _connect_ansys(self):
+        """Connect to the project which is active in Ansys.
+
+        Called only once, so that the optimization stays in this project even if another
+        project is opened in Ansys while it runs.
+        """
         self.eig_solver = EPRanalysis(self.design, "hfss")
         self.eig_solver.sim.setup.name = "Resonator_setup"
         self.renderer = self.eig_solver.sim.renderer
@@ -476,12 +480,25 @@ class DesignAnalysis:
         )
         self.eig_solver.setup.sweep_variable = "dummy"
         self.renderer.start()
+
+    def _activate_eigenmode_design(self):
+        """Point the Ansys connection at the eigenmode design and its setup.
+
+        Scattering studies share this connection and leave it at their own design.
+        """
         self.renderer.activate_ansys_design(
             self.mini_study.design_name,
             "eigenmode",
         )
         self.pinfo = self.renderer.pinfo
+        # activate_ansys_design switches the design but keeps the setup of the previous one
+        self.pinfo.setup_name = None
+        self.pinfo.connect_setup()
         self.setup = self.pinfo.setup
+
+    def setup_eigenmode(self):
+        """Activate the eigenmode design and configure its setup."""
+        self._activate_eigenmode_design()
         self.setup.n_modes = len(self.mini_study.modes)
         self.setup.passes = self.mini_study.nbr_passes
         self.setup.delta_f = self.mini_study.delta_f
@@ -950,6 +967,7 @@ class DesignAnalysis:
                     (param(mode, KAPPA), kappa)
                 )
                 iteration_result["scattering_parameters_Sij"].append((mode, Sij))
+            self._activate_eigenmode_design()
 
         iteration_result["design_variables"] = dict(deepcopy(self.design.variables))
         iteration_result["system_optimized_params"] = deepcopy(
