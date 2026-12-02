@@ -143,6 +143,9 @@ For a session that continues this work. Written 2026-12-01.
    the one name for every opt target off. Each tab of a study says what it
    is and when it is read; the README's "Which value a study runs with" has
    the picture (`docs/source/sequencer_values.svg`).
+   What people read says study, never job or (as a noun) run: one study, on
+   hold, queued, running, completed, and its study settings. `job.yaml`, the
+   command `run` and the names in the code (`Job`, `runs`) stay.
    Not there: adding
    a new item to a file's list in Edit for next rounds (the editor's
    Add).

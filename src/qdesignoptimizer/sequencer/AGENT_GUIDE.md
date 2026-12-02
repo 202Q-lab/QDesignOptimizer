@@ -103,7 +103,7 @@ is the example to copy; `demo/chip_qdo` a small one.
    is off or left out -- read that list. An open cut the study check
    refuses is either a mistake or listed under `extra:
    deliberate_open_cuts`.
-8. **First runs** (with the person, who starts the runner): one
+8. **First studies** (with the person, who starts the runner): one
    simulation-only study per kind (`add --simulation-only`), to see the
    modes come out with the right names and, for Q3D, to read the net
    names a capacitance target needs.
@@ -134,7 +134,7 @@ is the example to copy; `demo/chip_qdo` a small one.
 | Stop the runner once the current study (or sweep point) is done | `stop` (only where you may) |
 | End the study being solved now and stop (its worker; Ansys is left alone) | `stop --now` (only when the person asks) |
 | Take a queued or held study out (kept in `out/removed/`) | `remove <id>` |
-| Move old completed runs to `out/archive/` (the latest of each study stays) | `prune --older-than DAYS` (lists), `--yes` (moves; only when the person says) |
+| Move old completed studies to `out/archive/` (the latest of each study stays) | `prune --older-than DAYS` (lists), `--yes` (moves; only when the person says) |
 | A completed study's points or iterations as CSV | `export <id> [--to file.csv]` |
 | Run a completed study again | `requeue <completed folder name>` |
 | Wait for results | `wait <id> [<id> ...] [--timeout S]` |
@@ -167,7 +167,7 @@ the project's store. It is the one way to write a store value by hand:
 the record in `design_variables.meta.json` says who set it and why.
 `run --keep` (only where you may start the runner) waits for more
 studies instead of finishing on an empty queue; `run --notify` shows a
-desktop notification for each failed study and when the run ends
+desktop notification for each failed study and when the runner ends
 (Windows). While it runs, the runner keeps the computer awake (not the
 screen); sleep is allowed again when it ends.
 
@@ -217,7 +217,7 @@ adds its own in one of its `code_modules` (an edit there is a code
 change).
 
 - Its outputs are **declared** when the study is queued, with units from
-  the store, and fixed in `job.yaml` (`declared_outputs`). A run's
+  the store, and fixed in `job.yaml` (`declared_outputs`). The study's
   outputs are converted to them; one it does not declare, or a declared
   one it misses, fails the study.
 - They land in `result.json` as `values` (`{value, unit, error}`), and as
@@ -231,8 +231,8 @@ change).
 - The study's records are `iterations.json` (one per iteration: design
   variables, measured parameters and their units, capacitance matrices),
   a sweep's `points.json`. `reanalyse` runs the analysis again on them,
-  keeping the old outputs under `analyses`; the study's status stays its
-  run's, and if the new analysis does not hold, later studies cannot read
+  keeping the old outputs under `analyses`; the study's status stays what
+  it was, and if the new analysis does not hold, later studies cannot read
   its outputs (`r`).
 
 ## Sweep studies
@@ -264,7 +264,7 @@ the file, or a sequence entry's settings).
 - A failed point is marked and the rest run; without an analysis the
   study then fails. `stop` ends a sweep between points: the study is
   `stopped` (not failed) and keeps its points; `requeue <completed
-  folder name>` runs it again: points an earlier run solved with the same files and code are
+  folder name>` runs it again: points solved before with the same files and code are
   reused (`reused_from` in `points.json`), the rest solve. The Running section says
   `point 3/8 · about 1h 10m left`; the sweep's own `study.log` has a line per point.
 - An unbracketed anticrossing fails the study; with `on_failure: abort`
@@ -280,13 +280,13 @@ read another study's outputs: `r['<name>']['<output>']`, its error
 needed study's name in its sequence (entries take `name:`, and `needs`
 may list names) or its id.
 
-- The run read is the needed study's latest successful one; what was
-  read, and from which run, is in the study's `resolved/r.json`.
+- What is read is the needed study's latest success; what was read, and
+  from which completed study (folder), is in the study's `resolved/r.json`.
 - Units are tracked: `+`/`-` need one dimension (`r['s']['Lc'] - 55`
   is refused: write `55*um`), the result is converted to the unit of
   what it sets, and a wrong dimension is refused. `check` does this
   before anything runs, from the needed studies' declared outputs.
-- An expression reading two studies is refused when their runs used
+- An expression reading two studies is refused when they used
   different design values: the results must describe the same chip.
 - A goal relative to the state, e.g. a coupling capacitance:
   `C: "=r['q3d']['C'] * p['g'] / r['sweep']['g']"`.
@@ -339,14 +339,14 @@ repeat:
 
 - Every entry has a `name` (made from its study if left out); `needs`
   lists names (or a study id from before the loop). `r['<name>']` reads
-  the latest run of that entry in the loop; round 1 cannot read a run
-  that does not exist yet: give it `first:` keys.
+  the entry's latest study in the loop; round 1 cannot read a study
+  that has not run yet: give it `first:` keys.
 - `until`'s output must have a tolerance (`PARAM_SPECS`). Verdicts:
   **converged** (within tolerance, its error too), **unresolved**
   (within tolerance, its error larger: add points and One more round),
   or not met: then the step -- the entries after `until`'s, then
   `set:`, each value clamped to its `range`, written to the loop's store.
-  `v` in `set:` is the value `until`'s run used; if the store moved
+  `v` in `set:` is the value `until`'s study used; if the store moved
   since, the loop stops.
 - The last allowed round does not take its step unless
   `step_after_last_round: true`: the loop ends *max rounds reached* with
@@ -387,7 +387,7 @@ repeat:
 ## When the project's code changes
 
 If the chip's code changes (`design.py`, `names.py`, ...) the runner
-reloads it before its next study, and records the code version each run
+reloads it before its next study, and records the code version each study
 used (`code` in `result.json`). A study sequence that ran in part on the
 old code is held back ("code changed: continue or restart?" in the GUI)
 until it is decided: `decide <sNN> continue` (the rest runs on the new
@@ -405,7 +405,7 @@ outputs, the values it wrote back, its checks and its files. You are
 notified when it exits, so you can analyse as soon as the result lands
 instead of polling. Exit codes: 0 done, 1 failed, stopped or on hold, 2
 unknown id (1 when several projects are open), 3 `--timeout` reached. A
-requeued copy (`<id>_r2`) counts: `wait` follows the latest run.
+requeued copy (`<id>_r2`) counts: `wait` follows the latest.
 
 ## Reading results
 
@@ -416,7 +416,7 @@ A completed study is `out/completed/<id>_<start time>/`:
 - `study.log`, `convergence.png`, the picture of what it simulated;
 - `inputs/` (the files as queued) and `resolved/` (as run, every value
   filled in; `resolved/r.json`: what it read of other studies, and from
-  which runs);
+  which studies);
 - `iterations.json` (per iteration: design variables, measured
   parameters, matrices); for a sweep `points.json` and `point_NN/` (each
   point's own folder, with its `study.log`);
@@ -427,7 +427,7 @@ The store is `design_variables.json`; `design_variables.meta.json` says
 which study wrote each value and when. A campaign's study writes its
 campaign's store instead (`campaigns/<name>/`).
 
-`report` summarizes chosen runs (default: the latest of each study)
+`report` summarizes chosen completed studies (default: the latest of each study)
 and writes them to `out/reports/`; its table has a row per qubit with
 columns for the fabricated junction. Do not change `fabrication.yaml`
 (`--fab`) unless the person gives you the values.

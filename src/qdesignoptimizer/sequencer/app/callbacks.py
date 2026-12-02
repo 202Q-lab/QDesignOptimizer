@@ -1557,7 +1557,7 @@ def _edited(  # pylint: disable=too-many-arguments,too-many-positional-arguments
 
 
 def _unsaved(now: dict, fields, field_ids, orig) -> list[str]:
-    """Names of the files (and job.yaml) whose inputs differ from what
+    """Names of the files (and the study settings) whose inputs differ from what
     was last drawn or saved."""
     orig = orig or {}
     before = orig.get("forms") or {}
@@ -1570,7 +1570,7 @@ def _unsaved(now: dict, fields, field_ids, orig) -> list[str]:
         return value != job.get(name)
 
     if any(differs(i["name"], v) for i, v in zip(field_ids or [], fields or [])):
-        dirty.append("job.yaml")
+        dirty.append("the study settings")
     return dirty
 
 

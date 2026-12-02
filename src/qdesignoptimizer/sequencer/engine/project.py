@@ -367,7 +367,7 @@ class Project:
             if where == "missing":
                 return [f"needs {need}, which is not queued, on hold or completed"]
             if where == "failed":
-                return [f"needs {need}, whose runs failed; requeue it"]
+                return [f"needs {need}, which failed; requeue it"]
             if where == "stopped":
                 return [
                     f"needs {need}, which was stopped between its points; "

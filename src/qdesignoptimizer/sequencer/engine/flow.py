@@ -85,7 +85,7 @@ def left_out_text(flow: dict[str, Any]) -> str:
     if not flow.get("left_out"):
         return ""
     return (
-        "Not shown (replaced by a later run of the same study, and no "
+        "Not shown (the same study was run again later, and no "
         "study shown started from its values): " + ", ".join(flow["left_out"])
     )
 

@@ -157,7 +157,7 @@ def test_unsaved_edits_are_detected():
     edited = {'task.yaml|ff|["value"]': "2.0"}
     assert _unsaved(same, ["", []], fids, orig) == []
     assert _unsaved(edited, ["", []], fids, orig) == ["task.yaml"]
-    assert _unsaved(same, ["hi", []], fids, orig) == ["job.yaml"]
+    assert _unsaved(same, ["hi", []], fids, orig) == ["the study settings"]
 
 
 def test_file_spec_draws_one_pane(bridge):

@@ -1234,7 +1234,7 @@ def entry_files(project, loop_id: str, name: str) -> tuple[dict[str, str], str]:
                     if (inputs / n).is_file()
                 }
                 if found:
-                    return found, f"its run {folder}"
+                    return found, f"its latest study {folder}"
     files, _ = _generate(project.backend, entry["task"], state.get("campaign") or "")
     return (
         {n: files[n] for n in editable_files(project) if n in files},

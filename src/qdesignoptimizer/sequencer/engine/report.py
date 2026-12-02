@@ -71,7 +71,7 @@ DESIGN_PNG = "design.png"
 TABLE_PNG = "frequencies.png"
 FLOW_TEXT = (
     "Each card is a study, in the order they ran. Its header's colour is "
-    "the kind of simulation, with its runs, passes and iterations; the "
+    "the kind of simulation, with its passes and iterations; the "
     "picture is the model as Ansys drew it in the last iteration; the "
     "table has each design variable it tuned, first -> final value "
     "(\u2713: written back to the store), and the parameter it was tuned "
@@ -146,7 +146,7 @@ def resolve(workspace, wanted: list[str]) -> list[str]:
             or item in (f"{r['project']}/{r['id']}", f"{r['project']}/{r['study']}")
         ]
         if not latest:
-            raise ValueError(f"no completed run of {item!r}")
+            raise ValueError(f"no completed study {item!r}")
         keys.append(latest[0]["key"])
     return list(dict.fromkeys(keys))
 

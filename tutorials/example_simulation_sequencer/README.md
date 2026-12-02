@@ -10,6 +10,8 @@ into a queue:
   `opt_targets.yaml`, `job.yaml`) made from the project's templates when
   it is queued, editable until it runs and kept, with what it found,
   after;
+- it is the same study all the way, under one name: **on hold → queued →
+  running → completed** (or failed, or interrupted); its folder moves along;
 - studies run **one at a time**, in the order of the queue, unattended;
 - a study that ends on target **writes its tuned design variables back** into
   the project's `design_variables.json`, so the next study starts from
@@ -111,7 +113,8 @@ is the `QDOProject` protocol in
 ![Which value a study runs with: what is fixed when it is made, what is read when it starts, and what wins over what](../../docs/source/sequencer_values.svg)
 
 - **Fixed when the study is made**: its MiniStudy, its opt targets and its
-  job settings. They are copied into its folder, so a later change to the
+  study settings (`job.yaml`: iterations, checks, write back, and how the
+  queue treats it). They are copied into its folder, so a later change to the
   template, the project's opt targets or the sequence does not reach a
   study that is already queued. Edit the study itself, or queue it again.
 - **Read when it starts**: the design variables and the parameter targets.
@@ -393,8 +396,8 @@ own `.npy` and `_design_variables.json`.
 
 Open a queued study in the GUI:
 
-- **Pre-render** draws each solver run as it is saved: only
-  that run's components, with the airbridges the solver adds.
+- **Pre-render** draws each simulation as it is saved: only
+  its components, with the airbridges the solver adds.
 - The **MiniStudy** tab edits one study at a time. **Study:** at the top
   picks the MiniStudy (its HFSS eigenmode model) or one of its chained
   capacitance studies; below are that study's own settings. Each study
@@ -439,8 +442,8 @@ Before the first Ansys run:
 ### Reports
 
 **Report ...** under Completed (or `report` on the command line) makes
-a report of chosen completed studies; by default the latest run of each
-study, and you can tick any others to compare:
+a report of chosen completed studies; by default the latest of each
+study (a requeued copy counts as the same study), and you can tick any others to compare:
 
 - **brief**: one line per study, how many targets it had and its
   worst miss, and whether it wrote its values back;
@@ -456,10 +459,9 @@ study, and you can tick any others to compare:
   ended from its target and whether it was written back. An arrow from
   one study to a later one carries the design variables the later one
   started from as the earlier one wrote them back, so the diagram shows
-  how each study builds on the ones before it. A run that a later run of
-  the same study replaced, and that no study shown started from (a
-  failed attempt run again, values overwritten before anyone used them),
-  is left out and named below the diagram. It is drawn from what the
+  how each study builds on the ones before it. A study that
+  was run again later, and that no study shown started from (a failed
+  attempt, values overwritten before anyone used them), is left out and named below the diagram. It is drawn from what the
   studies recorded only (the values each started from, what each wrote
   back), so the same studies always give the same diagram: as a picture
   (`study_flow.png`) and as a Mermaid diagram, which GitHub, VS Code and
@@ -550,7 +552,7 @@ qdesignoptimizer.sequencer guide` prints them. A chip project's own
   runner starts the first study that may start; one whose needs have
   not all run successfully (a requeued copy, `<id>_r2`, counts) is
   passed over. A need that is queued again, or on hold, is waited for
-  even if an earlier run of it succeeded: the study runs on its new
+  even if it succeeded before: the study runs on its new
   result, not the old one. A study passed over stays where it is, and
   the studies after it move up. With nothing at all left that may
   start, the runner finishes and says which study waits for what (a
@@ -567,7 +569,7 @@ qdesignoptimizer.sequencer guide` prints them. A chip project's own
 - **When the code changes.** The project names its code
   (`code_files()` in `sequencer.py`; by default the `.py` files among
   `design_files()` and `sequencer.py` itself). Before each study the
-  runner reloads it if it changed, and every run records the version it
+  runner reloads it if it changed, and every study records the version it
   used (`code` in `result.json`); the GUI reloads too, and clears
   pre-renders drawn with the old code. A study on its own just runs on
   the new code. A study sequence that ran in part on the old code waits

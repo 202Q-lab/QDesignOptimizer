@@ -162,7 +162,7 @@ def test_a_failed_need_blocks_until_requeued(project):
     final = Runner(project).run()
     assert _ran(project) == [a]  # failed; b not run
     assert f"{b} needs {a} (failed)" in final.message
-    assert project.problems(b) == [f"needs {a}, whose runs failed; requeue it"]
+    assert project.problems(b) == [f"needs {a}, which failed; requeue it"]
     # A requeued copy (a_r2) counts once it succeeds.
     (failed,) = (p for p in project.queue.completed())
     copy = project.queue.requeue(failed, project.words)

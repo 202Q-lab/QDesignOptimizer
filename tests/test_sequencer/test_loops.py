@@ -562,7 +562,7 @@ def test_a_study_that_has_run_is_edited_for_the_next_rounds(project):
     loop_id = project.add_loop(_spec(max_rounds=1))
     Runner(project).run()
     files, source = lp.entry_files(project, loop_id, "sweep")
-    assert source.startswith("its run L01-sweep-r1a1")
+    assert source.startswith("its latest study L01-sweep-r1a1")
     assert "task.yaml" in files and "design_variables.json" not in files
     import yaml
 

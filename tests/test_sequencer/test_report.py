@@ -61,7 +61,7 @@ def test_a_study_id_picks_its_latest_run(project):
     (key,) = rp.resolve(workspace, [first["study"]])
     assert "_r" in key
     assert rp.resolve(workspace, [first["key"]]) == [first["key"]]
-    with pytest.raises(ValueError, match="no completed run"):
+    with pytest.raises(ValueError, match="no completed study"):
         rp.resolve(workspace, ["nothing-like-it"])
 
 

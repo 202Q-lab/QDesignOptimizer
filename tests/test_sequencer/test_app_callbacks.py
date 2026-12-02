@@ -261,7 +261,7 @@ def test_a_loop_study_is_edited_for_the_next_rounds_in_the_gui(loop_bridge):
     view = loop_bridge.loop_view("L01")
     assert "Edit for next rounds" in str(layout.loop_view(view))
     entry = loop_bridge.loop_entry_view("L01::sweep")
-    assert entry["source"].startswith("its run L01-sweep-r1a1")
+    assert entry["source"].startswith("its latest study L01-sweep-r1a1")
     assert "anticrossing" in entry["analysis"]
     drawn = str(layout.loop_entry_view(entry))
     assert "task.yaml" in drawn and "Save for next rounds" in drawn
@@ -453,7 +453,7 @@ def test_checks_ticked_in_another_order_are_no_edit():
     orig = {"job": layout.job_fields({"checks": ["a", "b"]})}
     ids = [{"type": "jf", "name": "checks"}]
     assert _unsaved({}, [["b", "a"]], ids, orig) == []
-    assert _unsaved({}, [["b"]], ids, orig) == ["job.yaml"]
+    assert _unsaved({}, [["b"]], ids, orig) == ["the study settings"]
     drawn = layout.sequence_fields({"defaults": {"checks": "a, b"}})
     live = {**drawn["fields"], "d_checks": ["b", "a"]}
     assert layout.seq_state(live, []) == drawn

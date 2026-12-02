@@ -237,7 +237,7 @@ def _queue_area() -> Any:
                         html.H3("On hold", id="title-hold", className="qs-h"),
                     ),
                     html.Div(
-                        "Not in the run order: the runner skips these until "
+                        "Not in the queue: the runner skips these until "
                         "you queue them (▶).",
                         className="qs-small",
                     ),
@@ -867,7 +867,7 @@ def _actions(row: dict, first: bool, last: bool) -> Any:
         [
             icon("up", "↑", "move up", first),
             icon("down", "↓", "move down", last),
-            icon("park", "⏸", "put on hold: out of the run order until queued again"),
+            icon("park", "⏸", "put on hold: out of the queue until queued again"),
             icon(
                 "remove",
                 "✕",
@@ -1120,7 +1120,7 @@ def _type_tag(row: dict) -> list:
                 html.Span(
                     row["settings"],
                     className="qs-tag qs-tag-type",
-                    title="the study's other run settings (job.yaml)",
+                    title="the study's other settings",
                 )
             ]
             if row.get("settings")
@@ -1366,6 +1366,7 @@ def details(data: dict | None, words: dict, editing: bool = False) -> Any:
                 optimization=data.get("optimization") or "Optimization",
                 check_names=data.get("check_names") or (),
                 checks_off=data.get("checks_off"),
+                files=[f.get("name") for f in data.get("files") or []],
             )
         )
     else:
@@ -1434,7 +1435,7 @@ def details(data: dict | None, words: dict, editing: bool = False) -> Any:
             "Pre-render",
             id="btn-preview",
             className="qs-btn",
-            title="draw what each solver run of this study simulates (its "
+            title="draw what each simulation of this study holds (its "
             "components, with the airbridges the solve adds), the chip "
             "built with the design variables it would fetch now (a few "
             "seconds)",
@@ -1804,6 +1805,7 @@ def _job_form(
     optimization: str = "Optimization",
     check_names=(),
     checks_off=None,
+    files=(),
 ) -> Any:
     def field(label, child, name=""):
         return html.Div(
@@ -1902,6 +1904,17 @@ def _job_form(
         )
     return html.Div(
         [
+            html.H3("Study settings", className="qs-h"),
+            html.Div(
+                "Iterations, checks, write back, and how the queue treats the "
+                "study."
+                + (
+                    " What is simulated, and how finely, is in the MiniStudy tab."
+                    if "ministudy.yaml" in files
+                    else ""
+                ),
+                className="qs-small",
+            ),
             html.Div([html.B("How it is solved"), picker, *rows], className="qs-form"),
             *extra,
             html.Div(
@@ -1988,7 +2001,7 @@ def _job_form(
                 ],
             ),
             html.Button(
-                "Save job.yaml",
+                "Save study settings",
                 id="btn-save-job",
                 className="qs-btn qs-btn-primary",
                 style={"display": "none"} if disabled else {},
@@ -2861,7 +2874,7 @@ def report_view(data: dict) -> Any:
         [
             html.H3("Report", className="qs-h"),
             html.Div(
-                "The latest run of every study is chosen; tick others to "
+                "The latest of each study is chosen; tick others to "
                 "compare. Each report is also written to out/reports/.",
                 className="qs-small",
             ),
@@ -3770,7 +3783,7 @@ def pins_table(components: list[dict], sel: dict, ports: bool) -> Any:
             rows.append(
                 html.Tr(
                     html.Td(
-                        f"{name}: not in the design (the run would fail on it)",
+                        f"{name}: not in the design (the study would fail on it)",
                         colSpan=4,
                         className="qs-problems",
                     )
@@ -4596,8 +4609,8 @@ def loop_form(view: dict) -> Any:
             row(
                 "first round",
                 loop_block("first", values["loop_first"], names),
-                "round 1's keys for a study, where its expressions read a run "
-                "that does not exist yet",
+                "round 1's keys for a study, where its expressions read a study "
+                "that has not run yet",
             ),
             row(
                 "when converged",

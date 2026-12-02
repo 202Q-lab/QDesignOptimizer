@@ -30,7 +30,7 @@
 <text x="874.75" y="217" font-size="13" fill="#ffffff" font-weight="600" text-anchor="middle">edited in</text>
 <text x="874.75" y="234" font-size="13" fill="#ffffff" font-weight="400" text-anchor="middle">this study</text>
 <path d="M767.5 220L788.5 220" stroke="#52606d" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
-<text x="42" y="280" font-size="15" fill="#1f2933" font-weight="700" text-anchor="start">Job</text>
+<text x="42" y="280" font-size="15" fill="#1f2933" font-weight="700" text-anchor="start">Study settings</text>
 <text x="42" y="298" font-size="12" fill="#52606d" font-weight="400" text-anchor="start">iterations, checks, write back</text>
 <rect x="214.0" y="260" width="166.5" height="48" rx="6" fill="#ffffff" stroke="#2b6cb0" stroke-width="1.2"/>
 <text x="297.25" y="281" font-size="13" fill="#1f2933" font-weight="400" text-anchor="middle">the project&#x27;s</text>

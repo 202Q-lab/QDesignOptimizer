@@ -33,7 +33,7 @@
         (--now: cut off the study being solved; Ansys is left alone)
     python -m qdesignoptimizer.sequencer <sequencer.py> remove <id>   (kept in out/removed/)
     python -m qdesignoptimizer.sequencer <sequencer.py> prune --older-than DAYS [--yes]
-        (old completed runs to out/archive/; nothing is deleted)
+        (old completed studies to out/archive/; nothing is deleted)
     python -m qdesignoptimizer.sequencer <sequencer.py> export <folder or id> [--to CSV]
     python -m qdesignoptimizer.sequencer <sequencer.py> requeue <completed folder name>
     python -m qdesignoptimizer.sequencer <sequencer.py> park <id>     (on hold; unpark <id> queues it)
@@ -123,11 +123,13 @@ def main(argv: list[str] | None = None) -> int:
     p_report.add_argument(
         "studies",
         nargs="*",
-        help="completed runs (folder names) or study ids (their latest "
-        "run); default: the latest run of every study",
+        help="completed studies, by folder name or id (the latest with that "
+        "id); default: the latest of each study",
     )
     p_report.add_argument(
-        "--all", action="store_true", help="every completed run, not the latest"
+        "--all",
+        action="store_true",
+        help="every completed study, not only the latest of each",
     )
     p_report.add_argument(
         "--show",
@@ -297,7 +299,7 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument(
         "--notify",
         action="store_true",
-        help="a desktop notification when the run ends (Windows)",
+        help="a desktop notification when the runner ends (Windows)",
     )
     p_stop = sub.add_parser("stop", help="stop once the current study is done")
     p_stop.add_argument(
@@ -312,8 +314,8 @@ def main(argv: list[str] | None = None) -> int:
     p_remove.add_argument("id")
     p_prune = sub.add_parser(
         "prune",
-        help="move old completed runs to out/archive/ (nothing is deleted; "
-        "the latest run of every study stays)",
+        help="move old completed studies to out/archive/ (nothing is "
+        "deleted; the latest of each study stays)",
     )
     p_prune.add_argument("--older-than", type=float, required=True, metavar="DAYS")
     p_prune.add_argument("--yes", action="store_true", help="move them (else list)")
@@ -342,7 +344,7 @@ def main(argv: list[str] | None = None) -> int:
     p_park.add_argument("id")
     p_unpark = sub.add_parser("unpark", help="move a study on hold to the queue")
     p_unpark.add_argument("id")
-    p_move = sub.add_parser("move", help="move a queued study in the run order")
+    p_move = sub.add_parser("move", help="move a queued study up or down the queue")
     p_move.add_argument("id")
     where = p_move.add_mutually_exclusive_group(required=True)
     where.add_argument("--first", action="store_true", help="run it next")
@@ -638,7 +640,7 @@ def _export(args, workspace: Workspace) -> int:
     if not path.is_dir():
         runs = project.runs_of(name)
         if not runs:
-            raise QueueError(f"{args.study}: no completed run")
+            raise QueueError(f"{args.study}: no such completed study")
         path = runs[-1]
     if st.result_of(path).get("status") in ("", st.RUNNING, st.COMMITTING):
         raise QueueError(f"{path.name} has not finished")
@@ -699,7 +701,7 @@ def _reanalyse(args, workspace: Workspace) -> int:
     if not path.is_dir():
         runs = project.runs_of(name)
         if not runs:
-            raise QueueError(f"{args.study}: no completed run")
+            raise QueueError(f"{args.study}: no such completed study")
         path = runs[-1]
     analysed = project.reanalyse(path, _analysis_file(args.analysis))
     print(f"{path.name}: {'ok' if analysed.get('ok') else 'failed'}")

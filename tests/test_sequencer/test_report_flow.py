@@ -189,7 +189,7 @@ def test_the_report_names_what_the_flow_leaves_out():
         _run("q_r2", "2026-11-20 10:00:00"),
     ]
     text = rp.full(runs)
-    assert "*Not shown (replaced by a later run" in text and ": q*" in text
+    assert "*Not shown (the same study was run again later" in text and ": q*" in text
 
 
 def test_a_card_shows_the_model_as_ansys_drew_it(tmp_path):

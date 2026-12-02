@@ -1203,7 +1203,7 @@ class QDOBackend(SwitchableStore):
         data = yaml.safe_load((Path(folder) / MINISTUDY).read_text("utf-8")) or {}
         runs = qdo_pins.runs(data)
         if not 0 <= run < len(runs):
-            raise ValueError("that run is no longer in the ministudy")
+            raise ValueError("that simulation is no longer in the MiniStudy")
         solver = runs[run]["solver"]
         study = self._study_in(Path(folder))
         hook = getattr(self.project, "bridge_settings", None)

@@ -27,7 +27,7 @@ MiniStudy, filled in, plus every opt target whose modes are its modes
 (here the frequency and the linewidth of its resonator). The one its
 simulation produces is switched on; the other is kept in the study's
 `opt_targets.yaml` with `active: false`, one flag to flip. `job.yaml`
-in the folder is its queue entry (study sequence, run settings, checks).
+in the folder has its study settings (iterations, checks, write back) and its sequence.
 
 Edit a template and the Add menu has it at once; save any study's
 MiniStudy as a new one with "Save as template"; check them all with
@@ -113,7 +113,7 @@ study sequence plus one more study takes about 15 s.
   study (written to its folder) and are never written back unless a
   target tunes them.
 - **On hold**: put a queued study on hold (⏸) and it moves to the On hold
-  list, out of the run order: the runner skips it, and you edit it there
+  list, out of the queue: the runner skips it, and you edit it there
   until you queue it again (▶). It lives in `out/hold/` (CLI: `park <id>`,
   `unpark <id>`, `add <study> --hold`).
 - **Notes**: every study has a notes field; `tune_all` sets one.
@@ -146,12 +146,12 @@ study sequence plus one more study takes about 15 s.
   its objects build, the names it gives are in the design (its
   components, and the conductors of a capacitance study) and its
   targets and values resolve.
-- **Checks after a run**: tick them in a study's Job section; each says
+- **Checks**: tick them in the study settings; each says
   what it asks of the result. With none ticked, whatever the solve gives
   is accepted. One that could never pass in this project is greyed, with
   the reason.
-- **Pre-renders**: **Pre-render** draws what each solver run
-  of a study simulates (its components, with the airbridges the solve
+- **Pre-renders**: **Pre-render** draws what each simulation
+  of a study holds (its components, with the airbridges the solve
   adds), the chip built with the design variables the study would
   fetch now (its campaign's or the project's, plus its own). The project
   needs a `design(variables)` hook (`chip_qdo` has none; the tutorial's
