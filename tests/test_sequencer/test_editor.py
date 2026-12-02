@@ -30,7 +30,7 @@ def _form(**over):
         "campaign": "",
         "defaults": {
             "settings": "seconds: 0",
-            "checks": "converged",
+            "checks": "on_target",
             "save": True,
             "on_failure": "continue",
         },
@@ -66,7 +66,7 @@ def test_a_sequence_template_is_saved_read_back_and_queued(bridge, project):
     raw = yaml.safe_load((project.root / "study_sequences" / "both.yaml").read_text())
     assert raw["defaults"] == {
         "settings": {"seconds": 0},
-        "checks": ["converged"],
+        "checks": ["on_target"],
         "save": True,
         "on_failure": "continue",
     }
@@ -79,7 +79,7 @@ def test_a_sequence_template_is_saved_read_back_and_queued(bridge, project):
     assert view["name"] == "Calibrate both" and not view["new"]
     assert [s["task"] for s in view["studies"]] == ["A.calibrate", "B.calibrate"]
     assert view["studies"][1]["settings"] == "seconds: 1"
-    assert view["defaults"]["checks"] == "converged"
+    assert view["defaults"]["checks"] == "on_target"
 
     # In the catalog at once, and queued like any study sequence.
     assert "queued 2" in bridge.add("sequence", "both")
@@ -245,12 +245,12 @@ def test_an_unchanged_template_saves_back_as_it_was(bridge, project):
     folder.mkdir()
     (folder / "same.yaml").write_text(
         "name: same\nnotes: why this exists\n"
-        "defaults: {checks: converged, notes: shared, save: true}\n"
+        "defaults: {checks: on_target, notes: shared, save: true}\n"
         "studies: [A.calibrate]\n",
         "utf-8",
     )
     view = bridge.sequence_view("same")
-    assert view["defaults"]["checks"] == "converged"
+    assert view["defaults"]["checks"] == "on_target"
     form = {
         "name": view["name"],
         "why_ordered": view["why_ordered"],
@@ -262,7 +262,7 @@ def test_an_unchanged_template_saves_back_as_it_was(bridge, project):
     bridge.save_sequence("same", form, overwrite=True)
     raw = yaml.safe_load((folder / "same.yaml").read_text())
     assert raw["notes"] == "why this exists"
-    assert raw["defaults"]["checks"] == ["converged"]
+    assert raw["defaults"]["checks"] == ["on_target"]
     assert raw["defaults"]["notes"] == "shared"
 
 
@@ -318,7 +318,7 @@ def test_an_untouched_sequence_editor_is_not_unsaved(bridge):
             "campaign": None,
             "d_settings": view["defaults"]["settings"],
             "d_checks": view["defaults"]["checks"],
-            "d_save": ["save"],
+            "d_save": "on target",
             "d_on_failure": view["defaults"]["on_failure"],
             **layout.loop_field_values(view["loop"]),
         },

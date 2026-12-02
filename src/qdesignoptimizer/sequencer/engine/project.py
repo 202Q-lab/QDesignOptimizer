@@ -649,7 +649,7 @@ class Project:
         task: str,
         settings: dict | None = None,
         checks: list[str] | None = None,
-        save: bool | None = None,
+        save: bool | str | None = None,
         on_failure: str | None = None,
         queue: FolderQueue | None = None,
         campaign: str = "",
@@ -721,7 +721,7 @@ class Project:
             declared_outputs=declared,
             needs_named=dict(needs_named or {}),
             checks=list(checks if checks is not None else []),
-            save=bool(save) if save is not None else False,
+            save=save or False,
             on_failure=on_failure or "abort",
             campaign=campaign,
             created=st.now(),
@@ -1176,7 +1176,7 @@ class Project:
                             if spec.entries[k - 1].name
                         },
                         checks=list(entry.checks or []),
-                        save=bool(entry.save),
+                        save=entry.save or False,
                         on_failure=entry.on_failure or "abort",
                         # What it uses: by default every earlier study of the
                         # sequence that writes back.

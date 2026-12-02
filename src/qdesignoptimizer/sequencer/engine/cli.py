@@ -165,7 +165,7 @@ def main(argv: list[str] | None = None) -> int:
     p_add.add_argument(
         "--simulation-only",
         action="store_true",
-        help="every target switched off: the study only measures",
+        help="every opt target switched off: nothing is judged or written back",
     )
     p_add.add_argument(
         "--settings",

@@ -54,7 +54,7 @@ def qdo(tmp_path):
     (root / "ministudies" / "X_freq.yaml").unlink()
     (root / "ministudies" / "res.yaml").write_text(_RES, "utf-8")
     (root / "opt_targets" / "resonators.yaml").write_text(_OPT, "utf-8")
-    (root / "subsystems.yaml").write_text("R1: One\nR2: Two\n")
+    (root / "template_inputs.yaml").write_text("R1: One\nR2: Two\n")
     made.design_variables_file.write_text(
         json.dumps({f"design_var_length_resonator_{n}": "5mm" for n in (1, 2)})
     )
@@ -134,7 +134,7 @@ def test_the_values_of_a_key_are_edited(bridge, qdo):
     assert (files, key) == ("res.yaml", "R2.res")  # R1.res is none any more
     assert "inputs: {branch: [2]}" in _mini(qdo) and "# coarse" in _mini(qdo)
     draft = _open(bridge, "R2.res")[MINI]
-    with pytest.raises(GuiError, match="which no subsystem sets"):
+    with pytest.raises(GuiError, match="R7.res would not run.*no component 'res_R7'"):
         _save(bridge, "R2.res", draft, _fields(MINI, draft, branch="R7, R8"))
     assert "branch: [2]" in _mini(qdo)
 
@@ -199,8 +199,8 @@ def test_two_mistakes_are_mended_one_at_a_time(bridge, qdo):
     assert bridge.template_page("R1.res")["stopped"] == ""
 
 
-def test_a_subsystem_the_design_lacks_is_not_in_the_way(bridge, qdo):
-    (qdo.root / "subsystems.yaml").write_text("R1: One\nR2: Two\nR3: Not drawn\n")
+def test_an_input_the_design_lacks_is_not_in_the_way(bridge, qdo):
+    (qdo.root / "template_inputs.yaml").write_text("R1: One\nR2: Two\nR3: Not drawn\n")
     draft = _open(bridge)[MINI]
     # No study is offered for R3: the design has no res_3.
     _save(bridge, "R1.res", draft, _fields(MINI, draft, branch="1, 2, 3"))

@@ -1,5 +1,5 @@
 # The project's opt targets. Each has a name, unique in the project, and
-# {branch} is the subsystem's number, as the ministudies list it.
+# {branch} is the number the ministudies list.
 #
 # A study takes every target whose modes are all modes of its MiniStudy
 # and switches on the ones its kind of simulation produces: by parameter
@@ -7,7 +7,7 @@
 # the rest in an eigenmode solve), or as "simulation:" says. The others are
 # written into the study with "active: false", one flag to flip.
 #
-# tolerance: how close the last iteration must come for the "converged"
+# tolerance: how close the last iteration must come for the "on_target"
 # check -- relative, or {abs: ...} in the parameter's unit.
 targets:
 - name: "Q{branch}_qubit_freq"

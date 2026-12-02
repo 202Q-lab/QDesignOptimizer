@@ -3,13 +3,13 @@
 # its include_param_in_update splits them.
 #
 # A study takes every target whose modes are all in its MiniStudy, and
-# whose {placeholders} its subsystem sets. The placeholders are what
+# whose {placeholders} its input sets. The placeholders are what
 # keep the partitions apart: Q1 and Q2 set {n}, so Q1.readout and
 # Q2.readout take the qubit-and-resonator targets; C sets {coupler}, so
 # only C.coupler takes the coupler's. Without them Q1.readout, which has
 # the coupler in its model, would tune the coupler too.
 #
-# tolerance: how close the last iteration must come for the "converged"
+# tolerance: how close the last iteration must come for the "on_target"
 # check -- relative, or {abs: ...} in the parameter's unit.
 targets:
 # -- Q1.readout and Q2.readout: a qubit and its readout resonator --------

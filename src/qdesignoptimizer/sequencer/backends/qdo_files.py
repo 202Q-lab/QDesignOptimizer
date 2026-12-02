@@ -26,7 +26,7 @@ its file and left out when the study is built.
 
 An opt-target entry also carries what is the sequencer's, not QDO's
 (``ENTRY_KEYS``): its ``name``, ``why``, ``active``, ``tolerance`` (how
-close counts as converged) and ``simulation`` (the kind of study it is
+close counts as on target) and ``simulation`` (the kind of study it is
 tuned in). None of them reaches the OptTarget.
 """
 
@@ -247,7 +247,7 @@ def _known_kinds() -> list[str]:
 def for_study(entry: dict, task: str) -> bool:
     """Whether an opt-target entry is for study ``task`` (``only_in`` /
     ``not_in``, matched as patterns against the study's key and its
-    kind -- the part after the subsystem, ``ro_bare`` of ``B1.ro_bare``)."""
+    kind -- the part after the template input, ``ro_bare`` of ``B1.ro_bare``)."""
     from fnmatch import fnmatchcase
 
     kind = task.split(".", 1)[-1]

@@ -1,4 +1,4 @@
-"""Template + subsystem = study: ``subsystems.yaml``, the GUI's list of
+"""Template + input = study: ``template_inputs.yaml``, the GUI's list of
 them, and the one picked when a study is made from a template."""
 
 from __future__ import annotations
@@ -7,15 +7,16 @@ import json
 
 import pytest
 
-from qdesignoptimizer.sequencer.app import layout, subsystems
+from qdesignoptimizer.sequencer.app import layout, template_inputs
 from qdesignoptimizer.sequencer.app.queue_state import Bridge, GuiError
 from qdesignoptimizer.sequencer.backends import qdo_files as qf
 from qdesignoptimizer.sequencer.backends.qdo import QDOBackend
 from qdesignoptimizer.sequencer.backends.qdo_templates import (
-    dump_subsystems,
-    load_subsystems,
-    read_subsystems,
+    dump_inputs,
+    load_inputs,
+    read_inputs,
 )
+from qdesignoptimizer.sequencer.engine.job import parse_job
 from qdesignoptimizer.sequencer.engine.project import Project
 
 from .helpers import make_project
@@ -45,7 +46,7 @@ def qdo(tmp_path):
     made.subjects = {}
     (root / "ministudies" / "res.yaml").write_text(_RES)
     (root / "ministudies" / "coupler.yaml").write_text(_COUPLER)
-    (root / "subsystems.yaml").write_text(
+    (root / "template_inputs.yaml").write_text(
         "R1: Resonator 1\nR2: Resonator 2\nR3: Resonator 3\n"
         "C12: {label: Coupler, values: {a: 1, b: 2}}\n"
     )
@@ -66,12 +67,12 @@ def bridge(tiny):
 
 
 def _rows(bridge):
-    view = bridge.subsystems_view()
+    view = bridge.inputs_view()
     return view["rows"], view["before"]
 
 
 def test_the_number_in_the_name_is_n():
-    found, problems = read_subsystems(
+    found, problems = read_inputs(
         {"Q1": "Qubit 1", "chip": None, "c_1to2": {"values": {"a": 1}}, "Q07": {}}
     )
     assert not problems
@@ -88,12 +89,12 @@ def test_what_is_written_reads_back_the_same(tmp_path):
         "Q1": {"label": "Qubit 1", "values": {"n": 1}},
         "Q2": {"label": "Q2", "values": {"n": 5, "side": "left"}},
     }
-    path = tmp_path / "subsystems.yaml"
-    path.write_text(dump_subsystems(items), "utf-8")
+    path = tmp_path / "template_inputs.yaml"
+    path.write_text(dump_inputs(items), "utf-8")
     assert "Q1: Qubit 1\n" in path.read_text("utf-8")  # n is in the name
-    assert load_subsystems(path) == (items, [])
-    path.write_text(dump_subsystems({}), "utf-8")
-    assert load_subsystems(path) == ({}, [])
+    assert load_inputs(path) == (items, [])
+    path.write_text(dump_inputs({}), "utf-8")
+    assert load_inputs(path) == ({}, [])
 
 
 @pytest.mark.parametrize(
@@ -109,11 +110,11 @@ def test_what_is_written_reads_back_the_same(tmp_path):
     ],
 )
 def test_a_bad_entry_is_said_and_left_out(data):
-    found, problems = read_subsystems(data)
+    found, problems = read_inputs(data)
     assert found == {} and len(problems) == 1
 
 
-def test_each_template_makes_a_study_of_every_subsystem_it_fits(tiny):
+def test_each_template_makes_a_study_of_every_input_it_fits(tiny):
     catalog = tiny.backend.catalog()
     made = {t.key: (t.template, t.blanks) for t in catalog.tasks}
     assert made == {
@@ -124,20 +125,20 @@ def test_each_template_makes_a_study_of_every_subsystem_it_fits(tiny):
         "C12.coupler": ("coupler", ("a", "b")),
         "C12.res": ("res", ("n",)),
     }
-    assert catalog.subjects_file == "subsystems.yaml"
+    assert catalog.subjects_file == "template_inputs.yaml"
     assert tiny.backend.misfits() == {
         "R3.res": "the design has no res_3",
         "C12.res": "the design has no res_12",
     }
 
 
-def test_a_template_is_listed_once_and_asks_for_its_subsystem(bridge):
+def test_a_template_is_listed_once_and_asks_for_its_input(bridge):
     snap = bridge.snapshot()
     parts = layout.browser_parts(snap, {"kind": "template", "key": "R2.res"})
     assert parts["title_templates"].endswith("(3)")  # res, coupler, X_freq
-    assert parts["title_subjects"].lower() == "subsystems (4)"
+    assert parts["title_subjects"].lower() == "template inputs (4)"
     assert "R1 / R2" in str(parts["templates"])
-    (choices,) = bridge.subsystem_choices("R1.res")["inputs"]
+    (choices,) = bridge.input_choices("R1.res")["inputs"]
     # Every one is shown; those that do not fit say why.
     assert [(o["value"], o["disabled"]) for o in choices["options"]] == [
         ("R1", False),
@@ -148,12 +149,12 @@ def test_a_template_is_listed_once_and_asks_for_its_subsystem(bridge):
     assert "the design has no res_3" in choices["options"][2]["label"]
     assert choices["value"] is None
     # One that a single number does not fill in asks for each input.
-    coupler = bridge.subsystem_choices("C12.coupler")["inputs"]
+    coupler = bridge.input_choices("C12.coupler")["inputs"]
     assert [(i["name"], i["value"], len(i["options"])) for i in coupler] == [
         ("a", "1", 1),
         ("b", "2", 1),
     ]
-    assert bridge.subsystem_choices("X_freq") is None
+    assert bridge.input_choices("X_freq") is None
 
 
 def test_a_study_from_a_template_needs_its_inputs(bridge):
@@ -188,21 +189,21 @@ def test_what_is_written_is_made_with_the_study(bridge, tiny, qdo):
     assert bridge.written_option("R1.res", "input:", "1") is None  # it is R1
     assert bridge.written_option("R1.res", "input:", " ") is None
     key, made = bridge.make_study("R1.res", {"": "R4"}, campaign="tune_4")
-    assert made == "added R4 to subsystems.yaml; made campaign tune_4"
+    assert made == "added R4 to template_inputs.yaml; made campaign tune_4"
     job = bridge.details("hold", key)["job"]
     assert job["study"] == "R4.res"
     assert [c.key for c in tiny.campaigns()] == ["tune_4"]
     key, made = bridge.make_study("C12.coupler", {"a": "2", "b": "3"})
-    assert made == "added a2_b3 to subsystems.yaml"
+    assert made == "added a2_b3 to template_inputs.yaml"
     values = {s.key: s.values for s in tiny.backend.catalog().subjects}
     assert values["a2_b3"] == {"a": 2, "b": 3}
     # There now: the next one uses it.
     assert bridge.make_study("C12.coupler", {"a": "2", "b": "3"})[1] == ""
 
 
-def test_a_study_that_is_not_made_leaves_no_subsystem_behind(bridge, qdo, tiny):
+def test_a_study_that_is_not_made_leaves_no_input_behind(bridge, qdo, tiny):
     qdo.components = {**qdo.components, "res_4": {"start"}}
-    text = (qdo.root / "subsystems.yaml").read_text("utf-8")
+    text = (qdo.root / "template_inputs.yaml").read_text("utf-8")
     with pytest.raises(GuiError, match="lower-case"):
         bridge.make_study("R1.res", {"": "R4"}, campaign="Not A Name")
     assert "R4" not in [s.key for s in tiny.backend.catalog().subjects]
@@ -210,21 +211,25 @@ def test_a_study_that_is_not_made_leaves_no_subsystem_behind(bridge, qdo, tiny):
 
 
 def test_a_number_is_named_like_the_others():
-    assert subsystems.key_of("3", ["R1", "R2", "chip"]) == "R3"
-    assert subsystems.key_of("3", ["R1", "Q2"]) == "n3"
-    assert subsystems.key_of("3", []) == "n3"
-    assert subsystems.key_of("left", ["R1"]) == "left"
+    assert template_inputs.key_of("3", ["R1", "R2", "chip"]) == "R3"
+    assert template_inputs.key_of("3", ["R1", "Q2"]) == "n3"
+    assert template_inputs.key_of("3", []) == "n3"
+    assert template_inputs.key_of("left", ["R1"]) == "left"
 
 
 def test_the_form_s_fields_are_those_of_the_template(bridge):
     def drawn(key):
-        return str(subsystems.input_fields(bridge.subsystem_choices(key)))
+        return str(template_inputs.input_fields(bridge.input_choices(key)))
 
     assert "'name': 'input:'" in drawn("R1.res") and "Code('n')" in drawn("R1.res")
     assert "'name': 'input:a'" in drawn("C12.coupler")
     assert "'name': 'input:b'" in drawn("C12.coupler")
     none = drawn("X_freq")
     assert "disabled=True" in none and "placeholder='None'" in none
+
+
+def _list(qdo):
+    return qdo.root / "template_inputs.yaml"
 
 
 def _limit(qdo, text, name="res"):
@@ -237,12 +242,12 @@ def test_a_template_lists_the_values_its_inputs_take(bridge, tiny, qdo):
     qdo.components = {**qdo.components, "res_4": {"start"}}
     _limit(qdo, "inputs: {n: [1, 4]}\n")
     keys = [t.key for t in tiny.backend.catalog().tasks if t.template == "res"]
-    assert keys == ["R1.res"]
-    (n,) = bridge.subsystem_choices("R1.res")["inputs"]
+    assert keys == ["R1.res", "n4.res"]  # 4: known from the template
+    (n,) = bridge.input_choices("R1.res")["inputs"]
     assert n["key"] == "n" and not n["write"]
     assert [(o["value"], o["label"], o["disabled"]) for o in n["options"]] == [
         ("R1", "1  (R1: Resonator 1)", False),
-        ("n4", "4  (new: n4)", False),
+        ("n4", "4  (n4)", False),
     ]
     for other in ("R2", "R9"):
         with pytest.raises(GuiError, match="n is 1 or 4 in this template"):
@@ -251,10 +256,10 @@ def test_a_template_lists_the_values_its_inputs_take(bridge, tiny, qdo):
     key, _ = bridge.make_study("R1.res", {"": "n4"})
     (job,) = (tiny.hold.folder(i) for i in tiny.hold.ids())
     assert "inputs" not in (job / "ministudy.yaml").read_text("utf-8")
-    # Nor does a subsystem that is not one of them list the template.
-    view = bridge.subsystems_view()
+    # Nor does a template input that is not one of them list the template.
+    view = bridge.inputs_view()
     row = {"name": "R2", "label": "", "values": ""}
-    fits = subsystems.fits_cell(row, view["templates"], {}, view["before"], True)
+    fits = template_inputs.fits_cell(row, view["templates"], {}, view["before"], True)
     assert "'res'" not in str(fits)
 
 
@@ -263,7 +268,7 @@ def test_a_template_lists_the_values_its_inputs_take(bridge, tiny, qdo):
     [("[R1, R2]", "res_{branch}", "R1"), ("[1, 2]", "res_R{branch}", "1")],
 )
 def test_a_template_names_its_input_itself(bridge, tiny, qdo, listed, component, shown):
-    """``{branch}`` is the subsystem's name or number, as ``inputs`` lists
+    """``{branch}`` is the template input's name or number, as ``inputs`` lists
     it; in the opt targets too."""
     qdo.components = {"res_R1": {"start"}}
     text = _RES.replace("res_{n}", component).replace("{n}", "{branch}")
@@ -271,7 +276,7 @@ def test_a_template_names_its_input_itself(bridge, tiny, qdo, listed, component,
     path.write_text(f"inputs: {{branch: {listed}}}{text}", "utf-8")
     keys = [t.key for t in tiny.backend.catalog().tasks if t.template == "res"]
     assert keys == ["R1.res", "R2.res"]
-    (branch,) = bridge.subsystem_choices("R1.res")["inputs"]
+    (branch,) = bridge.input_choices("R1.res")["inputs"]
     assert (branch["name"], branch["key"], branch["value"]) == ("", "branch", "R1")
     assert branch["options"][0]["label"].startswith(f"{shown}  (")
     assert "the design has no res_R2" in branch["options"][1]["label"]
@@ -282,10 +287,12 @@ def test_a_template_names_its_input_itself(bridge, tiny, qdo, listed, component,
     bridge.make_study("R1.res", {"": "R1"})
     (job,) = (tiny.hold.folder(i) for i in tiny.hold.ids())
     assert "res_R1" in (job / "ministudy.yaml").read_text("utf-8")
-    view = bridge.subsystems_view()
+    view = bridge.inputs_view()
     for name, fits in (("R1", True), ("R3", False)):
         row = {"name": name, "label": "", "values": ""}
-        cell = subsystems.fits_cell(row, view["templates"], {}, view["before"], True)
+        cell = template_inputs.fits_cell(
+            row, view["templates"], {}, view["before"], True
+        )
         assert ("'res'" in str(cell)) is fits
 
 
@@ -308,7 +315,7 @@ def test_a_template_written_out_shares_the_name_for_the_targets(tiny, qdo):
 def test_each_of_several_inputs_has_its_own_values(bridge, qdo):
     qdo.components = {**qdo.components, "coupler_2to2": {"start"}}
     _limit(qdo, "inputs: {a: [1, 2]}\n", "coupler")
-    a, b = bridge.subsystem_choices("C12.coupler")["inputs"]
+    a, b = bridge.input_choices("C12.coupler")["inputs"]
     assert [o["value"] for o in a["options"]] == ["1", "2"] and not a["write"]
     assert [o["value"] for o in b["options"]] == ["2"] and b["write"]
     with pytest.raises(GuiError, match="a is 1 or 2"):
@@ -324,7 +331,6 @@ def test_each_of_several_inputs_has_its_own_values(bridge, qdo):
         ("inputs: {n: 1}\n", "lists the values of each"),
         ("inputs: {n: []}\n", "lists the values of each"),
         ("inputs: {m: [1]}\n", "'m'. is not in the template"),
-        ("inputs: {n: [7, 8]}\n", "no subsystem sets to 7 or 8"),
     ],
 )
 def test_bad_inputs_are_said(tiny, qdo, text, why):
@@ -333,6 +339,49 @@ def test_bad_inputs_are_said(tiny, qdo, text, why):
     _limit(qdo, text)
     tiny.backend.catalog()
     assert any(re.search(why, p) for p in tiny.backend.catalog_problems)
+
+
+@pytest.mark.parametrize(
+    "listed, studies",
+    [
+        ("{branch: [R1, R2]}", ["R1.res", "R2.res"]),
+        ("{branch: [1, 2]}", ["branch1.res", "branch2.res"]),
+        ("{branch: [R1, 2]}", ["R1.res", "R2.res"]),
+    ],
+)
+def test_a_templates_own_list_of_inputs_is_enough(bridge, tiny, qdo, listed, studies):
+    """No ``template_inputs.yaml``: the templates say what they take."""
+    (qdo.root / "template_inputs.yaml").unlink()
+    (qdo.root / "ministudies" / "coupler.yaml").unlink()
+    path = qdo.root / "ministudies" / "res.yaml"
+    path.write_text(f"inputs: {listed}{_RES.replace('{n}', '{branch}')}", "utf-8")
+    keys = [t.key for t in tiny.backend.catalog().tasks if t.template]
+    assert keys == studies
+    assert tiny.backend.catalog_problems == []
+    # With a word on one, that one is in the file; the others stay known.
+    view = bridge.inputs_view()
+    names = [r["name"] for r in view["rows"]]
+    assert [f"{n}.res" for n in names] == studies
+    view["rows"][0]["label"] = "The first"
+    bridge.save_inputs(view["rows"], view["before"])
+    assert f"{names[0]}: The first" in _list(qdo).read_text("utf-8")
+    view = bridge.inputs_view()
+    bridge.save_inputs(view["rows"][:1], view["before"])
+    assert [r["name"] for r in bridge.inputs_view()["rows"]] == names
+
+
+def test_a_template_changed_meanwhile_is_not_saved_over(bridge, qdo):
+    rows, before = _rows(bridge)
+    _limit(qdo, "inputs: {n: [1, 4]}\n")
+    with pytest.raises(GuiError, match="a template was changed meanwhile"):
+        bridge.save_inputs(rows, before)
+
+
+def test_a_study_queued_as_a_subsystem_is_still_read():
+    words = QDOBackend.words
+    for key in ("subsystem", "subject", "input"):
+        job = parse_job({"id": "x", "study": "R1.res", key: "R1"}, words)
+        assert job.subject == "R1" and job.to_raw(words)["input"] == "R1"
 
 
 def test_the_templates_page_is_the_templates(bridge):
@@ -477,17 +526,17 @@ def test_the_list_is_saved_and_its_studies_are_there_at_once(bridge, tiny):
         {"name": "R4", "label": "", "values": ""},
         {"name": "", "label": "", "values": ""},  # added and left empty
     ]
-    assert bridge.save_subsystems(rows, before) == "saved subsystems.yaml"
+    assert bridge.save_inputs(rows, before) == "saved template_inputs.yaml"
     assert tiny.backend.catalog().task("R4.res") is not None
     # The list as it was opened is out of date now.
     with pytest.raises(GuiError, match="changed meanwhile"):
-        bridge.save_subsystems(rows, before)
+        bridge.save_inputs(rows, before)
 
 
 @pytest.mark.parametrize(
     "row, why",
     [
-        ({"name": "R1", "label": "", "values": ""}, "two subsystems"),
+        ({"name": "R1", "label": "", "values": ""}, "two template inputs"),
         ({"name": "", "label": "x", "values": ""}, "a name"),
         ({"name": "R 5", "label": "", "values": ""}, "letters, digits"),
         ({"name": "R5", "label": "", "values": "a"}, "write the values"),
@@ -496,11 +545,11 @@ def test_the_list_is_saved_and_its_studies_are_there_at_once(bridge, tiny):
     ],
 )
 def test_a_bad_row_is_refused_and_nothing_written(bridge, qdo, row, why):
-    path = qdo.root / "subsystems.yaml"
+    path = qdo.root / "template_inputs.yaml"
     text = path.read_text("utf-8")
     rows, before = _rows(bridge)
     with pytest.raises(GuiError, match=why):
-        bridge.save_subsystems([*rows, row], before)
+        bridge.save_inputs([*rows, row], before)
     assert path.read_text("utf-8") == text
 
 
@@ -510,15 +559,15 @@ def test_one_that_waiting_studies_need_stays(bridge, tiny, hold):
     rows, before = _rows(bridge)
     without = [r for r in rows if r["name"] != "R2"]
     with pytest.raises(GuiError, match="R2.res are waiting to run"):
-        bridge.save_subsystems(without, before)
+        bridge.save_inputs(without, before)
     # Another can go, and what it is called for people can change.
     rows = [r for r in rows if r["name"] != "R1"]
     rows[0]["label"] = "The left resonator"
-    bridge.save_subsystems(rows, before)
+    bridge.save_inputs(rows, before)
     assert [s.key for s in tiny.backend.catalog().subjects] == ["R2", "R3", "C12"]
     (tiny.hold if hold else tiny.queue).remove(job_id)
     rows, before = _rows(bridge)
-    bridge.save_subsystems(rows[1:], before)
+    bridge.save_inputs(rows[1:], before)
 
 
 def test_those_in_code_are_shown_and_not_edited(tmp_path):
@@ -527,14 +576,14 @@ def test_those_in_code_are_shown_and_not_edited(tmp_path):
     made = TinyProject(root)  # subjects = {"X": ("Resonator X", "tiny")}
     project = Project(QDOBackend(made))
     bridge = Bridge(project=project)
-    view = bridge.subsystems_view()
+    view = bridge.inputs_view()
     assert not view["editable"] and view["rows"][0]["name"] == "X"
-    assert "sequencer.py" in str(subsystems.view(view))
+    assert "sequencer.py" in str(template_inputs.view(view))
     with pytest.raises(GuiError, match="edit them there"):
-        bridge.save_subsystems(view["rows"], view["before"])
-    assert not (root / "subsystems.yaml").exists()
+        bridge.save_inputs(view["rows"], view["before"])
+    assert not (root / "template_inputs.yaml").exists()
     # The file wins, and the list left in the code is said.
-    (root / "subsystems.yaml").write_text("X: From the file\n")
+    (root / "template_inputs.yaml").write_text("X: From the file\n")
     catalog = project.backend.catalog()
     assert [s.label for s in catalog.subjects] == ["From the file"]
     assert any("not used" in p for p in project.backend.catalog_problems)
@@ -542,24 +591,26 @@ def test_those_in_code_are_shown_and_not_edited(tmp_path):
 
 def test_a_backend_without_a_list_to_edit_shows_it(tmp_path):
     bridge = Bridge(project=make_project(tmp_path / "proj"))
-    view = bridge.subsystems_view()
+    view = bridge.inputs_view()
     assert not view["editable"] and [r["name"] for r in view["rows"]] == ["A", "B"]
-    assert bridge.subsystem_choices("A.calibrate") is None
+    assert bridge.input_choices("A.calibrate") is None
 
 
 def test_the_templates_a_row_fits_follow_what_is_typed(bridge):
-    view = bridge.subsystems_view()
+    view = bridge.inputs_view()
 
     def fits(row, misfits=None):
         return str(
-            subsystems.fits_cell(row, view["templates"], misfits, view["before"], True)
+            template_inputs.fits_cell(
+                row, view["templates"], misfits, view["before"], True
+            )
         )
 
     assert "coupler" not in fits({"name": "R9"}) and "'res'" in fits({"name": "R9"})
     assert "coupler" in fits({"name": "D", "values": "a: 2, b: 3"})
     assert "none" in fits({"name": "D", "values": ""})
     assert "write the values" in fits({"name": "D", "values": "a"})
-    misfits = bridge.subsystem_misfits()
+    misfits = bridge.input_misfits()
     assert "line-through" in fits({"name": "R3", "values": ""}, misfits)
     assert "line-through" not in fits({"name": "R1", "values": ""}, misfits)
     # Changed since it was saved: not known.
@@ -569,7 +620,7 @@ def test_the_templates_a_row_fits_follow_what_is_typed(bridge):
 def test_edits_to_the_list_count_as_unsaved(bridge):
     from qdesignoptimizer.sequencer.app.callbacks import _edited
 
-    rows = bridge.subsystems_view()["rows"]
+    rows = bridge.inputs_view()["rows"]
     ids, values = [], []
     for n, row in enumerate(rows):
         for field, value in row.items():
@@ -578,12 +629,14 @@ def test_edits_to_the_list_count_as_unsaved(bridge):
     rest = [[]] * 11
     assert not _edited(*rest, values, ids, {"subj": rows})
     values[1] = "Another"
-    assert _edited(*rest, values, ids, {"subj": rows}) == ["the subsystems"]
+    assert _edited(*rest, values, ids, {"subj": rows}) == ["the template inputs"]
     # A row taken out, too.
-    assert _edited(*rest, values[3:], ids[3:], {"subj": rows}) == ["the subsystems"]
+    assert _edited(*rest, values[3:], ids[3:], {"subj": rows}) == [
+        "the template inputs"
+    ]
 
 
-def test_the_queue_says_each_studys_subsystem(bridge, tiny):
+def test_the_queue_says_each_studys_input(bridge, tiny):
     tiny.add("R1.res")
     tiny.add("R2.res", hold=True)
     snap = bridge.snapshot()

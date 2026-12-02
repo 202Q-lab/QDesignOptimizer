@@ -214,7 +214,7 @@ def _made_of(
     for other in path.parent.glob("*.yaml"):
         (folder / other.name).write_bytes(other.read_bytes())
     (folder / path.name).write_bytes(text.encode("utf-8"))
-    subjects = {k: v["values"] for k, v in backend.subjects().items()}
+    subjects = {k: v["values"] for k, v in backend.subjects(folder).items()}
     found, problems = discover_templates(folder, subjects, backend.template_values())
     where = f"{path.parent.name}/{path.name}: "
     for problem in problems:

@@ -5,7 +5,8 @@ A design project holds::
     <design>/ministudies/<name>.yaml     one MiniStudy, and nothing else
     <design>/opt_targets/*.yaml          the project's opt targets
     (or one file, <design>/opt_targets.yaml)
-    <design>/subsystems.yaml             what templates are filled in for
+    <design>/template_inputs.yaml        what the inputs are, in words
+                                         (optional)
 
 **A ministudy template is the MiniStudy alone**, exactly as a queued
 ``ministudy.yaml`` holds it (``class``, ``args``, ``extra``)::
@@ -22,40 +23,37 @@ and nowhere else. A study is not a template: it exists only as a folder
 under ``out/``, made by pairing one of these with the opt targets that
 fit it.
 
-**Which studies a template makes.** template + subsystem = study. A
-subsystem is a number with a name -- everything on the chip that has
-that number, the qubit, its resonator, its tee -- in
-``subsystems.yaml``::
+**Which studies a template makes.** template + input = study. A
+template names its blank after what it is on the chip and lists the
+values it takes, like a ``Literal``::
 
-    Q1: Qubit 1 and its resonator
+    inputs:
+      branch: [R1, R2]          # or numbers: [1, 2]
+
+``{branch}`` in the template, and in the opt targets of its studies, is
+then each in turn: the studies ``R1.<file stem>`` and ``R2.<file stem>``.
+Nothing else is needed.
+
+``template_inputs.yaml`` says what the inputs are, for people, and names
+those the templates list by number::
+
+    Q1: Qubit 1 and its resonator       # what [1, 2] calls 1
     Q2: Qubit 2 and its resonator
 
-``{n}`` in a template is then the number in the name. One that a single
-number does not describe lists its own values::
+and holds the values of an input that one name or number does not
+describe, for a template with several blanks::
 
     C12:
       label: The coupler between qubits 1 and 2
       values: {a: 1, b: 2}
 
-(or the adapter's ``subjects``, for a project that keeps them in code).
-A template with ``{placeholders}`` fits every subsystem whose values
-cover them (``{subject}``, its key, always does), and makes one study
-for each, called ``<subsystem>.<file stem>``. A template without is one
-study: ``<subsystem>.<rest>`` when the file is named
-``<subsystem>_<rest>.yaml`` (it then takes that subsystem's values too,
+(The adapter's ``subjects`` is the same, for a project that keeps them in
+code.) A template that lists no values fits every input known that sets
+its blanks: ``{n}`` is the number in its name, ``{subject}`` the name.
+
+A template without blanks is one study: ``<input>.<rest>`` when the file
+is named ``<input>_<rest>.yaml`` (it then takes that input's values too,
 for its opt targets), else just its stem.
-
-**Which values an input takes** is the template's to say, like a
-``Literal``::
-
-    inputs:
-      n: [1, 2]
-
-It then makes a study only for the subsystems with one of those values,
-and the GUI offers just them. Without it an input takes any value. A
-template with one input can call it what it is on the chip: listed as
-``branch: [R1, R2]`` (or ``[1, 2]``), ``{branch}`` is the subsystem's name
-(or number), in the opt targets of the subsystem's studies too.
 
 **Opt targets** are the project's, not a study's. Every entry has a
 ``name``, unique in the project however the entries are spread over
@@ -89,12 +87,12 @@ variable, the template's own is the one switched on.
 Names a design defines once -- a component, a mode, a pin -- can come
 from the project rather than be typed into every template: an adapter
 with a ``template_values()`` hook supplies ``{name: value}`` to every
-template (a subsystem's own values win), e.g. ``{tee_ATS1}``.
+template (an input's own values win), e.g. ``{tee_ATS1}``.
 
 Two kinds of filling:
 
 * ``{name}`` in any string value, when the study is queued: the
-  subsystem's values, plus ``{subject}`` (its key). In a ministudy an
+  template input's values, plus ``{subject}`` (its name). In a ministudy an
   unknown name is refused; an opt target that needs a name the study
   does not set is not for that study.
 * a string starting with ``=``: an expression (the ``prop_to``
@@ -118,12 +116,12 @@ from typing import Any
 
 import yaml
 
-from ..engine.backend import number_in, outside, values_for
+from ..engine.backend import number_in, numbered, outside, values_for
 from ..engine.expressions import Expression, ExpressionError
 from ..engine.job import dump_yaml
 
 MINISTUDY_DIR, TARGETS_DIR = "ministudies", "opt_targets"
-SUBSYSTEMS_FILE = "subsystems.yaml"
+INPUTS_FILE = "template_inputs.yaml"
 #: What a ministudy template may hold at its top level: a MiniStudy.
 _MINISTUDY_KEYS = {"class", "args", "extra"}
 #: ... and beside it, the values each of its placeholders takes.
@@ -133,9 +131,8 @@ LOCAL = "opt_targets"
 
 _MINISTUDY_HEADER = """\
 MiniStudy template: the MiniStudy alone. Queueing it fills in
-  {name}  in any string -- a subsystem's values (plus {subject}, its
-          key); with any, it makes one study per subsystem that sets them
-          (of those listed in  inputs: {<name>: [1, 2]},  if it has that)
+  {name}  in any string -- the template's input; list the values it takes:
+          inputs: {<name>: [1, 2]}  makes one study for each
   "=..."  an expression of p['<parameter target>'] and
           v['<design variable>'], as they stand when queued
 and gives the study every opt target (../opt_targets/) whose modes are
@@ -149,13 +146,13 @@ Optional per target: tolerance (relative, or {abs: ...}), simulation
 (eigenmode / capacitance: the kind of study it is tuned in), active."""
 
 
-_SUBSYSTEMS_HEADER = """\
-The subsystems: template + subsystem = study (Q1.resonator_kappa).
+_INPUTS_HEADER = """\
+The template inputs: template + input = study (Q1.resonator_kappa).
   <name>: <what it is, for people>
-{n} in a template becomes the number in the name, {subject} the name.
-One that a single number does not describe:
+A template that lists numbers (inputs: {branch: [1, 2]}) finds the name
+with that number here. One that fills in several blanks:
   <name>: {label: <what it is>, values: {a: 1, b: 2}}
-The GUI (Subsystems) writes this file anew: comments are not kept."""
+The GUI (Template inputs) writes this file anew: comments are not kept."""
 
 
 class TemplateError(ValueError):
@@ -168,18 +165,18 @@ class MissingValue(TemplateError):
 
 @dataclass(frozen=True)
 class Template:
-    """One queueable study: a ministudy template, for one subsystem.
+    """One queueable study: a ministudy template, for one template input.
 
     Attributes:
         key: ``<subject>.<name>``, or ``<name>`` without a subject.
-        subject: The subsystem key ("" for none).
+        subject: The template input ("" for none).
         name: The study name.
         ministudy_file: The template file.
-        values: The subsystem's placeholder values.
+        values: The template input's placeholder values.
         family: ``capacitance`` when the MiniStudy only runs capacitance
             studies, else ``eigenmode``.
         source: The template, for messages.
-        blanks: The placeholders its subsystem fills in (() for none).
+        blanks: The placeholders its template input fills in (() for none).
         inputs: The values some of them are limited to (``{"n": (1, 2)}``).
     """
 
@@ -242,7 +239,7 @@ def discover_templates(
     problem.
 
     Args:
-        subjects: ``{subsystem key: its placeholder values}``.
+        subjects: ``{template input: its placeholder values}``.
         project_values: Names the project supplies to every template.
     """
     subjects = subjects or {}
@@ -278,8 +275,8 @@ def discover_templates(
                         subject=subject,
                         name=name,
                         ministudy_file=path,
-                        # Its subsystem's values still apply: the opt
-                        # targets written for that subsystem are its.
+                        # Its template input's values still apply: the opt
+                        # targets written for that template input are its.
                         values=dict(subjects.get(subject) or {}),
                         family=family,
                         source=str(path),
@@ -313,8 +310,8 @@ def discover_templates(
                     f" to {' or '.join(map(str, v))}" for v in inputs.values()
                 )
                 raise TemplateError(
-                    f"uses {sorted(needed)}, which no subsystem sets{only} "
-                    f"(subsystems: {sorted(subjects) or 'none'})"
+                    f"uses {sorted(needed)}, which no template input sets{only} "
+                    f"(template inputs: {sorted(subjects) or 'none'})"
                 )
         except TemplateError as exc:
             text = str(exc)
@@ -324,7 +321,7 @@ def discover_templates(
 
 def _with_names(templates: list[Template], subjects: dict) -> list[Template]:
     """The templates written out in full, given what the others call their
-    subsystem (``{branch}``): the opt targets are shared. A name the
+    template input (``{branch}``): the opt targets are shared. A name the
     others do not agree on is left out."""
     names: dict[str, dict[str, set]] = {}
     for template in templates:
@@ -393,6 +390,46 @@ def _check_local(data: Any) -> None:
         raise TemplateError(f"two opt targets of it are called {', '.join(twice)}")
 
 
+def listed_inputs(
+    ministudy_dir: Path, known: dict[str, dict], project_values: dict | None = None
+) -> dict[str, dict]:
+    """``{key: {"label", "values"}}`` of the inputs the templates list
+    themselves (``inputs: {branch: [R1, R2]}``, of a template with one
+    blank) that are not among those ``known``. A number none has is called
+    as the others are (``R3``), else after its blank (``branch3``)."""
+    listed: dict[str, str] = {}
+    for path in sorted(Path(ministudy_dir).glob("*.yaml")):
+        try:
+            data = _read(path)
+            literals = data.pop(INPUTS, None)
+            data.pop(LOCAL, None)
+            needed = placeholders_in(data) - set(project_values or {})
+            inputs = _literals(literals, needed)
+        except TemplateError:
+            continue  # ``discover_templates`` says it
+        if len(needed) == 1:
+            for value in inputs.get(*needed, ()):
+                listed.setdefault(str(value), *needed)
+    found: dict[str, dict] = {}
+    # The names first: a number may be one of theirs.
+    for value, blank in sorted(listed.items(), key=lambda item: item[0].isdigit()):
+        if value.isdigit():
+            numbers = [
+                (item.get("values") or {}).get("n")
+                for item in (*known.values(), *found.values())
+            ]
+            if int(value) in numbers:
+                continue
+            key = numbered(value, [*known, *found], blank)
+        else:
+            key = value
+        if key not in known and key not in found and _SAFE.match(key):
+            number = number_in(key)
+            values = {} if number is None else {"n": number}
+            found[key] = {"label": key, "values": values}
+    return found
+
+
 def local_targets(template: Template) -> list[dict]:
     """The template's own opt targets, as its file holds them."""
     return list(_read(template.ministudy_file).get(LOCAL) or [])
@@ -406,7 +443,7 @@ def filled_names(entries: list[dict], values: dict) -> dict[str, int]:
         try:
             name = fill(entry.get("name"), values, {}, {}, expressions=False)
         except TemplateError:
-            continue  # written for other subsystems
+            continue  # written for other template inputs
         out.setdefault(str(name), i)
     return out
 
@@ -421,7 +458,7 @@ def study_values(template: Template, project_values: dict | None = None) -> dict
 
 def _split_stem(stem: str, subjects: dict) -> tuple[str, str]:
     """``(subject, name)`` of a template without placeholders: the
-    longest subsystem key the file name starts with (``squid_kappa`` ->
+    longest template input the file name starts with (``squid_kappa`` ->
     ``squid``, ``kappa``), else no subject."""
     for key in sorted(map(str, subjects), key=len, reverse=True):
         if stem.startswith(key + "_") and len(stem) > len(key) + 1:
@@ -429,8 +466,8 @@ def _split_stem(stem: str, subjects: dict) -> tuple[str, str]:
     return "", stem
 
 
-def read_subsystems(data: Any) -> tuple[dict[str, dict], list[str]]:
-    """``{key: {"label", "values"}}`` of a ``subsystems.yaml``'s data, and
+def read_inputs(data: Any) -> tuple[dict[str, dict], list[str]]:
+    """``{key: {"label", "values"}}`` of a ``template_inputs.yaml``'s data, and
     one line per problem (what has one is left out). ``n`` is the number
     in the name unless the values set it."""
     if data is None:
@@ -468,7 +505,7 @@ def read_subsystems(data: Any) -> tuple[dict[str, dict], list[str]]:
         if bad:
             problems.append(
                 f"{key}: {', '.join(bad)}: a value is a name (letters, digits, _; "
-                "not 'subject', which is the subsystem's own) and a text or number"
+                "not 'subject', which is its own name) and a text or number"
             )
             continue
         label = str(item.get("label") or "").strip()
@@ -476,18 +513,18 @@ def read_subsystems(data: Any) -> tuple[dict[str, dict], list[str]]:
     return found, problems
 
 
-def load_subsystems(path: Path) -> tuple[dict[str, dict], list[str]]:
-    """``read_subsystems`` of a file; its name is in each problem."""
+def load_inputs(path: Path) -> tuple[dict[str, dict], list[str]]:
+    """``read_inputs`` of a file; its name is in each problem."""
     try:
         data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
         return {}, [f"{path.name}: {exc}"]
-    found, problems = read_subsystems(data)
+    found, problems = read_inputs(data)
     return found, [f"{path.name}: {p}" for p in problems]
 
 
-def dump_subsystems(subjects: dict[str, dict]) -> str:
-    """The text of a ``subsystems.yaml``: just what it is, for one whose
+def dump_inputs(subjects: dict[str, dict]) -> str:
+    """The text of a ``template_inputs.yaml``: just what it is, for one whose
     only value is the number in its name."""
     data: dict[str, Any] = {}
     for key, item in subjects.items():
@@ -496,16 +533,16 @@ def dump_subsystems(subjects: dict[str, dict]) -> str:
         if "n" in values and values["n"] == number_in(key):
             del values["n"]
         data[key] = {"label": label, "values": values} if values else label
-    return dump_yaml(data, _SUBSYSTEMS_HEADER) if data else _commented()
+    return dump_yaml(data, _INPUTS_HEADER) if data else _commented()
 
 
 def _commented() -> str:
-    return "".join(f"# {line}\n" for line in _SUBSYSTEMS_HEADER.splitlines())
+    return "".join(f"# {line}\n" for line in _INPUTS_HEADER.splitlines())
 
 
 def component_names(template: Template, project_values: dict | None = None) -> set:
     """Every Qiskit component a template names, filled in for its
-    subsystem (its capacitance studies' too); nothing is built."""
+    template input (its capacitance studies' too); nothing is built."""
     values = {**(project_values or {}), **template.values, "subject": template.subject}
     names: set[str] = set()
 
@@ -717,7 +754,7 @@ def render(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     project_values=None,
     keep_expressions: bool = False,
 ) -> tuple[dict, list]:
-    """The ministudy data for one subsystem, and every opt target that
+    """The ministudy data for one template input, and every opt target that
     can be filled in with its values (which of them fit the study's modes
     is the backend's to say): the template's own, then the project's that
     none of those has the name of.
@@ -725,7 +762,7 @@ def render(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     Args:
         targets: The project's entries (``load_targets``).
         project_values: Named values the project supplies to every
-            template (``QDOProject.template_values``); a subsystem's own
+            template (``QDOProject.template_values``); a template input's own
             values, then ``{subject}``, take precedence.
         keep_expressions: Leave the ministudy's ``=`` expressions in
             (filled in at start); the targets' are filled in.
@@ -756,7 +793,7 @@ def render(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         try:
             entry = fill(entry, values, p, v, f"target {entry.get('name')}")
         except MissingValue:
-            continue  # written for other subsystems
+            continue  # written for other template inputs
         if entry.get("name") not in own:
             filled.append(entry)
     return ministudy, filled
@@ -794,7 +831,7 @@ def write_ministudy(
 ) -> Path:
     """Write a study's MiniStudy as ``ministudies/<name>.yaml``.
 
-    The template is for one subsystem, names as they are; turn it into a
+    The template is for one template input, names as they are; turn it into a
     family by putting ``{placeholders}`` where the names differ.
 
     Args:

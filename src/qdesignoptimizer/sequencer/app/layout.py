@@ -11,14 +11,21 @@ import yaml
 from dash import dash_table, dcc, html
 
 from ..engine.backend import Words
-from ..engine.job import study_type
+from ..engine.job import ON_TARGET, SAVE_ALWAYS, study_type
 from ..engine.report import FLOW_TEXT
-from . import form_layout, forms, loop_forms, subsystems, template_edit, theme
+from . import form_layout, forms, loop_forms, template_edit, template_inputs, theme
 
 #: The project picker's last entry: opens the connected folders.
 CONNECT = "__connect__"
 
 POLL_MS = 2000
+
+
+#: What simulation only means: one name for it, wherever it is said.
+SIMULATION_ONLY_HELP = (
+    "simulation only: every opt target is switched off. It solves once and "
+    "says what came out; nothing is judged or written back"
+)
 
 
 def page() -> html.Div:
@@ -217,7 +224,7 @@ def _queue_area() -> Any:
                             options=[{"label": " simulation only", "value": "on"}],
                             value=[],
                         ),
-                        title="every target switched off: it only measures",
+                        title=SIMULATION_ONLY_HELP,
                     ),
                     html.Button("Add to queue", id="btn-add", className="qs-btn"),
                 ],
@@ -349,7 +356,7 @@ def _project_area() -> Any:
             _nav_head(
                 "title-subjects",
                 "btn-open-subjects",
-                "what the templates are combined with (template + subsystem = "
+                "what fills in the templates' {blanks} (template + input = "
                 "study): see, add and edit them",
                 "Edit",
             ),
@@ -719,9 +726,9 @@ def queue_table(snap: dict, selected: dict | None) -> Any:
             html.Th(_title(words, "sequence", "study sequence")),
             html.Th(
                 # Short: the column is as narrow as its "R1", "Q2".
-                _title(words, "subject", "subject").replace("Subsystem", "Subsys"),
-                title=f"{words.get('subject', 'subject')}: what the study's "
-                "template was combined with (listed under Projects)",
+                _title(words, "subject", "subject"),
+                title="the template's input: what the study's template was "
+                "filled in with (listed under Projects)",
             ),
             html.Th(_title(words, "task", "task")),
             html.Th(
@@ -736,8 +743,8 @@ def queue_table(snap: dict, selected: dict | None) -> Any:
                         "design_var → opt_target",
                         title="the design variables the study changes: one it "
                         "tunes with its opt target under it (the mode(s) and "
-                        "what is tuned of them), one it sweeps alone; empty: it "
-                        "only measures",
+                        "what is tuned of them), one it sweeps alone; empty: "
+                        "simulation only",
                     )
                 ]
                 if variables
@@ -1084,8 +1091,8 @@ def section_titles(snap: dict) -> tuple:
 STUDY_TYPE_HOVER = {
     "Parameter sweep": "one solve per value of its sweep setting, one "
     "iteration each; nothing is written back (an analysis may fit the points)",
-    "Single iteration": "one solve; nothing is stepped (iterations: 1, or "
-    "simulation only)",
+    "Single iteration": "one solve, nothing is stepped: it says how far each "
+    "target is (iterations: 1). Simulation only has no target at all",
 }
 
 
@@ -1123,16 +1130,14 @@ def _type_tag(row: dict) -> list:
 
 
 def _measure_tag(row: dict) -> list:
-    """A study queued simulation only: it measures; nothing is judged or
-    written back."""
+    """A study queued simulation only: nothing is judged or written back."""
     if not row.get("simulation_only"):
         return []
     return [
         html.Span(
-            "measures only",
+            "simulation only",
             className="qs-tag qs-tag-by",
-            title="simulation only: every target off; nothing is judged or "
-            "written back",
+            title=SIMULATION_ONLY_HELP,
         )
     ]
 
@@ -1472,7 +1477,7 @@ def details(data: dict | None, words: dict, editing: bool = False) -> Any:
             "new template ministudies/<name>.yaml, to queue again from the Add "
             "menu. Its opt targets that differ from the project's are kept in "
             "it, local; the project's are not changed. The "
-            "name is suggested from the study's kind and subsystem; change it "
+            "name is suggested from the study's kind and input; change it "
             "freely.",
             style={"display": "inline-flex", "alignItems": "stretch"},
         )
@@ -1608,7 +1613,8 @@ FIELD_HELP = {
         "design variables towards the targets, an iteration a solve, for its "
         "iterations. Parameter sweep: one solve per value of the swept design "
         "variables, nothing stepped or written back. Single iteration: one "
-        "solve, nothing stepped (iterations: 1)."
+        "solve, nothing stepped, its targets still judged (iterations: 1). "
+        "To only simulate, with no target judged, switch its opt targets off."
     ),
     "timeout_hours": (
         "The most hours this study may take. Past it the study is cut off "
@@ -1639,11 +1645,16 @@ FIELD_HELP = {
         "this one keeps waiting until it is queued again and succeeds)."
     ),
     "save": (
-        "Write back on success: when the study succeeds (its checks pass), "
-        "the design variables it tuned are written into the design -- the "
-        "project's design variables, or its campaign's -- so the studies "
-        "after it start from them. Off: it only reports what it found and "
-        "the design is left as it was. A sweep never writes back."
+        "Whether the design variables the study tuned are written into the "
+        "design -- the project's design variables, or its campaign's -- so "
+        "the studies after it start from them.\n"
+        "no: it only reports what it found.\n"
+        "when on target: every target must be within its tolerance (the "
+        "on target check, ticked or not) and the ticked checks must pass; "
+        "else the study counts as failed and writes nothing.\n"
+        "always, off target too: for a coarse study that a later one goes on "
+        "from. The ticked checks must still pass.\n"
+        "A sweep never writes back."
     ),
     "needs": (
         "Ids of studies that must have run successfully before this one may "
@@ -1668,10 +1679,50 @@ FIELD_HELP = {
 #: What each named check means (a project names its own:
 #: ``backend.check_names()``).
 CHECK_HELP = {
-    "converged": "every target within its tolerance at the end",
+    "on_target": "every target within its tolerance at the end",
     "mode_identity": "each solved mode is the one intended (no swapped or "
     "spurious mode), checked on every iteration",
 }
+
+#: Write back's choices: ``save`` of ``job.yaml`` as the form has it.
+SAVE_NO, SAVE_ON_TARGET = "no", "on target"
+SAVE_OPTIONS = [
+    {"label": "no", "value": SAVE_NO},
+    {"label": "when on target", "value": SAVE_ON_TARGET},
+    {"label": "always, off target too", "value": SAVE_ALWAYS},
+]
+
+
+def save_choice(save) -> str:
+    """``save`` as the form has it."""
+    if save == SAVE_ALWAYS:
+        return SAVE_ALWAYS
+    return SAVE_ON_TARGET if save else SAVE_NO
+
+
+def save_from(choice: str | None) -> bool | str:
+    """The form's choice as ``save``."""
+    return SAVE_ALWAYS if choice == SAVE_ALWAYS else choice == SAVE_ON_TARGET
+
+
+def save_field(ident: dict, save, disabled: bool = False) -> list:
+    """Write back: its label and its choice."""
+    return [
+        html.Label("write back", title=_help("save"), style={"cursor": "help"}),
+        html.Div(
+            dcc.Dropdown(
+                id=ident,
+                options=SAVE_OPTIONS,
+                value=save_choice(save),
+                clearable=False,
+                searchable=False,
+                disabled=disabled,
+            ),
+            title=_help("save"),
+            style={"minWidth": "200px"},
+        ),
+    ]
+
 
 #: on failure's choices, said in the dropdown itself.
 ON_FAILURE_OPTIONS = [
@@ -1693,8 +1744,9 @@ def checks_field(ident: dict, value, names, off=None, disabled=False) -> Any:
     the project does not have is listed only where it is set."""
     picked, off = checks_list(value), off or {}
     options = []
-    for name in [*sorted(names or []), *(c for c in picked if c not in (names or []))]:
-        if name not in (names or []):
+    known = sorted(names or [], key=lambda n: (n != ON_TARGET, n))
+    for name in [*known, *(c for c in picked if c not in known)]:
+        if name not in known:
             about = "not a check of this project: take it off"
         else:
             about = CHECK_HELP.get(name, "")
@@ -1704,7 +1756,7 @@ def checks_field(ident: dict, value, names, off=None, disabled=False) -> Any:
             {
                 "label": html.Span(
                     [
-                        html.B(f" {name}"),
+                        html.B(f" {name.replace('_', ' ')}"),
                         html.Span(
                             f" -- {about}" if about else "", className="qs-muted"
                         ),
@@ -1890,21 +1942,8 @@ def _job_form(
                         title=_help("on_failure"),
                         style={"minWidth": "270px"},
                     ),
-                    html.Span(
-                        dcc.Checklist(
-                            id={"type": "jf", "name": "save"},
-                            options=[
-                                {
-                                    "label": " write back on success",
-                                    "value": "save",
-                                    "disabled": disabled,
-                                }
-                            ],
-                            value=["save"] if job.get("save") else [],
-                            inline=True,
-                        ),
-                        title=_help("save"),
-                        style={"cursor": "help"},
+                    *save_field(
+                        {"type": "jf", "name": "save"}, job.get("save"), disabled
                     ),
                 ],
             ),
@@ -2203,7 +2242,7 @@ def job_fields(job: dict, keys=()) -> dict:
         },
         "checks": checks_list(job.get("checks")),
         "on_failure": job.get("on_failure", "abort"),
-        "save": ["save"] if job.get("save") else [],
+        "save": save_choice(job.get("save")),
         "needs": ", ".join(job.get("needs") or []),
         "notes": job.get("notes", ""),
         "campaign": job.get("campaign") or None,
@@ -2271,7 +2310,7 @@ def browser_parts(snap: dict, selected: dict | None, project: str = "") -> dict:
     words = snap.get("words") or {}
     multi = bool(snap.get("multi"))
     sequences, tasks, campaigns = _of_project(snap, project)
-    templates = subsystems.templates_of(tasks)
+    templates = template_inputs.templates_of(tasks)
     of_projects = snap.get("subjects") or {}
     subjects = of_projects.get(project) or (
         [] if multi else next(iter(of_projects.values()), [])
@@ -2313,7 +2352,7 @@ def browser_parts(snap: dict, selected: dict | None, project: str = "") -> dict:
                     c["key"],
                     _bare(c["label"], project, multi),
                     open_one(c),
-                    # One combined with a subsystem: those it fits.
+                    # One with an input: those it fits.
                     (
                         "+ " + " / ".join(t.get("subject", "") for t in c["studies"])
                         if c["template"]
@@ -2327,7 +2366,7 @@ def browser_parts(snap: dict, selected: dict | None, project: str = "") -> dict:
         "subjects": items(
             [
                 _pick(
-                    "subsystems",
+                    "template-inputs",
                     s["key"],
                     s["key"],
                     None,
@@ -2335,9 +2374,9 @@ def browser_parts(snap: dict, selected: dict | None, project: str = "") -> dict:
                 )
                 for s in subjects
             ],
-            "none yet: a template without {blanks} needs none",
+            "none: no template has {blanks}",
         ),
-        "title_subjects": f"{_title(words, 'subject', 'subject')}s ({len(subjects)})",
+        "title_subjects": f"Template inputs ({len(subjects)})",
         "title_sequences": f"{_title(words, 'sequence', 'study sequence')} templates "
         f"({len(sequences)})",
         "title_templates": f"{_title(words, 'task', 'study')} templates "
@@ -2435,7 +2474,6 @@ def template_view(data: dict, page: dict | None = None, drafts=None) -> Any:
                 [{"label": data.get("name") or data["key"], "value": data["key"]}],
                 data["key"],
                 campaigns=data.get("campaigns") or [],
-                words=data.get("words") or {},
                 mode="template",
             ),
             *([] if data.get("editable") else [_rename_bar(data["key"])]),
@@ -2537,7 +2575,7 @@ def template_panes(page: dict, drafts: dict | None = None) -> dict[str, list]:
         ],
         "MiniStudy about": [
             _about(
-                "What is simulated. Each {key} is filled in when a study is "
+                "What is simulated, and how finely. Each {key} is filled in when a study is "
                 "made; what the template's file leaves out is at its default."
             )
         ],
@@ -2549,7 +2587,8 @@ def template_panes(page: dict, drafts: dict | None = None) -> dict[str, list]:
         "Opt targets about": [
             _about(
                 (
-                    "The opt targets its studies take: the project's "
+                    "Which design variable is changed to bring which parameter "
+                    "to its target. Its studies take: the project's "
                     "(opt_targets/) of the MiniStudy's modes, shared by every "
                     "template with those, and the ones local to this template."
                     if targets
@@ -2582,7 +2621,7 @@ def template_panes(page: dict, drafts: dict | None = None) -> dict[str, list]:
         "Parameter targets": _values_table(
             page["parameters"],
             page["studies"],
-            "The parameter targets its studies use, with the project's "
+            "The values to reach that its studies use, with the project's "
             f"values now; a study reads them when it starts.{values}",
         ),
         "Design variables about": [],
@@ -2660,7 +2699,6 @@ def _study_rows(
     value: str | None = None,
     *,
     campaigns: list,
-    words: dict,
     campaign: str = "",
     template: bool = False,
     mode: str = "",
@@ -2669,8 +2707,7 @@ def _study_rows(
     last: from a template (``options``; ``value``: this one), or blank.
     ``template`` and ``mode``: see ``new_study_view``."""
     hidden = {"display": "none"}
-    row = subsystems.form_row
-    word = words.get("subject") or "subsystem"
+    row = template_inputs.form_row
     return [
         row(
             "Template",
@@ -2695,8 +2732,8 @@ def _study_rows(
             dcc.Loading(html.Div(id="new-study-inputs"), type="dot"),
             style=hidden if mode == "blank" else {},
             title="what fills in the template's {blanks}. A template can list the "
-            "values each takes (inputs: in its file). One written here that no "
-            f"{word} has is added to the list",
+            "values each takes (inputs: in its file); else another can be written "
+            "here, and is added to the project's",
         ),
         row(
             "Name",
@@ -2709,7 +2746,7 @@ def _study_rows(
         ),
         row(
             "Campaign",
-            subsystems.pick(
+            template_inputs.pick(
                 "campaign",
                 [{"label": c, "value": c} for c in campaigns],
                 campaign if campaign in campaigns else None,
@@ -2797,10 +2834,9 @@ def new_study_view(
                         "label": t["template"] or f"{t['label']} ({t['key']})",
                         "value": t["key"],
                     }
-                    for t in subsystems.templates_of(tasks)
+                    for t in template_inputs.templates_of(tasks)
                 ],
                 campaigns=campaigns,
-                words=snap.get("words") or {},
                 campaign=campaign,
                 template=template,
                 mode=mode,
@@ -3350,18 +3386,7 @@ def sequence_editor(view: dict) -> Any:
             html.Div(
                 className="qs-bar",
                 children=[
-                    html.Span(
-                        dcc.Checklist(
-                            id={"type": "seq", "name": "d_save"},
-                            options=[
-                                {"label": " write back on success", "value": "save"}
-                            ],
-                            value=["save"] if d.get("save") else [],
-                            inline=True,
-                        ),
-                        title=_help("save"),
-                        style={"cursor": "help"},
-                    ),
+                    *save_field({"type": "seq", "name": "d_save"}, d.get("save")),
                     html.Label(
                         "on failure",
                         title=_help("on_failure"),
@@ -3542,7 +3567,7 @@ def sequence_fields(view: dict) -> dict:
             "campaign": view.get("campaign") or None,
             "d_settings": d.get("settings", ""),
             "d_checks": checks_list(d.get("checks")),
-            "d_save": ["save"] if d.get("save") else [],
+            "d_save": save_choice(d.get("save")),
             "d_on_failure": d.get("on_failure", "abort"),
             **loop_field_values(view.get("loop") or {}),
         },
@@ -5467,8 +5492,8 @@ def details_title(selected: dict | None, snap: dict | None = None) -> tuple[Any,
             "queue": ("study", short),
             "hold": ("study on hold", short),
             "completed": ("completed study", short),
-            "template": ("template", subsystems.template_name(snap or {}, short)),
-            "subsystems": ("subsystems", ""),
+            "template": ("template", template_inputs.template_name(snap or {}, short)),
+            "template-inputs": ("template inputs", ""),
             "loop": ("loop", short),
             "sequence": ("study sequence", short),
             "new-sequence": ("new study sequence", ""),
@@ -5485,7 +5510,7 @@ def details_title(selected: dict | None, snap: dict | None = None) -> tuple[Any,
         text = f"{what[0]} {what[1]}".strip()
         editing = bool(selected.get("edit")) or kind in (
             "sequence",
-            "subsystems",
+            "template-inputs",
             "new-sequence",
             "new-campaign",
             "new-study",

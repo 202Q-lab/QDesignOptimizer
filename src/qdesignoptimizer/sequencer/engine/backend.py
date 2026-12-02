@@ -20,7 +20,7 @@ class Words:
     """The names a repo's users know the engine's concepts by.
 
     The engine says task / sequence / subject / store. The simulation
-    backend says study / study sequence / subsystem / design variables; a
+    backend says study / study sequence / input / design variables; a
     measurement backend would say experiment / measurement plan / element /
     calibration database. ``job.yaml`` accepts the backend's word as
     a key (``study: ATS1.kappa``) as well as ``task:``, and the GUI
@@ -75,7 +75,8 @@ class SequenceEntry:
     task: str
     settings: dict = field(default_factory=dict)
     checks: tuple[str, ...] | None = None
-    save: bool | None = None
+    #: As ``Job.save``: True (when on target), False or ``always``.
+    save: bool | str | None = None
     on_failure: str | None = None
     notes: str = ""
     #: The earlier entries (1-based) whose results it needs. None: every
@@ -126,6 +127,14 @@ def number_in(key: str) -> int | None:
     name has none, or several (``coupler_1to2``)."""
     found = re.findall(r"\d+", str(key))
     return int(found[0]) if len(found) == 1 else None
+
+
+def numbered(number: str, keys, start: str = "n") -> str:
+    """The name of a subject known by just its number: with the letters the
+    others start with (``R3``) when they all start with the same, else with
+    ``start`` (``branch3``)."""
+    starts = {re.sub(r"\d+$", "", k) for k in keys if number_in(k) is not None}
+    return f"{(starts.pop() if len(starts) == 1 else '') or start}{number}"
 
 
 def values_for(blanks, inputs: dict, key: str, values: dict) -> dict:
@@ -276,7 +285,7 @@ class Backend(Protocol):
         """Run the study from its folder."""
 
     def check(self, name: str, job, result: StepResult) -> CheckResult:
-        """A named check (``converged``, ``mode_identity``)."""
+        """A named check (``on_target``, ``mode_identity``)."""
 
     def commit(
         self, updates: dict[str, Any], campaign: str | None = None

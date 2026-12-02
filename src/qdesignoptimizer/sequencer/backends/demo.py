@@ -50,7 +50,7 @@ class DemoBackend(FakeBackend):
     words = Words(
         task="study",
         sequence="study sequence",
-        subject="subsystem",
+        subject="input",
         store="design variables",
         live="solve",
     )
@@ -92,12 +92,12 @@ class DemoBackend(FakeBackend):
                         SequenceEntry(
                             f"{r}.frequency",
                             save=True,
-                            checks=("converged",),
+                            checks=("on_target",),
                         ),
                         SequenceEntry(
                             f"{r}.linewidth",
                             save=True,
-                            checks=("converged",),
+                            checks=("on_target",),
                         ),
                     ),
                     why_ordered="the linewidth study starts from the "

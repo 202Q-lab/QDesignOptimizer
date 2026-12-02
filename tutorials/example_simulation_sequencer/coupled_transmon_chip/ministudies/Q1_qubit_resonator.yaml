@@ -4,7 +4,7 @@
 #
 # No {placeholders} here: the junction setup is a mapping keyed by the
 # junction's name, and keys are not filled in. A file named
-# <subsystem>_<rest>.yaml is the one study <subsystem>.<rest>, so this is
+# <input>_<rest>.yaml is the one study <input>.<rest>, so this is
 # Q1.qubit_resonator. Copy it to Q2_qubit_resonator.yaml (1 -> 2) for the
 # second pair, or use "Save as template" in the GUI.
 class: qdesignoptimizer.design_analysis_types:MiniStudy

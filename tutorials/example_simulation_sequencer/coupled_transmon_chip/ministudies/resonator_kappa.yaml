@@ -1,8 +1,8 @@
 # A resonator's linewidth into the feedline, from a capacitance study
 # (Q3D, a few minutes) -- the fast one to run first.
 #
-# {branch} is 1 or 2, the number of a subsystem (subsystems.yaml): with Q1
-# this makes the study Q1.resonator_kappa, with Q2 Q2.resonator_kappa.
+# {branch} is 1 or 2, which template_inputs.yaml names Q1 and Q2: the
+# studies Q1.resonator_kappa and Q2.resonator_kappa.
 # "=p[...]" is read from parameter_targets.py when the study starts: the
 # decay depends on the frequency the resonator is meant to have.
 inputs: {branch: [1, 2]}

@@ -1,7 +1,7 @@
 # A resonator's frequency, from an eigenmode-shaped study. The file is
-# the MiniStudy alone. {branch} makes it one study per resonator (the
-# R1 and R2 of subsystems.yaml: R1.frequency, R2.frequency); it takes the
-# opt targets of its mode from ../opt_targets/.
+# the MiniStudy alone. inputs: lists what {branch} is, and makes it one
+# study per resonator: R1.frequency, R2.frequency. It takes the opt
+# targets of its mode from ../opt_targets/.
 inputs: {branch: [R1, R2]}
 class: qdesignoptimizer.design_analysis_types:MiniStudy
 args:

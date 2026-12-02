@@ -1,7 +1,7 @@
 # The notebook's OptTargets (get_opt_targets_2qubits_resonator_coupler
 # with every target but the resonator linewidth), one entry each.
 #
-# tolerance: how close the last iteration must come for the "converged"
+# tolerance: how close the last iteration must come for the "on_target"
 # check -- relative, or {abs: ...} in the parameter's unit.
 targets:
 - name: Q1_freq

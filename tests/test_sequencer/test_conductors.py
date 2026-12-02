@@ -125,7 +125,7 @@ def bridge(tmp_path, chip):
     (tmp_path / "ministudies" / "X_freq.yaml").unlink()
     (tmp_path / "ministudies" / "linewidth.yaml").write_text(_LINEWIDTH, "utf-8")
     (tmp_path / "opt_targets" / "resonators.yaml").write_text("targets: []\n")
-    (tmp_path / "subsystems.yaml").write_text("R1: One\nR2: Two\n")
+    (tmp_path / "template_inputs.yaml").write_text("R1: One\nR2: Two\n")
     made.parameter_targets = lambda: {
         f"resonator_{n}_{kind}": 5e9 for n in (1, 2) for kind in ("freq", "kappa")
     }

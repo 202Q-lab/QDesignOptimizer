@@ -14,7 +14,7 @@ why_ordered: >-
 # Every entry gets these unless it sets its own.
 defaults:
   settings: {iterations: 3}
-  checks: [converged]   # write back only when every target is within tolerance
+  checks: [on_target]   # write back only when every target is within tolerance
   save: true            # write the tuned design variables back to the store
   on_failure: continue  # a failed study does not stop the rest (default: abort)
 studies:

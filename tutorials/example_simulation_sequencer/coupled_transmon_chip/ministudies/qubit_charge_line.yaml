@@ -1,5 +1,5 @@
 # A qubit's T1 limit from its charge line, from a capacitance study.
-# One study per subsystem: Q1.qubit_charge_line, Q2.qubit_charge_line.
+# One study per value of {branch}: Q1.qubit_charge_line, Q2.qubit_charge_line.
 inputs: {branch: [1, 2]}
 class: qdesignoptimizer.design_analysis_types:MiniStudy
 args:

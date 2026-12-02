@@ -7,12 +7,13 @@ study it is, where it belongs and how the queue treats it. Example::
     version: 1
     id: s007-revalidate-ats1_eigenmode
     study: ATS1.eigenmode            # the study key (or ``task:``)
-    subsystem: ATS1                  # (or ``subject:``)
+    input: ATS1                      # the template's (or ``subject:``)
     sequence: {id: s007, name: revalidate, entry: 3}
     campaign: tuneup_chip/q1_readout # reads and writes that campaign's store
     settings: {iterations: 2}
     checks: [mode_identity]
-    save: true                       # write tuned values back on success
+    save: true                       # write tuned values back when on target
+                                     # (always: off target too)
     on_failure: continue             # abort (default) or continue
     notes: ""
     added_by: claude                 # who queued it ("" for the GUI)
@@ -42,6 +43,17 @@ _SafeLoader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 JOB_FILE = "job.yaml"
 VERSION = 1
 ON_FAILURE = ("abort", "continue")
+#: The check that every target is within its tolerance. ``save: true``
+#: asks it of what would be written, ticked or not.
+ON_TARGET = "on_target"
+#: ``save``: what was tuned is written back off target too, for a study
+#: a later one goes on from.
+SAVE_ALWAYS = "always"
+#: What a check was called before, in files written then.
+_CHECK_BEFORE = {"converged": ON_TARGET}
+#: The keys a study's subject has, besides the backend's own word for it
+#: (``subsystem``: the simulation backend's before).
+_SUBJECT_KEYS = ("subject", "subsystem")
 _KEYS = {
     "version",
     "id",
@@ -68,6 +80,18 @@ _KEYS = {
 }
 
 
+def check_name(name: str) -> str:
+    """A check by its name now (``converged`` is ``on_target``)."""
+    return _CHECK_BEFORE.get(name, name)
+
+
+def save_problem(save: Any) -> str:
+    """Why ``save`` is not one of its values; "" when it is."""
+    if isinstance(save, bool) or save == SAVE_ALWAYS:
+        return ""
+    return f"save must be true, false or {SAVE_ALWAYS}, not {save!r}"
+
+
 class JobError(ValueError):
     """``job.yaml`` cannot be used. Carries every problem found."""
 
@@ -85,7 +109,9 @@ class Job:
     subject: str = ""
     settings: dict = field(default_factory=dict)
     checks: list[str] = field(default_factory=list)
-    save: bool = False
+    #: Write what it tuned back to the store: True when on target,
+    #: ``SAVE_ALWAYS`` in any case.
+    save: bool | str = False
     on_failure: str = "abort"
     #: Ids of studies (same project) that must have run successfully
     #: before this one starts -- it uses what they write back. Until
@@ -113,7 +139,7 @@ class Job:
     #: ``{name: id}``, beside ``needs``.
     needs_named: dict = field(default_factory=dict)
     #: Every target off when queued: it measures, nothing is judged or
-    #: written back (shown as "measures only").
+    #: written back.
     simulation_only: bool = False
     #: A loop's study: ``{id, round, entry, attempt}`` (``engine/loop.py``).
     loop: dict = field(default_factory=dict)
@@ -138,7 +164,7 @@ class Job:
             out["campaign"] = self.campaign
         out["settings"] = dict(self.settings)
         out["checks"] = list(self.checks)
-        out["save"] = bool(self.save)
+        out["save"] = self.save
         out["on_failure"] = self.on_failure
         if self.needs:
             out["needs"] = list(self.needs)
@@ -215,8 +241,8 @@ def _parse_job(raw: Any, words: Words, folder_id: str) -> Job:
         raise JobError([f"{JOB_FILE} must hold a mapping"])
     problems: list[str] = []
     task_keys = [k for k in ("task", words.task) if k in raw]
-    subject_keys = [k for k in ("subject", words.subject) if k in raw]
-    known = _KEYS | {"task", words.task, "subject", words.subject}
+    subject_keys = [k for k in (*_SUBJECT_KEYS, words.subject) if k in raw]
+    known = _KEYS | {"task", words.task, *_SUBJECT_KEYS, words.subject}
     extra = sorted(set(raw) - known)
     if extra:
         problems.append(f"unknown key(s) {extra}")
@@ -245,8 +271,8 @@ def _parse_job(raw: Any, words: Words, folder_id: str) -> Job:
         if raw.get(key) is not None and not isinstance(raw.get(key), str):
             problems.append(f"{key} must be text")
     save = raw.get("save", False)
-    if not isinstance(save, bool):
-        problems.append(f"save must be true or false, not {save!r}")
+    if why := save_problem(save):
+        problems.append(why)
         save = False
     needs = raw.get("needs") or []
     if isinstance(needs, str):
@@ -293,7 +319,7 @@ def _parse_job(raw: Any, words: Words, folder_id: str) -> Job:
         task=task,
         subject=str(raw[subject_keys[0]]) if subject_keys else "",
         settings=dict(settings),
-        checks=[str(c) for c in checks],
+        checks=[check_name(c) for c in checks],
         save=save,
         on_failure=on_failure,
         needs=[str(n) for n in needs],

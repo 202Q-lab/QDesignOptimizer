@@ -46,10 +46,10 @@ def test_nothing_is_recorded_when_nothing_is_written(project):
     failed = project.add(
         "B.calibrate",
         save=True,
-        checks=["converged"],
+        checks=["on_target"],
         on_failure="continue",
     )
-    set_task(project, failed, converged=False)
+    set_task(project, failed, on_target=False)
     Runner(project).run()
     (bad,) = (p for p in project.queue.completed() if "_failed" in p.name)
     assert st.result_of(bad)["committed"] == {}

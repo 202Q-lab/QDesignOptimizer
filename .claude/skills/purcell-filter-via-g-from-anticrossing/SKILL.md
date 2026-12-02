@@ -283,7 +283,7 @@ values: if the sweep used `--values one.json`, pass the same file to both.
 2. `add <B>.ro_rf_cap --campaign <c> --hold --needs <sweep id> --needs <q3d id> --settings @iter4.json --by claude --why "g correction via Q3D"`
    (`iter4.json`: `{"iterations": 4}`) -- call it `<correct id>`. It is
    on hold so it cannot start half written: `write <correct id> job.yaml`
-   with `checks: [converged]` and `save: true`, `write <correct id>
+   with `checks: [on_target]` and `save: true`, `write <correct id>
    parameter_targets.yaml` with
 
    ```yaml

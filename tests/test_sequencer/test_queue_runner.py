@@ -83,7 +83,7 @@ def test_a_hand_made_folder_joins_the_end(project):
 
 
 def test_a_study_runs_moves_and_writes_back(project):
-    job_id = project.add("A.calibrate", save=True, checks=["converged"])
+    job_id = project.add("A.calibrate", save=True, checks=["on_target"])
     set_task(project, job_id, value=5.0)
     final = Runner(project).run()
     assert final.status == st.FINISHED
@@ -150,13 +150,13 @@ def test_abort_stops_and_leaves_the_rest_queued(project):
 
 def test_a_failed_check_blocks_the_write_back(project):
     job_id = project.add(
-        "A.calibrate", save=True, checks=["converged"], on_failure="continue"
+        "A.calibrate", save=True, checks=["on_target"], on_failure="continue"
     )
-    set_task(project, job_id, value=4.0, converged=False)
+    set_task(project, job_id, value=4.0, on_target=False)
     Runner(project).run()
     (done,) = project.queue.completed()
     rec = result(done)
-    assert rec["status"] == "failed" and "did not converge" in rec["message"]
+    assert rec["status"] == "failed" and "off target" in rec["message"]
     assert rec["updates"] == {"A_value": 4.0} and rec["committed"] == {}
     assert store(project)["A_value"] == 0.0
 
@@ -262,7 +262,7 @@ def test_study_yaml_errors_are_collected():
             }
         )
     text = "; ".join(err.value.problems)
-    assert "true or false" in text and "retry" in text and "colour" in text
+    assert "true, false or always" in text and "retry" in text and "colour" in text
 
 
 def test_sequence_file(tmp_path, project):
@@ -340,12 +340,66 @@ def test_a_single_check_name_in_a_sequence_is_not_split(tmp_path):
         yaml.safe_dump(
             {
                 "version": 1,
-                "defaults": {"checks": "converged"},
+                "defaults": {"checks": "on_target"},
                 "studies": ["A.calibrate"],
             }
         )
     )
-    assert load_sequence(path).entries[0].checks == ("converged",)
+    assert load_sequence(path).entries[0].checks == ("on_target",)
+
+
+def test_what_is_off_target_is_not_written_back(project):
+    """``save: true`` means when on target, with no check ticked too."""
+    before = store(project)
+    job_id = project.add("A.calibrate", save=True, on_failure="continue")
+    set_task(project, job_id, value=4.0, on_target=False)
+    Runner(project).run()
+    (done,) = project.queue.completed()
+    rec = json.loads((done / "result.json").read_text("utf-8"))
+    assert rec["status"] == "failed"
+    assert "nothing written back (save: always would)" in rec["message"]
+    assert store(project) == before
+
+
+def test_save_always_writes_back_off_target(project):
+    job_id = project.add("A.calibrate", save="always")
+    assert project.job(job_id).save == "always"
+    set_task(project, job_id, value=4.0, on_target=False)
+    Runner(project).run()
+    (done,) = project.queue.completed()
+    rec = json.loads((done / "result.json").read_text("utf-8"))
+    assert rec["status"] == "done"
+    assert 4.0 in store(project).values()
+
+
+def test_a_study_that_writes_nothing_back_may_end_off_target(project):
+    job_id = project.add("A.calibrate")
+    set_task(project, job_id, value=4.0, on_target=False)
+    Runner(project).run()
+    (done,) = project.queue.completed()
+    assert json.loads((done / "result.json").read_text("utf-8"))["status"] == "done"
+
+
+def test_files_written_before_the_check_was_renamed_are_read(tmp_path):
+    job = parse_job(
+        {"id": "x", "task": "A.calibrate", "checks": ["converged"], "save": True}
+    )
+    assert job.checks == ["on_target"] and job.save is True
+    path = tmp_path / "old.yaml"
+    path.write_text("version: 1\nstudies:\n- {task: A, checks: [converged]}\n")
+    assert load_sequence(path).entries[0].checks == ("on_target",)
+
+
+@pytest.mark.parametrize("save", ["yes", 1, "on target"])
+def test_save_is_true_false_or_always(tmp_path, save):
+    with pytest.raises(JobError, match="save must be true, false or always"):
+        parse_job({"id": "x", "task": "A.calibrate", "save": save})
+    path = tmp_path / "bad.yaml"
+    path.write_text(
+        yaml.safe_dump({"version": 1, "studies": [{"task": "A", "save": save}]})
+    )
+    with pytest.raises(SequenceError, match="save must be true, false or always"):
+        load_sequence(path)
 
 
 def test_an_unknown_check_is_caught_before_the_run(project):

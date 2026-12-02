@@ -1,0 +1,7 @@
+# The template inputs: template + input = study (Q1.resonator_kappa).
+#   <name>: <what it is, for people>
+# A template that lists numbers (inputs: {branch: [1, 2]}) finds the name
+# with that number here. One that fills in several blanks:
+#   <name>: {label: <what it is>, values: {a: 1, b: 2}}
+# The GUI (Template inputs) writes this file anew: comments are not kept.
+chip: Qubits 1 and 2, their resonators, the coupler

@@ -34,7 +34,7 @@ from pathlib import Path
 import yaml
 
 from .backend import SequenceEntry, SequenceSpec, Words
-from .job import ON_FAILURE, dump_yaml, numbers
+from .job import ON_FAILURE, check_name, dump_yaml, numbers, save_problem
 
 _TOP = {
     "version",
@@ -155,8 +155,8 @@ def parse_sequence(
         if on_failure is not None and on_failure not in ON_FAILURE:
             problems.append(f"entry {n}: on_failure {on_failure!r}")
         save = merged.get("save")
-        if save is not None and not isinstance(save, bool):
-            problems.append(f"entry {n}: save must be true or false")
+        if save is not None and (why := save_problem(save)):
+            problems.append(f"entry {n}: {why}")
         name = item.get("name") or ""
         if repeat is not None and not name:
             # A loop's entries are read by name: one from the study.
@@ -233,7 +233,9 @@ def parse_sequence(
             SequenceEntry(
                 task=str(item[keys[0]]),
                 settings=settings,
-                checks=tuple(checks) if checks is not None else None,
+                checks=(
+                    tuple(check_name(c) for c in checks) if checks is not None else None
+                ),
                 save=save,
                 on_failure=on_failure,
                 notes=str(merged.get("notes") or ""),

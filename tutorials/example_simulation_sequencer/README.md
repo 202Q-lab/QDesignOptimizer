@@ -11,7 +11,7 @@ into a queue:
   it is queued, editable until it runs and kept, with what it found,
   after;
 - studies run **one at a time**, in the order of the queue, unattended;
-- a study that converged **writes its tuned design variables back** into
+- a study that ends on target **writes its tuned design variables back** into
   the project's `design_variables.json`, so the next study starts from
   them, and records each write in `design_variables.meta.json`;
 - a **study sequence** queues a named sequence of studies in one go;
@@ -106,45 +106,73 @@ The full list of hooks (all optional beyond `solve`,
 is the `QDOProject` protocol in
 `src/qdesignoptimizer/sequencer/backends/qdo.py`.
 
-### Subsystems: `subsystems.yaml`
+### Which value a study runs with
 
-**Template + subsystem = study.** A subsystem is a number with a name:
-everything on the chip that has that number, here qubit 1, its
-resonator, its tee and its charge line.
+![Which value a study runs with: what is fixed when it is made, what is read when it starts, and what wins over what](../../docs/source/sequencer_values.svg)
+
+- **Fixed when the study is made**: its MiniStudy, its opt targets and its
+  job settings. They are copied into its folder, so a later change to the
+  template, the project's opt targets or the sequence does not reach a
+  study that is already queued. Edit the study itself, or queue it again.
+- **Read when it starts**: the design variables and the parameter targets.
+  A change made while it waits still counts, and so does what the studies
+  before it wrote back. One set in the study's own tab is for that study
+  only, and wins.
+- **`=` expressions** in a MiniStudy are worked out when it starts, from
+  those two; in an opt target, when the study is made.
+- The **solver settings** (passes, `delta_f`, mesh) are the MiniStudy's and
+  nowhere else.
+- **Parameter targets** are the values to reach (`resonator_1_freq` is
+  6.2 GHz). **Opt targets** say which design variable is changed to reach
+  one of them, and how close counts as on target.
+- The completed folder holds every value it ran with (`resolved/`), and
+  the files as they were queued (`inputs/`).
+
+### Template inputs
+
+**Template + input = study.** A template names its blank after what it is
+on the chip and lists the values it takes:
 
 ```yaml
-Q1: Qubit 1, resonator 1, charge line 1
-Q2: Qubit 2, resonator 2, charge line 2
+inputs: {branch: [R1, R2]}        # {branch} in the template is R1, then R2
 ```
 
-| Template | Subsystem | Study |
+| Template | Input | Study |
 | --- | --- | --- |
-| `resonator_kappa.yaml` | `Q1` (`branch` is 1) | `Q1.resonator_kappa` |
-| `resonator_kappa.yaml` | `Q2` (`branch` is 2) | `Q2.resonator_kappa` |
+| `frequency.yaml` | `R1` | `R1.frequency` |
+| `frequency.yaml` | `R2` | `R2.frequency` |
 
-- A template names its blank after what it is on the chip, here
-  `{branch}`, and lists the values it takes (`inputs`, below): the
-  subsystems' numbers or their names. Without a list, `{n}` is the number
-  and `{subject}` the name.
-- What one number does not describe, such as a coupler between two
-  qubits, lists its own values:
-  `C12: {label: The coupler, values: {a: 1, b: 2}}` fills `{a}` and
-  `{b}`.
-- A subsystem holds nothing else: the components and modes are the
-  template's. A template without `{blanks}` needs no subsystem.
+That is all most projects need (`demo/chip_qdo` has no more). The optional `template_inputs.yaml` adds:
 
-In the GUI, **Subsystems** (Edit) lists them all with the templates each
-fits, and is where to add or change one. A template the design has no
+- **What an input is**, in words, and its name where the templates list
+  numbers. Here they list `[1, 2]`, as the components are called
+  `resonator_1`, and the file makes those `Q1` and `Q2`:
+
+  ```yaml
+  Q1: Qubit 1, resonator 1, charge line 1
+  Q2: Qubit 2, resonator 2, charge line 2
+  ```
+
+- **The values of a template with several blanks**, such as the coupler
+  between two qubits: `C12: {label: The coupler, values: {a: 1, b: 2}}`
+  fills in `{a}` and `{b}`.
+
+A template that lists no values fits every input that sets its blanks:
+`{n}` is the number in its name and `{subject}` the name. One without
+`{blanks}` needs no input.
+
+In the GUI, **Template inputs** (Edit) lists them all with the templates
+each fits, and is where to say what they are. A template the design has no
 components for is struck through there (with the project's `design()`
 hook). Making a study from a template asks for its inputs by their keys
 (`branch`, or `a` and `b`); values that do not fit are greyed out, with why.
-Where the template does not list them (`inputs`, below), another can be
-written: it is checked against the design and added to `subsystems.yaml`
-with the study. A queued study keeps the values it was made with; a name
-that studies still waiting need cannot be removed.
+Where the template does not list them, another can be written: it is
+checked against the design and added to `template_inputs.yaml` with the
+study. A queued study keeps the values it was made with; a name that
+studies still waiting need cannot be removed.
 
-A project without the file may have them in its adapter instead
-(`subjects`); the GUI then only shows them.
+A project may have them in its adapter instead (`subjects`); the GUI then
+only shows them.
 
 ### MiniStudy templates: `ministudies/*.yaml`
 
@@ -167,13 +195,11 @@ args:
       ...
 ```
 
-- `{branch}` makes the file fit several subsystems: a study each
+- `{branch}` makes a study for each of its values
   (`Q1.resonator_kappa`, `Q2.resonator_kappa`).
 - `inputs` lists the values each blank takes, like a Python `Literal`:
-  only those make a study, and the GUI offers only them. With `[1, 2]`,
-  `{branch}` is the subsystem's number; with `[Q1, Q2]`, its name. It is
-  the same in the opt targets, so use one name for it in the project.
-  Without `inputs`, use `{n}` or `{subject}`; any value can be written.
+  only those make a study, and the GUI offers only them. `{branch}` is the
+  same in the opt targets, so use one name for it in the project.
 - In the GUI, click the template to see all of it with `{branch}` in the
   names: its MiniStudy, the opt targets its studies take, and the
   parameter targets and design variables they use. **Edit** there changes
@@ -193,8 +219,8 @@ args:
   values the study runs with, so a target changed while it waits is the
   one used. The completed folder holds the value; `inputs/` the
   expression. Type a number over it to fix the value instead.
-- A file without placeholders named `<subsystem>_<rest>.yaml` is the one
-  study `<subsystem>.<rest>`: `Q1_qubit_resonator.yaml` is
+- A file without placeholders named `<input>_<rest>.yaml` is the one
+  study `<input>.<rest>`: `Q1_qubit_resonator.yaml` is
   `Q1.qubit_resonator`. It is written out in full because its
   `jj_setup` is keyed by the junction's name, and keys are not filled in.
 - The solver settings (`nbr_passes`, `delta_f`) are set here and nowhere
@@ -242,9 +268,12 @@ place (with `active: false`, neither is); of two for the same parameter,
 the template's own is the one switched on. The template's page marks
 both.
 
-`tolerance` decides the study's `converged` check; a study writes back
-only when its checks pass (with `save: true`). A target without one is
-judged by its parameter's tolerance in `PARAM_SPECS`
+`tolerance` decides whether the study is **on target**. With `save: true`
+(write back: *when on target*) it writes its design variables back only
+then, and else counts as failed; `save: always` writes them back off
+target too, for a coarse study that a later one goes on from. The
+`on_target` check asks the same of a study that writes nothing back. A
+target without a tolerance is judged by its parameter's tolerance in `PARAM_SPECS`
 (`parameter_targets.py`, next to `PARAM_TARGETS`, read by the adapter's
 `parameter_specs` hook): the specification beside the value, with the
 parameter's unit where its kind does not fix it. Here it repeats the
@@ -254,7 +283,7 @@ targets' own tolerances, which win.
 
 ```yaml
 name: Tune qubit 1 and its resonator
-defaults: {settings: {iterations: 3}, checks: [converged], save: true}
+defaults: {settings: {iterations: 3}, checks: [on_target], save: true}
 studies:
 - study: Q1.resonator_kappa
 - study: Q1.qubit_charge_line
@@ -649,7 +678,7 @@ and agents alike: `python -m qdesignoptimizer.sequencer guide`.
   component whose name ends another's can be mistaken for it (QDO then
   only warns).
 - The deviation shown for a `_freq` target, when a project's
-  `converged` hook reports it, is read as Hz (the hook's contract).
+  `on_target` hook reports it, is read as Hz (the hook's contract).
 - Projects open in one process share their `code_modules` allowance:
   a study file of one may name a module the other allows. Both are your
   own code.
@@ -667,7 +696,7 @@ and agents alike: `python -m qdesignoptimizer.sequencer guide`.
 
 - **A reusable `solve`.** A base class doing QDO's loop (build the chip,
   `DesignAnalysis`, `optimize_target` for each iteration), so that an
-  adapter is paths, subsystems and a meshing map, about 20 lines
+  adapter is paths, template inputs and a meshing map, about 20 lines
   instead of about 190. Open sub-questions: a `stop_when_converged`
   setting (stop once every target is within tolerance), an
   `after_iteration` hook for mode checks, and whether to recover from

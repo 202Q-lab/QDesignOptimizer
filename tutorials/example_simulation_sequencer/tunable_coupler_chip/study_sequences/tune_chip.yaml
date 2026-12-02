@@ -8,7 +8,7 @@ defaults:
   save: true
   on_failure: abort
 studies:
-# The coarse stage only has to bring the modes near their targets: no
-# convergence check, so its values are written back for the fine one.
-- {study: chip.five_modes_coarse, settings: {iterations: 5}, checks: []}
-- {study: chip.five_modes, settings: {iterations: 4}, checks: [converged]}
+# The coarse stage only has to bring the modes near their targets: its
+# values are written back off target too (always), for the fine one.
+- {study: chip.five_modes_coarse, settings: {iterations: 5}, save: always}
+- {study: chip.five_modes, settings: {iterations: 4}, checks: [on_target]}

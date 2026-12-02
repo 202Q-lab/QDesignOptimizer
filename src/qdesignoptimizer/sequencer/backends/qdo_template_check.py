@@ -93,7 +93,7 @@ def refuse_not_ready(backend, edited: Path, before: Side, after: Side) -> None:
         if now.made(key) is None or now.data(key) == was.data(key):
             continue
         there = key in before[0]
-        # One for a subsystem the design does not have is not offered; it
+        # One for a template input the design does not have is not offered; it
         # only counts when there is no other, or it was there before.
         if not now.fits(key) and not (there and was.fits(key)):
             if fitting or key not in own:

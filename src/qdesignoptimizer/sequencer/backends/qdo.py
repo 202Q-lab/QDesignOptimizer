@@ -37,14 +37,14 @@ parameter, only the first starts on, and the study check refuses two
 switched on. A target the project itself marks ``active: false`` stays
 off.
 
-**Converged** is judged per target, by its ``tolerance:`` (relative, or
-``{abs: ...}``) against the last iteration; a project's ``converged``
+**On target** is judged per target, by its ``tolerance:`` (relative, or
+``{abs: ...}``) against the last iteration; a project's ``on_target``
 hook, when it has one, judges the targets that set none.
 
 **Simulation only**: a study whose ``opt_targets.yaml`` switches no
 target on (``targets: []``) runs its MiniStudy and records what it
 measured; it tunes nothing, writes nothing back and is not judged (a
-``converged`` check on it fails, rather than vouch for nothing).
+``on_target`` check on it fails, rather than vouch for nothing).
 
 Solver settings (passes, ``delta_f``, mesh) are written in the
 MiniStudy, and the sequencer has no setting of its own that overrides
@@ -88,7 +88,7 @@ from ..engine.backend import (
     values_for,
 )
 from ..engine.expressions import Expression
-from ..engine.job import dump_yaml, is_custom, numbers
+from ..engine.job import ON_TARGET, dump_yaml, is_custom, numbers
 from ..engine.sequence import load_sequence_dir
 from . import qdo_conductors, qdo_record
 from ._store import (
@@ -101,23 +101,24 @@ from ._store import (
 )
 from .qdo_study_check import value_problems
 from .qdo_templates import (
+    INPUTS_FILE,
     LOCAL,
     MINISTUDY_DIR,
-    SUBSYSTEMS_FILE,
     TARGETS_DIR,
     Template,
     TemplateError,
     component_names,
     discover_templates,
-    dump_subsystems,
+    dump_inputs,
     evaluate,
     filled_names,
     has_expressions,
-    load_subsystems,
+    listed_inputs,
+    load_inputs,
     load_targets,
     local_targets,
     put_back,
-    read_subsystems,
+    read_inputs,
     render,
     study_values,
     template_files,
@@ -130,7 +131,7 @@ log = logging.getLogger(__name__)
 WORDS = Words(
     task="study",
     sequence="study sequence",
-    subject="subsystem",
+    subject="input",
     store="design variables",
     live="solve",
     optimization="ANMod optimization",
@@ -160,7 +161,7 @@ every opt target of the project whose modes are all modes of this
 study's MiniStudy. One with
 "active: false" is kept here and not used; switch it on to use it.
 Per target, optional: tolerance (relative, or {{abs: ...}}) -- how close
-the last iteration must come for the "converged" check.
+the last iteration must come for the "on_target" check.
 Two forms:
   helper: + args:  calls that QDO helper; the formula stays QDO's
   explicit fields  prop_to is an expression of p['<param>'] and
@@ -174,8 +175,8 @@ class QDOProject(Protocol):
     The adapter says HOW the project solves. WHAT can be queued is not
     listed here: it is the project's templates, in ``<root>/ministudies``
     and ``<root>/opt_targets`` (or the folders ``ministudy_dir`` and
-    ``opt_targets_dir`` name), filled in for its subsystems
-    (``<root>/subsystems.yaml``), and its study sequences, in
+    ``opt_targets_dir`` name), filled in for its template inputs
+    (``<root>/template_inputs.yaml``), and its study sequences, in
     ``<root>/study_sequences`` (or ``sequence_dir``).
     """
 
@@ -218,13 +219,14 @@ class QDOProject(Protocol):
     #   (relative, or {abs: ...} in its unit) for targets that set none
     #   of their own, and its unit where its kind does not fix it (a
     #   free-form key such as ``RO1_RF1_g``);
-    # ``converged(analysis) -> {param: (deviation, within tolerance)}``:
+    # ``on_target(analysis) -> {param: (deviation, within tolerance)}``:
     #   the project's own verdict for targets that set no ``tolerance``
     #   (a frequency's deviation in Hz, any other's as a fraction);
-    # ``subjects``: the subsystems in code, for a project without a
-    #   ``subsystems.yaml`` (which the GUI can edit): ``{key: {"label":
-    #   ..., "values": {...}}}`` -- ``values`` are the ``{placeholders}``
-    #   a template is filled in with for it. Older projects' ``(label,
+    # ``subjects``: the template inputs in code, for a project that has no
+    #   ``template_inputs.yaml`` (which the GUI can edit) and does not just
+    #   list them in its templates: ``{key: {"label": ..., "values":
+    #   {...}}}`` -- ``values`` are the ``{placeholders}`` a template is
+    #   filled in with for it. Older projects' ``(label,
     #   group, values)`` is read too; the group is not used;
     # ``sequence_dir``: where study sequence files are, if not
     #   ``<root>/study_sequences``;
@@ -317,43 +319,44 @@ class QDOBackend(SwitchableStore):
         )
 
     @property
-    def subsystems_file(self) -> Path:
-        """Where the subsystems are, unless the adapter has them in code."""
-        return Path(self.project.root) / SUBSYSTEMS_FILE
+    def inputs_file(self) -> Path:
+        """Where the template inputs are, unless the adapter has them in code."""
+        return Path(self.project.root) / INPUTS_FILE
 
     def _subjects_in_code(self) -> bool:
-        """Whether the subsystems are the adapter's ``subjects``."""
+        """Whether the template inputs are the adapter's ``subjects``."""
         return bool(
-            getattr(self.project, "subjects", None)
-            and not self.subsystems_file.is_file()
+            getattr(self.project, "subjects", None) and not self.inputs_file.is_file()
         )
 
-    def _subsystems(self) -> tuple[dict[str, dict], list[str]]:
-        """``subsystems.yaml`` as read, kept until the file changes."""
-        path = self.subsystems_file
+    def _inputs(self) -> tuple[dict[str, dict], list[str]]:
+        """``template_inputs.yaml`` as read, kept until the file changes."""
+        path = self.inputs_file
         try:
             stat = path.stat()
         except OSError:
             return {}, []
         stamp = (str(path), stat.st_mtime_ns, stat.st_size)
-        kept = getattr(self, "_subsystems_kept", None)
+        kept = getattr(self, "_inputs_kept", None)
         if kept is None or kept[0] != stamp:
-            found, problems = load_subsystems(path)
+            found, problems = load_inputs(path)
             if getattr(self.project, "subjects", None):
                 problems = [
                     *problems,
-                    f"{path.name} has the subsystems: the adapter's subjects are "
+                    f"{path.name} has the template inputs: the adapter's subjects are "
                     "not used, remove them",
                 ]
-            kept = self._subsystems_kept = (stamp, found, problems)
+            kept = self._inputs_kept = (stamp, found, problems)
         return dict(kept[1]), list(kept[2])
 
-    def subjects(self) -> dict[str, dict]:
-        """The project's subsystems, ``{key: {label, values}}``: those of
-        ``subsystems.yaml``, or without one the adapter's ``subjects`` (a
-        mapping, a label, or ``(label, group, values)`` each)."""
+    def subjects(self, ministudy_dir: Path | None = None) -> dict[str, dict]:
+        """The project's template inputs, ``{key: {label, values}}``: those of
+        ``template_inputs.yaml`` and those the templates list themselves; or
+        the adapter's ``subjects`` (a mapping, a label, or ``(label, group,
+        values)`` each). ``ministudy_dir``: were the templates those there.
+        """
         if not self._subjects_in_code():
-            return self._subsystems()[0]
+            return self._with_listed(self._inputs()[0], ministudy_dir)
         out = {}
         for key, value in self.project.subjects.items():  # type: ignore[attr-defined]
             if isinstance(value, dict):
@@ -368,8 +371,21 @@ class QDOBackend(SwitchableStore):
             }
         return out
 
+    def _with_listed(
+        self, known: dict[str, dict], ministudy_dir: Path | None = None
+    ) -> dict[str, dict]:
+        """``known`` and the inputs the templates list besides, read again
+        when a template changed."""
+        folder = ministudy_dir or self.ministudy_dir
+        stamp = (repr(known), _stamp(folder.glob("*.yaml")))
+        kept = getattr(self, "_listed_kept", None)
+        if kept is None or kept[0] != stamp:
+            found = listed_inputs(folder, known, self.template_values())
+            kept = self._listed_kept = (stamp, found)
+        return {**known, **kept[1]}
+
     def save_subjects(self, subjects: dict, before: dict, keep: list[str]) -> str:
-        """Write ``subsystems.yaml``. Returns what was written.
+        """Write ``template_inputs.yaml``. Returns what was written.
 
         Args:
             subjects: ``{key: {"label", "values"}}``, in order.
@@ -383,24 +399,25 @@ class QDOBackend(SwitchableStore):
         """
         if self._subjects_in_code():
             raise TemplateError(
-                "the subsystems are the adapter's subjects (sequencer.py): edit "
+                "the template inputs are the adapter's subjects (sequencer.py): edit "
                 "them there"
             )
-        path = self.subsystems_file
+        path = self.inputs_file
         # The file as it is, not as last read: its time moves in steps.
-        now, problems = load_subsystems(path) if path.is_file() else ({}, [])
+        now, problems = load_inputs(path) if path.is_file() else ({}, [])
         if problems:
             raise TemplateError(f"mend the file first: {'; '.join(problems)}")
-        if now != before:
+        if self._with_listed(now) != before:
             raise TemplateError(
-                f"{path.name} was changed meanwhile: open Subsystems again"
+                f"{path.name} or a template was changed meanwhile: open "
+                "Template inputs again"
             )
-        found, problems = read_subsystems(subjects)
+        found, problems = read_inputs(subjects)
         if problems:
             raise TemplateError("; ".join(problems))
         made = discover_templates(
             self.ministudy_dir,
-            {k: v["values"] for k, v in found.items()},
+            {k: v["values"] for k, v in self._with_listed(found).items()},
             self.template_values(),
         )[0]
         gone = sorted((set(keep) & set(self.templates())) - {t.key for t in made})
@@ -409,13 +426,13 @@ class QDOBackend(SwitchableStore):
                 f"studies of {', '.join(gone)} are waiting to run and would no "
                 "longer be known: run or remove them first"
             )
-        st.write_text(path, dump_subsystems(found))
-        self._subsystems_kept = None
+        st.write_text(path, dump_inputs(found))
+        self._inputs_kept = None
         self._template_stamp = ()
         return path.name
 
     def misfits(self) -> dict[str, str]:
-        """``{study: why}`` for each template filled in for a subsystem
+        """``{study: why}`` for each template filled in for a template input
         whose Qiskit components the design does not have (``{}`` without a
         ``design()`` hook, or when it does not build). Builds the design,
         kept until it changes."""
@@ -430,7 +447,7 @@ class QDOBackend(SwitchableStore):
         return {key: why for key, why in found.items() if why}
 
     def misfit(self, study: str, subject: str, values: dict) -> str:
-        """Why the template of ``study`` would not fit a subsystem that is
+        """Why the template of ``study`` would not fit a template input that is
         not listed yet (``misfits``); "" when it fits or cannot be told."""
         have = self.design_component_names()
         template = self.templates().get(study)
@@ -497,10 +514,7 @@ class QDOBackend(SwitchableStore):
         Re-read whenever a template file changed."""
         files = template_files(self.ministudy_dir, self.opt_targets_dir)
         subjects = {k: v["values"] for k, v in self.subjects().items()}
-        stamp = (
-            tuple((str(p), p.stat().st_mtime_ns, p.stat().st_size) for p in files),
-            repr(subjects),
-        )
+        stamp = (_stamp(files), repr(subjects))
         if stamp != self._template_stamp:
             found, problems = discover_templates(
                 self.ministudy_dir, subjects, self.template_values()
@@ -554,7 +568,7 @@ class QDOBackend(SwitchableStore):
         problems = list(self._discovery_problems)
         in_code = self._subjects_in_code()
         if not in_code:
-            problems.extend(self._subsystems()[1])
+            problems.extend(self._inputs()[1])
         specs, more = load_sequence_dir(self.sequence_dir, self.words)
         known = {c.key for c in sequences}
         sequences.extend(s for s in specs if s.key not in known)
@@ -564,7 +578,7 @@ class QDOBackend(SwitchableStore):
             tasks=tasks,
             sequences=sequences,
             subjects=subjects,
-            subjects_file="" if in_code else self.subsystems_file.name,
+            subjects_file="" if in_code else self.inputs_file.name,
         )
 
     def files(self) -> list[FileSpec]:
@@ -572,27 +586,35 @@ class QDOBackend(SwitchableStore):
             FileSpec(
                 MINISTUDY,
                 "MiniStudy",
-                about="What is simulated: components, ports, pins, "
-                "modes, junctions, mesh, capacitance studies.",
+                about="What is simulated (components, ports, modes, "
+                "junctions) and how finely (passes, mesh). This study's own "
+                "copy, made with it: a later change to the template does not "
+                "reach it. Its = values are filled in when the study starts.",
             ),
             FileSpec(
                 TARGETS,
                 "Opt targets",
-                about="Which design variable chases which parameter.",
+                about="Which design variable is changed to bring which "
+                "parameter to its target, and how close counts as on target. "
+                "This study's own copy, made with it: a later change to the "
+                "project's opt targets does not reach it.",
             ),
             FileSpec(
                 PARAMS,
                 "Parameter targets",
                 optional=True,
-                about="Parameter targets for this study only; the rest come "
-                "from the project when it starts.",
+                about="The values to reach: frequencies, linewidths. Read from "
+                "the project when the study starts, so a change there still "
+                "reaches it. One set here is for this study only, and wins.",
             ),
             FileSpec(
                 VARIABLES,
                 "Design variables",
                 optional=True,
-                about="Design values for this study only; the rest come "
-                "from the project when it starts.",
+                about="The geometry it starts from. Read when the study starts, "
+                "from its campaign or else the project, with what the studies "
+                "before it wrote back. One set here is for this study only, "
+                "and wins.",
             ),
         ]
 
@@ -600,7 +622,7 @@ class QDOBackend(SwitchableStore):
         return set(self.project.settings_keys())
 
     def check_names(self) -> set[str]:
-        return {"converged", "mode_identity"}
+        return {ON_TARGET, "mode_identity"}
 
     def checks_off(self, settings: dict) -> dict[str, str]:
         """``{check: why}`` of those no study with these settings could
@@ -676,7 +698,7 @@ class QDOBackend(SwitchableStore):
     def files_of(
         self, task: str, template: Template, project_targets: list[dict]
     ) -> tuple[dict[str, str], str]:
-        """Fill a ministudy template for one subsystem and give it the
+        """Fill a ministudy template for one template input and give it the
         project's opt targets that fit; the MiniStudy is rebuilt (and
         written as rebuilt) and every target built, so a template that
         does not make a study is refused when it is queued."""
@@ -789,9 +811,9 @@ class QDOBackend(SwitchableStore):
         project's as the template's own: the project's are shared, so they
         are not touched.
 
-        The file is ``<subsystem>_<name>.yaml`` when the study has a
-        subsystem of the project, so the template stays with it
-        (``<subsystem>.<name>``). The template is for one subsystem, names
+        The file is ``<input>_<name>.yaml`` when the study has a
+        template input of the project, so the template stays with it
+        (``<input>.<name>``). The template is for one template input, names
         as they are; to make it a family, put ``{placeholders}`` where the
         names differ.
         """
@@ -810,7 +832,7 @@ class QDOBackend(SwitchableStore):
     def rename_template(self, key: str, new_name: str) -> Path:
         """Rename the ministudy template behind study ``key``: its file,
         so every study it makes is named anew. A template of one
-        subsystem (``Q1_freq.yaml``) keeps its ``Q1_``. Studies made from
+        template input (``Q1_freq.yaml``) keeps its ``Q1_``. Studies made from
         it already keep their own copy, so they are not touched.
 
         Raises:
@@ -844,7 +866,7 @@ class QDOBackend(SwitchableStore):
         ``<name>`` (``<name>_<n>`` when there are several).
 
         The project "has" a target as its file holds it and as it is
-        filled in for any subsystem: a study's ``R1_freq`` is the
+        filled in for any template input: a study's ``R1_freq`` is the
         project's ``{subject}_freq``, not a new target (saved again it
         would tune the same design variable twice).
         """
@@ -900,7 +922,7 @@ class QDOBackend(SwitchableStore):
 
     def _target_forms(self) -> list[dict]:
         """Every project opt target as its file holds it, and as filled
-        in for each subsystem that sets its placeholders, by the names its
+        in for each template input that sets its placeholders, by the names its
         templates have for it too (``{branch}``)."""
         from .qdo_templates import fill
 
@@ -921,7 +943,7 @@ class QDOBackend(SwitchableStore):
                 try:
                     out.append(fill(entry, values, p, v))
                 except TemplateError:
-                    continue  # not for this subsystem
+                    continue  # not for this template input
         return out
 
     # -- checking --------------------------------------------------------
@@ -997,7 +1019,10 @@ class QDOBackend(SwitchableStore):
         if problems or not deep:
             return problems
         return problems + self._deep_problems(
-            texts, {**store, **variables}, {**known_values, **params}
+            texts,
+            {**store, **variables},
+            {**known_values, **params},
+            judged=job.save is True or ON_TARGET in job.checks,
         )
 
     def _design_stamp(self) -> tuple:
@@ -1378,8 +1403,14 @@ class QDOBackend(SwitchableStore):
         )
 
     def _deep_problems(
-        self, texts: dict, variables: dict, params: dict | None = None
+        self,
+        texts: dict,
+        variables: dict,
+        params: dict | None = None,
+        judged: bool = False,
     ) -> list[str]:
+        """What building the study shows; ``judged``: whether its targets
+        must be on target, so need a tolerance."""
         from . import qdo_files as qf
 
         problems = []
@@ -1419,6 +1450,13 @@ class QDOBackend(SwitchableStore):
                 problems.append(f"{TARGETS} target {n}: {exc}")
                 continue
             switched_on.extend((n, t) for t in built)
+            if judged and not self._judge():
+                problems.extend(
+                    f"{TARGETS} target {n}: {par!r} has no tolerance, so the "
+                    "study cannot be on target: give it one, or write back "
+                    "always"
+                    for par in self._no_tolerance(entry, built)
+                )
             for target in built:
                 par = _target_parameter(target)
                 if params is not None and par and par not in params:
@@ -1457,6 +1495,24 @@ class QDOBackend(SwitchableStore):
                         )
         problems.extend(f"{TARGETS}: {p}" for p in active_target_clashes(switched_on))
         return problems
+
+    def _judge(self):
+        """The project's hook that judges the targets without a tolerance;
+        None without one (``converged`` is its name in older adapters)."""
+        return getattr(self.project, "on_target", None) or getattr(
+            self.project, "converged", None
+        )
+
+    def _no_tolerance(self, entry: dict, built: list) -> list[str]:
+        """The parameters of an opt target that nothing says how close to
+        come to."""
+        from . import qdo_files as qf
+
+        if qf.tolerance_of(entry) is not None:
+            return []
+        specs = self.parameter_specs()
+        chased = {_target_parameter(t) for t in built} - {None}
+        return sorted(p for p in chased if spec_tolerance(specs, p) is None)
 
     @staticmethod
     def _partial(path: Path, problems: list, json_file: bool) -> dict:
@@ -1797,9 +1853,9 @@ class QDOBackend(SwitchableStore):
 
     def template_targets(self, name: str) -> list[dict]:
         """One of the project's opt targets, by name, ``=`` expressions
-        filled from the project. One written for a family of subsystems
+        filled from the project. One written for a family of template inputs
         (``{n}`` placeholders) is refused here: it needs the values a
-        subsystem gives it.
+        template input gives it.
 
         Raises:
             TemplateError: For an unknown name or a placeholder.
@@ -2125,7 +2181,7 @@ class QDOBackend(SwitchableStore):
                 simulation_only=True,
                 unjudged=[],
                 iterations_in_final_analysis=len(results),
-                converged=None,
+                on_target=None,
                 off_target=[],
             )
             return StepResult(
@@ -2136,7 +2192,7 @@ class QDOBackend(SwitchableStore):
             )
         # A target's own tolerance decides; the project's hook, when it
         # has one, speaks for the targets that set none.
-        hook = getattr(self.project, "converged", None)
+        hook = self._judge()
         off = dict(hook(analysis) or {}) if hook is not None else {}
         absolute: set[str] = set()
         off.update(
@@ -2148,10 +2204,10 @@ class QDOBackend(SwitchableStore):
         # drop the project may rebuild the analysis mid-run, and the
         # earlier iterations are not in it -- hence the name.
         outputs["iterations_in_final_analysis"] = len(results)
-        # Converged means every switched-on target was judged and hit:
+        # On target means every switched-on target was judged and hit:
         # one with no tolerance (and no verdict from the project's hook)
         # is not known to be on target.
-        outputs["converged"] = (
+        outputs["on_target"] = (
             bool(off) and not outputs["unjudged"] and all(ok for _, ok in off.values())
         )
         outputs["off_target"] = sorted(k for k, (_, ok) in off.items() if not ok)
@@ -2231,8 +2287,8 @@ class QDOBackend(SwitchableStore):
         return moved, [str(path)]
 
     def check(self, name: str, job, result: StepResult) -> CheckResult:
-        if name == "converged":
-            if result.outputs.get("converged"):
+        if name == ON_TARGET:
+            if result.outputs.get("on_target"):
                 return CheckResult(True)
             if result.outputs.get("simulation_only"):
                 # Passing would vouch for a judgement nobody made.
@@ -2502,6 +2558,13 @@ class QDOBackend(SwitchableStore):
 #: Parameter types a capacitance study gives (QDO's names); every other
 #: type needs the eigenmode solve.
 _CAPACITANCE_TYPES = ("kappa", "charge_line_limited_t1", "capacitance")
+
+
+def _stamp(files) -> tuple:
+    """What changes when any of the files does."""
+    return tuple(
+        (str(p), p.stat().st_mtime_ns, p.stat().st_size) for p in sorted(files)
+    )
 
 
 def study_modes(study) -> set[str]:
@@ -3211,7 +3274,7 @@ _NO_TARGETS_LIST = (
 )
 
 #: A study with no target switched on only simulates: it tunes nothing,
-#: writes nothing back and is not judged converged.
+#: writes nothing back and is not judged.
 SIMULATION_ONLY = "simulation only"
 
 

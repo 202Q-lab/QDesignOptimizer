@@ -6,7 +6,7 @@ why_ordered: >-
   eigenmode solve then starts from their linewidth and T1 geometry.
 defaults:
   settings: {iterations: 3}
-  checks: [converged]
+  checks: [on_target]
   save: true
   on_failure: abort        # or continue
 studies:

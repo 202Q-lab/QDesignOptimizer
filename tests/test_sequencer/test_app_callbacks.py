@@ -82,7 +82,7 @@ def test_a_simulation_only_study_is_marked_in_the_queue_and_after(bridge):
     bridge.add("task", "A.calibrate", why="just look", simulation_only=True)
     (row,) = bridge.snapshot()["rows"]
     assert row["simulation_only"] and row["why"] == "just look"
-    assert "measures only" in str(layout._measure_tag(row))
+    assert "simulation only" in str(layout._measure_tag(row))
     assert layout._measure_tag({}) == []
     Runner(bridge.project).run()
     (done,) = bridge.snapshot()["completed"]
@@ -369,7 +369,7 @@ def test_every_study_field_explains_itself_on_hover():
         layout._job_form(  # pylint: disable=protected-access
             {
                 "settings": {"iterations": 4},
-                "checks": ["converged"],
+                "checks": ["on_target"],
                 "analysis": {"function": "m:f", "args": {}},
             },
             keys=("iterations",),
@@ -394,7 +394,22 @@ def test_every_study_field_explains_itself_on_hover():
     )  # pylint: disable=protected-access
 
 
-def _checks(value, names=("converged", "mode_identity"), off=None, **more):
+@pytest.mark.parametrize("save", [False, True, "always"])
+def test_write_back_is_kept_by_the_forms(bridge, save):
+    assert layout.save_from(layout.save_choice(save)) == save
+    # A sequence's too, opened and saved as it is.
+    form = {
+        "name": "Both",
+        "why_ordered": "",
+        "campaign": "",
+        "defaults": {"checks": [], "save": save, "on_failure": "abort"},
+        "studies": [{"task": "A.calibrate", "settings": "", "notes": "", "extra": {}}],
+    }
+    bridge.save_sequence("both", form, overwrite=False)
+    assert bridge.sequence_view("both")["defaults"]["save"] == save
+
+
+def _checks(value, names=("on_target", "mode_identity"), off=None, **more):
     """The checks' options as drawn, by value, and what is ticked."""
     drawn = layout.checks_field(
         {"type": "jf", "name": "checks"}, value, names, off, **more
@@ -412,9 +427,9 @@ def test_the_areas_have_dividers_and_titles():
 
 
 def test_the_checks_are_ticked_and_say_what_they_ask():
-    options, ticked = _checks("converged")  # as a sequence's file may have it
-    assert list(options) == ["converged", "mode_identity"] and ticked == ["converged"]
-    assert "every target within its tolerance" in str(options["converged"]["label"])
+    options, ticked = _checks("on_target")  # as a sequence's file may have it
+    assert list(options) == ["on_target", "mode_identity"] and ticked == ["on_target"]
+    assert "every target within its tolerance" in str(options["on_target"]["label"])
     assert not any(o["disabled"] for o in options.values())
     assert all(o["disabled"] for o in _checks([], disabled=True)[0].values())
 
@@ -821,7 +836,9 @@ def test_the_editor_explains_its_fields(bridge):
     ]
     assert "abort: stop the runner here" in form
     assert "every target within its tolerance" in form
-    assert "Write back on success: when the study succeeds" in form
+    for choice in ("no", "when on target", "always, off target too"):
+        assert f"'label': '{choice}'" in form
+    assert "every target must be within its tolerance" in form
 
 
 def test_a_ministudys_modes_are_picked_from_the_projects():

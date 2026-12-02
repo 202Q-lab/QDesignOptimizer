@@ -46,6 +46,7 @@ from ..engine.code_change import (
 from ..engine.job import (
     JOB_FILE,
     JobError,
+    check_name,
     dump_yaml,
     job_file,
     load_job,
@@ -69,7 +70,7 @@ from ..engine.project import Project
 from ..engine.queue import INPUTS, RESOLVED, QueueError
 from ..engine.runner import ACTIVE_FILE
 from ..engine.workspace import Workspace, find_adapters, open_workspace, user_home
-from . import forms, subsystems
+from . import forms, template_inputs
 
 #: Where the GUI serves a report's pictures (``Bridge.report_file``).
 REPORT_URL = "/qdo-report"
@@ -1938,14 +1939,13 @@ class Bridge:
             "label": spec.template.replace("_", " ") or spec.label,
             "subject": spec.subject,
             "family": spec.family,
-            # The template itself, whichever subsystem's study was named.
+            # The template itself, whichever template input's study was named.
             "summary": (
                 spec.summary.removesuffix(f" ({spec.subject})")
                 if spec.template
                 else spec.summary
             ),
             "campaigns": _campaign_keys(project),
-            "words": {"subject": project.words.subject},
             "editable": hasattr(project.backend, "save_template_page"),
         }
 
@@ -1989,7 +1989,7 @@ class Bridge:
         name = self.workspace.name_of(project)
         return files, key if made == local else self.workspace.key(name, made)
 
-    # -- subsystems: template + subsystem = study ------------------------
+    # -- template inputs: template + input = study -----------------------
 
     def _misfits(self, project) -> dict[str, str]:
         """``{study: why}`` where the design lacks what a template names
@@ -2005,7 +2005,7 @@ class Bridge:
 
     def _template(self, key: str):
         """``(project, catalog, spec)`` of study template ``key``; spec is
-        None for one that needs no subsystem."""
+        None for one that needs no template input."""
         try:
             project, local = self.workspace.locate_task(key)
         except QueueError as exc:
@@ -2014,10 +2014,10 @@ class Bridge:
         spec = catalog.task(local)
         return project, catalog, spec if spec and spec.template else None
 
-    def subsystem_choices(self, key: str) -> dict[str, Any] | None:
+    def input_choices(self, key: str) -> dict[str, Any] | None:
         """The inputs of study template ``key`` (one of its studies), each
-        with its ``key`` and ``options``. One that a subsystem's name gives
-        (``n``, ``branch``; its ``name`` is "") offers the subsystems,
+        with its ``key`` and ``options``. One that a template input's name gives
+        (``n``, ``branch``; its ``name`` is "") offers the template inputs,
         those that do not fit greyed out, with why. ``write``: whether
         another value can be written; not where the template lists them.
         None for a template without inputs."""
@@ -2031,19 +2031,21 @@ class Bridge:
             values = _filled(spec, subject.key, subject.values)
             if outside(spec.inputs, subject.key, values):
                 continue
-            missing = subsystems.lacks(spec.blanks, values)
+            missing = template_inputs.lacks(spec.blanks, values)
             why = (
                 f"no value for {', '.join(missing)}"
                 if missing
                 else misfits.get(f"{subject.key}.{spec.template}", "")
             )
             shown = str(values.get(named, subject.key))
-            options.append(subsystems.option(shown, subject.key, subject.label, why))
+            options.append(
+                template_inputs.option(shown, subject.key, subject.label, why)
+            )
             if not why:
                 fit.append(subject)
         note = "" if fit else "this template fits none of those listed"
         if named:
-            # A value the template lists and no subsystem has yet.
+            # A value the template lists and no template input has yet.
             for value in spec.inputs.get(named, ()):
                 new = self._new_option(project, catalog, spec, str(value))
                 if new and new["value"] not in {o["value"] for o in options}:
@@ -2078,7 +2080,7 @@ class Bridge:
     def written_option(self, key: str, name: str, typed: str) -> dict[str, Any] | None:
         """The option for what was written in a field of the new-study form
         (``campaign``, or ``input:<name>`` of template ``key``); greyed out,
-        with why, for a subsystem the template would not fit."""
+        with why, for a template input the template would not fit."""
         typed = (typed or "").strip()
         if not typed:
             return None
@@ -2088,30 +2090,30 @@ class Bridge:
         return self._new_option(project, catalog, spec, typed) if spec else None
 
     def _new_option(self, project, catalog, spec, typed: str) -> dict | None:
-        """The option for a subsystem not listed yet, by its name or just
+        """The option for a template input not listed yet, by its name or just
         its number; None when one listed has that number."""
         if typed.isdigit() and any(
             s.values.get("n") == int(typed) for s in catalog.subjects
         ):
             return None
-        subject = subsystems.key_of(typed, [s.key for s in catalog.subjects])
+        subject = template_inputs.key_of(typed, [s.key for s in catalog.subjects])
         why = self._unfit(project, catalog, spec, subject, {})
-        values = _filled(spec, subject, subsystems.values_from(subject, ""))
+        values = _filled(spec, subject, template_inputs.values_from(subject, ""))
         shown = str(values.get(_named(catalog, spec), subject))
-        return subsystems.option(shown, subject, why=why, new=True)
+        return template_inputs.option(shown, subject, why=why, new=True)
 
     def _unfit(self, project, catalog, spec, subject: str, values: dict) -> str:
-        """Why a subsystem that is not listed cannot be used with a
+        """Why a template input that is not listed cannot be used with a
         template; "" when it can."""
         if not catalog.subjects_file:
             return "the list is in the project's code, add it there"
         if not re.fullmatch(r"[A-Za-z0-9_\-]+", subject):
             return "use letters, digits, _ and - only"
-        own = {**subsystems.values_from(subject, ""), **values}
+        own = {**template_inputs.values_from(subject, ""), **values}
         values = _filled(spec, subject, own)
         if not_one := outside(spec.inputs, subject, values):
             return not_one
-        missing = subsystems.lacks(spec.blanks, values)
+        missing = template_inputs.lacks(spec.blanks, values)
         if missing:
             return f"no value for {', '.join(missing)}"
         hook = getattr(project.backend, "misfit", None)
@@ -2122,7 +2124,7 @@ class Bridge:
 
     def study_of(self, key: str, inputs: dict) -> tuple[str, dict | None]:
         """The study to make from study template ``key`` with its inputs
-        (``{"": "Q1"}``, or ``{"a": "1", "b": "2"}``), and the subsystem to
+        (``{"": "Q1"}``, or ``{"a": "1", "b": "2"}``), and the template input to
         add to the list for it, as a row of the editor; None when it is
         there.
 
@@ -2148,7 +2150,7 @@ class Bridge:
                 for s in catalog.subjects
                 if all(_input_of(s, n) == v for n, v in given.items())
             ]
-            subject = given.get("subject") or subsystems.key_from(given)
+            subject = given.get("subject") or template_inputs.key_from(given)
             values = {n: _number(v) for n, v in given.items() if n != "subject"}
             if not same and any(s.key == subject for s in catalog.subjects):
                 raise GuiError(f"{subject} is listed with other values")
@@ -2156,7 +2158,7 @@ class Bridge:
             subject = same[0].key
             study = f"{subject}.{spec.template}"
             filled = _filled(spec, subject, same[0].values)
-            lacking = subsystems.lacks(spec.blanks, filled)
+            lacking = template_inputs.lacks(spec.blanks, filled)
             why = outside(spec.inputs, subject, filled) or (
                 f"no value for {', '.join(lacking)}"
                 if lacking
@@ -2169,7 +2171,7 @@ class Bridge:
             row = {
                 "name": subject,
                 "label": "",
-                "values": subsystems.values_text(subject, values),
+                "values": template_inputs.values_text(subject, values),
             }
         if why:
             raise GuiError(f"{spec.template} does not fit {subject}: {why}")
@@ -2183,7 +2185,7 @@ class Bridge:
         campaign: str = "",
         project: str = "",
     ) -> tuple[str, str]:
-        """``new_study`` from the form's fields. A subsystem or campaign
+        """``new_study`` from the form's fields. A template input or campaign
         that was written, not picked, is made first. Returns the study's key
         and what else was made ("" for nothing)."""
         study, row = self.study_of(template, inputs or {}) if template else ("", None)
@@ -2197,8 +2199,8 @@ class Bridge:
         campaign = (campaign or "").strip()
         made = []
         if row:
-            view = self.subsystems_view(project)
-            text = self.save_subsystems([*view["rows"], row], view["before"], project)
+            view = self.inputs_view(project)
+            text = self.save_inputs([*view["rows"], row], view["before"], project)
             made.append(f"added {row['name']} to {text.removeprefix('saved ')}")
         try:
             if campaign and campaign not in _campaign_keys(target):
@@ -2207,14 +2209,14 @@ class Bridge:
             key = self.new_study(study, name, campaign, project)
         except GuiError:
             if row:  # not left behind without its study
-                now = self.subsystems_view(project)
+                now = self.inputs_view(project)
                 rows = [r for r in now["rows"] if r["name"] != row["name"]]
-                self.save_subsystems(rows, now["before"], project)
+                self.save_inputs(rows, now["before"], project)
             raise
         return key, "; ".join(made)
 
-    def subsystems_view(self, project: str = "") -> dict[str, Any]:
-        """The project's subsystems, for the editor."""
+    def inputs_view(self, project: str = "") -> dict[str, Any]:
+        """The project's template inputs, for the editor."""
         target = self._project_for(project)
         catalog = target.backend.catalog()
         before = {
@@ -2240,7 +2242,7 @@ class Bridge:
                 {
                     "name": key,
                     "label": item["label"] if item["label"] != key else "",
-                    "values": subsystems.values_text(key, item["values"]),
+                    "values": template_inputs.values_text(key, item["values"]),
                 }
                 for key, item in before.items()
             ],
@@ -2252,16 +2254,16 @@ class Bridge:
                     "blanks": list(t["blanks"]),
                     "inputs": {k: list(v) for k, v in t["inputs"].items()},
                 }
-                for t in subsystems.templates_of(tasks)
+                for t in template_inputs.templates_of(tasks)
             ],
         }
 
-    def subsystem_misfits(self, project: str = "") -> dict[str, str]:
+    def input_misfits(self, project: str = "") -> dict[str, str]:
         """``_misfits`` of the project worked on."""
         return self._misfits(self._project_for(project))
 
-    def save_subsystems(self, rows: list[dict], before: dict, project: str = "") -> str:
-        """Write the project's subsystems from the editor's rows. Refused
+    def save_inputs(self, rows: list[dict], before: dict, project: str = "") -> str:
+        """Write the project's template inputs from the editor's rows. Refused
         while studies that would no longer be known wait to run."""
         target = self._project_for(project)
         found: dict[str, dict] = {}
@@ -2270,18 +2272,20 @@ class Bridge:
             label = (row.get("label") or "").strip()
             if not key:
                 if label or (row.get("values") or "").strip():
-                    raise GuiError("give every subsystem a name")
+                    raise GuiError("give every template input a name")
                 continue  # added and left empty
             if key in found:
-                raise GuiError(f"two subsystems are called {key!r}")
+                raise GuiError(f"two template inputs are called {key!r}")
             try:
-                values = subsystems.values_from(key, row.get("values"))
+                values = template_inputs.values_from(key, row.get("values"))
             except ValueError as exc:
                 raise GuiError(str(exc)) from exc
             found[key] = {"label": label or key, "values": values}
         hook = getattr(target.backend, "save_subjects", None)
         if hook is None:
-            raise GuiError("this project's subsystems are in its code: edit them there")
+            raise GuiError(
+                "this project's template inputs are in its code: edit them there"
+            )
         try:
             name = hook(found, before, _waiting(target))
         except Exception as exc:  # noqa: BLE001 -- shown to the user
@@ -2389,8 +2393,8 @@ class Bridge:
             "campaign": str(raw.get("campaign") or ""),
             "defaults": {
                 "settings": _flow(defaults.get("settings")),
-                "checks": ", ".join(str(c) for c in checks),
-                "save": bool(defaults.get("save")),
+                "checks": ", ".join(check_name(str(c)) for c in checks),
+                "save": defaults.get("save") or False,
                 "on_failure": defaults.get("on_failure") or "abort",
             },
             "studies": studies,
@@ -2430,7 +2434,7 @@ class Bridge:
             ]
             if checks:
                 defaults["checks"] = checks
-            defaults["save"] = bool(form["defaults"].get("save"))
+            defaults["save"] = form["defaults"].get("save") or False
             defaults["on_failure"] = form["defaults"].get("on_failure") or "abort"
             studies = []
             for n, row in enumerate(form.get("studies") or [], 1):
@@ -2852,7 +2856,7 @@ class Bridge:
 
     def rename_template(self, key: str, new_name: str) -> str:
         """Rename a study template (its file). Returns the new catalog key
-        of the study it now makes for the same subsystem."""
+        of the study it now makes for the same template input."""
         try:
             project, local = self.workspace.locate_task(key)
         except QueueError as exc:
@@ -3162,18 +3166,18 @@ def _waiting(project) -> list[str]:
 
 
 def _named(catalog, spec) -> str:
-    """``subsystems.named`` of a template, by the study it is listed with."""
+    """``template_inputs.named`` of a template, by the study it is listed with."""
     own = next((s.values for s in catalog.subjects if s.key == spec.subject), {})
-    return subsystems.named(spec.blanks, own)
+    return template_inputs.named(spec.blanks, own)
 
 
 def _filled(spec, subject: str, values: dict) -> dict:
-    """What a subsystem fills a template with (``values_for``)."""
+    """What a template input fills a template with (``values_for``)."""
     return values_for(spec.blanks, spec.inputs, subject, values)
 
 
 def _input_of(subject, name: str) -> str:
-    """What a subsystem fills in a template's blank with, as written."""
+    """What a template input fills in a template's blank with, as written."""
     return subject.key if name == "subject" else str(subject.values.get(name, ""))
 
 
@@ -3575,7 +3579,7 @@ def _entry_settings(entry: dict) -> dict[str, str]:
         args = analysis.get("args") or {}
         out["analysis"] = f"{name} {_settings_text(args)}" if args else name
     if entry.get("simulation_only"):
-        out["simulation only"] = "every target off: it measures"
+        out["simulation only"] = "every opt target off"
     if entry.get("needs"):
         out["needs"] = ", ".join(str(n) for n in entry["needs"])
     if entry.get("parameter_targets"):

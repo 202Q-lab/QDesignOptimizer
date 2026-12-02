@@ -146,7 +146,7 @@ def solve(study, targets, folder, settings, variables, params):
         )
     save_path = Path(folder) / "dummy_solve"
     # As QDO does: the geometry the last iteration measured, so that the
-    # "converged" check (judged on that measurement) is about what is
+    # "on_target" check (judged on that measurement) is about what is
     # written back -- not the step after it, which nothing measured.
     proposed = dict(results[-1]["design_variables"]) if results else {}
     Path(str(save_path) + "_design_variables.json").write_text(

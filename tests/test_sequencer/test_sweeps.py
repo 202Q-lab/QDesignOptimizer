@@ -359,7 +359,7 @@ def test_each_points_expressions_see_its_own_values(project):
 
 def test_a_sweep_with_checks_is_refused(project):
     job_id = project.add(
-        _task(project), {"sweep": {"A_value": ["8100um"]}}, checks=["converged"]
+        _task(project), {"sweep": {"A_value": ["8100um"]}}, checks=["on_target"]
     )
     assert "a sweep is not judged: set checks: []" in " ".join(project.problems(job_id))
 

@@ -340,7 +340,7 @@ FILE_FIELD_HELP = {
     "(larger_than, smaller_than).",
     "prop_to": "How the parameter scales with the design variables: QDO "
     "steps the variable so this ratio matches target / measured.",
-    "tolerance": "How close is close enough for the converged check "
+    "tolerance": "How close is close enough to be on target "
     "(a fraction, or {abs: ...} in the parameter's unit).",
     "only_in": "Only these studies take this target (keys or patterns: " "*.ro_bare).",
     "not_in": "Every study but these takes this target.",

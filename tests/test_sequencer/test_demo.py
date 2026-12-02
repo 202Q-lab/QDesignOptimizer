@@ -67,7 +67,7 @@ def test_the_qdo_demo_runs_a_sequence_on_the_dummy_solver(tmp_path):
         assert store["design_var_length_resonator_R1"] != "4000.0 um"
         assert store["design_var_coupl_length_resonator_R1_tee"] != ("500.0 um")
         for path in project.queue.completed():
-            assert st.result_of(path)["checks"]["converged"]["ok"]
+            assert st.result_of(path)["checks"]["on_target"]["ok"]
     finally:
         workspace.close()
 

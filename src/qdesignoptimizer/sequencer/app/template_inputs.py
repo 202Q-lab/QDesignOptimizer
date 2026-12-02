@@ -1,4 +1,4 @@
-"""Subsystems: template + subsystem = study.
+"""Template inputs: template + input = study.
 
 The project's list of them in the editor pane, which templates each
 fits, and the choice of one when a study is made from a template.
@@ -12,13 +12,13 @@ from typing import Any
 import yaml
 from dash import dcc, html
 
-from ..engine.backend import number_in, outside, values_for
+from ..engine.backend import number_in, numbered, outside, values_for
 
 HIDDEN = {"display": "none"}
 
 
 def values_text(key: str, values: dict) -> str:
-    """A subsystem's values as typed (``a: 1, b: 2``), without the ``n``
+    """A template input's values as typed (``a: 1, b: 2``), without the ``n``
     its name already gives."""
     shown = {k: v for k, v in values.items() if (k, v) != ("n", number_in(key))}
     if not shown:
@@ -28,7 +28,7 @@ def values_text(key: str, values: dict) -> str:
 
 
 def values_from(key: str, text: str | None) -> dict:
-    """The values a subsystem has: the number in its name, and those typed.
+    """The values a template input has: the number in its name, and those typed.
 
     Raises:
         ValueError: If the text is not ``name: value`` pairs.
@@ -44,13 +44,13 @@ def values_from(key: str, text: str | None) -> dict:
 
 
 def lacks(blanks, values: dict) -> list[str]:
-    """What a template needs that a subsystem's values do not set."""
+    """What a template needs that a template input's values do not set."""
     return [b for b in blanks if b != "subject" and b not in values]
 
 
 def templates_of(tasks: list[dict]) -> list[dict]:
     """The study templates behind the catalog's studies: one that is
-    filled in for a subsystem once (``key``: its first study's), with its
+    filled in for a template input once (``key``: its first study's), with its
     ``studies``; any other as it is."""
     out: dict[str, dict] = {}
     for task in tasks:
@@ -72,7 +72,7 @@ def templates_of(tasks: list[dict]) -> list[dict]:
 
 def template_name(snap: dict, key: str) -> str:
     """What the template with study ``key`` is called: ``resonator_kappa``
-    for one filled in for a subsystem, else the study's key."""
+    for one filled in for a template input, else the study's key."""
     for item in (snap or {}).get("catalog") or []:
         if item["kind"] == "task" and item["key"] == key:
             return item.get("template") or key
@@ -80,26 +80,22 @@ def template_name(snap: dict, key: str) -> str:
 
 
 def named(blanks, own: dict) -> str:
-    """The one input of a template that a subsystem's name gives: ``n``,
+    """The one input of a template that a template input's name gives: ``n``,
     ``subject`` or one of the template's own (``branch``); "" for a template
-    that asks for several, or for one its subsystem sets (``own``)."""
+    that asks for several, or for one its template input sets (``own``)."""
     if set(blanks) <= {"n", "subject"}:
         return "subject" if "subject" in blanks else "n"
     return blanks[0] if len(blanks) == 1 and blanks[0] not in own else ""
 
 
 def key_of(typed: str, keys: list[str]) -> str:
-    """The name of a subsystem written as just its number: with the letters
+    """The name of a template input written as just its number: with the letters
     the others start with (``R3``), when they all start with the same."""
-    if not typed.isdigit():
-        return typed
-    starts = {re.sub(r"\d+$", "", k) for k in keys if number_in(k) is not None}
-    start = starts.pop() if len(starts) == 1 else ""
-    return f"{start or 'n'}{typed}"
+    return numbered(typed, keys) if typed.isdigit() else typed
 
 
 def key_from(inputs: dict[str, str]) -> str:
-    """A name for the subsystem with these inputs: ``a1_b2``."""
+    """A name for the template input with these inputs: ``a1_b2``."""
     text = "_".join(f"{name}{value}" for name, value in inputs.items())
     return re.sub(r"[^A-Za-z0-9_\-]", "_", text)
 
@@ -138,7 +134,7 @@ def pick(
 
 
 def option(shown: str, subject: str, label: str = "", why: str = "", new=False) -> dict:
-    """The option for a subsystem, as the value ``shown`` it gives the
+    """The option for a template input, as the value ``shown`` it gives the
     input: ``1  (R1: Resonator 1)``; greyed out, with why, when it does not
     fit."""
     about = [label] if label and label != subject else []
@@ -188,7 +184,7 @@ def input_fields(choices: dict | None, pick_first: bool = False) -> Any:
 def fits_cell(
     row: dict, templates: list[dict], misfits: dict | None, saved: dict, editable: bool
 ) -> Any:
-    """The templates a subsystem fits (a row of the editor, saved or not):
+    """The templates a template input fits (a row of the editor, saved or not):
     struck through where the design lacks the components."""
     key = (row.get("name") or "").strip()
     try:
@@ -202,7 +198,7 @@ def fits_cell(
         return html.Span(str(exc), style={"color": "#b71c1c"})
     if not key:
         return ""
-    # What the design lacks is known of the subsystems as saved.
+    # What the design lacks is known of the template inputs as saved.
     same = (saved.get(key) or {}).get("values") == values
     out: list[Any] = []
     for template in templates:
@@ -227,7 +223,7 @@ def fits_cell(
 
 
 def rows_table(rows: list[dict], editable: bool) -> Any:
-    """The subsystems as rows of fields."""
+    """The template inputs as rows of fields."""
 
     def field(n, name, value, placeholder, width):
         return html.Td(
@@ -253,7 +249,7 @@ def rows_table(rows: list[dict], editable: bool) -> Any:
                         n,
                         "label",
                         row.get("label", ""),
-                        "qubit 3 and its resonator",
+                        "what it is, in words",
                         "32%",
                     ),
                     field(
@@ -270,7 +266,8 @@ def rows_table(rows: list[dict], editable: bool) -> Any:
                             id={"type": "subjdel", "index": n},
                             className="qs-icon",
                             title="take it out of the list (nothing of the chip "
-                            "or of finished studies is removed)",
+                            "or of finished studies is removed; one that a "
+                            "template lists stays)",
                             n_clicks=0,
                         )
                         if editable
@@ -285,10 +282,9 @@ def rows_table(rows: list[dict], editable: bool) -> Any:
             html.Th("What it is"),
             html.Th(
                 "Values",
-                title="what fills in a template's {blanks}. {n} is the number in "
-                "the name, so this is empty for most; one that a single number "
-                "does not describe, such as the coupler between qubits 1 and 2, "
-                "lists its own: a: 1, b: 2",
+                title="for a template with several {blanks}, such as the coupler "
+                "between qubits 1 and 2: a: 1, b: 2. Empty for most: the name, or "
+                "the number in it, is what is filled in",
             ),
             html.Th(
                 "Templates it fits",
@@ -304,24 +300,24 @@ def rows_table(rows: list[dict], editable: bool) -> Any:
 
 
 def view(data: dict) -> Any:
-    """The project's subsystems, all in one list, in the editor pane."""
+    """The project's template inputs, all in one list, in the editor pane."""
     editable = data["editable"]
     return html.Div(
         [
-            html.H3("Subsystems", className="qs-h"),
+            html.H3("Template inputs", className="qs-h"),
             html.Div(
-                "Template + subsystem = study. A subsystem is a number with a "
-                "name: everything on the chip with that number, such as qubit 1, "
-                "its resonator and its tee. {n} in a template becomes the number.",
+                "Template + input = study (R1.frequency). An input fills in the "
+                "{blank} of a template, which lists the ones it takes.",
                 className="qs-small",
             ),
             html.Div(
                 (
-                    f"Kept in {data['file']}."
+                    "Those the templates list are here by themselves. What each "
+                    f"is, and any other, is kept in {data['file']}."
                     if editable
                     else "These are in the project's code (subjects in its "
                     "sequencer.py): edit them there. To edit them here, move them "
-                    "to a subsystems.yaml in the project folder."
+                    "to a template_inputs.yaml in the project folder."
                 ),
                 className="qs-small qs-muted",
             ),

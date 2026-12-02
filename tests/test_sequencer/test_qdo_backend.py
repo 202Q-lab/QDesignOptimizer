@@ -26,7 +26,7 @@ WIDTH = "design_var_width_x"
 
 
 # A ministudy template is the MiniStudy alone. Its file, X_freq.yaml,
-# makes it the study "freq" of subsystem X.
+# makes it the study "freq" of template input X.
 _STUDY = """
 class: qdesignoptimizer.design_analysis_types:MiniStudy
 args:
@@ -201,7 +201,7 @@ def test_a_bad_edit_is_caught_before_the_run(tiny):
 
 def test_a_run_writes_back_only_what_a_target_tunes(tiny):
     qdo_project, project = tiny
-    job_id = project.add("X.freq", save=True)
+    job_id = project.add("X.freq", save="always")
     project.queue.write_file(
         job_id, "parameter_targets.yaml", "resonator_x_freq: 4.9e9\n"
     )
@@ -247,9 +247,9 @@ def test_a_study_with_no_target_only_simulates(tiny):
     assert targets == []
 
 
-def test_a_converged_check_on_a_simulation_only_study_fails(tiny):
+def test_an_on_target_check_on_a_simulation_only_study_fails(tiny):
     _, project = tiny
-    job_id = project.add("X.freq", checks=["converged"], on_failure="continue")
+    job_id = project.add("X.freq", checks=["on_target"], on_failure="continue")
     project.queue.write_file(job_id, "opt_targets.yaml", "targets: []\n")
     Runner(project).run()
     (done,) = project.queue.completed()
@@ -344,7 +344,7 @@ def test_the_design_is_rebuilt_only_when_its_files_change(tiny, tmp_path):
 
 # -- templates with placeholders -------------------------------------------
 
-# {r} is a value of subsystem X, so this makes one study for it: X.res.
+# {r} is a value of template input X, so this makes one study for it: X.res.
 _SKELETON = """
 class: qdesignoptimizer.design_analysis_types:MiniStudy
 args:
@@ -402,7 +402,7 @@ def test_a_skeleton_is_in_the_catalog_and_queues_filled_in(tiny):
     assert "active" not in targets["x_freq"]
     assert project.problems(job_id, deep=True) == []
     assert "ministudies/res.yaml" in project.job(job_id).generated_by
-    # X_freq.yaml has no placeholders, but it is subsystem X's: it takes
+    # X_freq.yaml has no placeholders, but it is template input X's: it takes
     # the targets written for X as well.
     plain = project.add("X.freq")
     names = [
@@ -416,7 +416,7 @@ def test_skeleton_problems_are_reported(tiny):
     qdo_project, project = tiny
     _skeletons(qdo_project, ministudy=_SKELETON.replace('"res_{r}"]', '"res_{q}"]'))
     project.backend.catalog()
-    assert any("no subsystem sets" in p for p in project.backend.catalog_problems)
+    assert any("no template input sets" in p for p in project.backend.catalog_problems)
     with pytest.raises(Exception, match="no study 'X.res'"):
         project.add("X.res")
     # Two templates that make the same study.
@@ -491,12 +491,12 @@ def test_a_target_is_judged_by_its_own_tolerance(tiny):
         targets[0]["tolerance"] = {"abs": 2.0e7}  # solved 10 MHz off
         targets[1]["active"] = False
 
-    job_id = project.add("X.freq", save=True, checks=["converged"])
+    job_id = project.add("X.freq", save=True, checks=["on_target"])
     _edit_targets(project, job_id, loose)
     Runner(project).run()
     (done,) = project.queue.completed()
     rec = json.loads((done / "result.json").read_text("utf-8"))
-    assert rec["status"] == "done" and rec["outputs"]["converged"] is True
+    assert rec["status"] == "done" and rec["outputs"]["on_target"] is True
     # The switched-off target stays in the record, and did not run.
     kept = yaml.safe_load((done / "opt_targets.yaml").read_text("utf-8"))
     assert kept["targets"][1]["active"] is False
@@ -508,7 +508,7 @@ def test_a_target_is_judged_by_its_own_tolerance(tiny):
         targets[1]["active"] = False
 
     again = project.add(
-        "X.freq", save=True, checks=["converged"], on_failure="continue"
+        "X.freq", save=True, checks=["on_target"], on_failure="continue"
     )
     _edit_targets(project, again, tight)
     Runner(project).run()
@@ -517,15 +517,15 @@ def test_a_target_is_judged_by_its_own_tolerance(tiny):
     assert "off target: resonator_x_freq" in rec["message"]
 
 
-def test_a_target_nobody_judges_is_not_converged(tiny):
+def test_a_target_nobody_judges_is_not_on_target(tiny):
     qdo_project, project = tiny
-    qdo_project.converged = None  # the hook is optional
+    qdo_project.on_target = lambda analysis: {}  # it says nothing of them
 
     def only_one_judged(targets):
         targets[0]["tolerance"] = {"abs": 2.0e7}  # x_nonlin sets none
 
     job_id = project.add(
-        "X.freq", save=True, checks=["converged"], on_failure="continue"
+        "X.freq", save=True, checks=["on_target"], on_failure="continue"
     )
     _edit_targets(project, job_id, only_one_judged)
     Runner(project).run()
@@ -581,7 +581,7 @@ def test_save_as_template_round_trips(tiny):
     bridge = Bridge(project=project)
     text = bridge.save_as_template("queue", job_id, "freq_tpl")
     assert "ministudies" in text and "Add menu" in text
-    # Kept with its subsystem, and nothing written to opt_targets/: the
+    # Kept with its template input, and nothing written to opt_targets/: the
     # study's targets are the project's already.
     assert (qdo_project.root / "ministudies" / "X_freq_tpl.yaml").exists()
     assert not (qdo_project.root / "opt_targets" / "X_freq_tpl.yaml").exists()

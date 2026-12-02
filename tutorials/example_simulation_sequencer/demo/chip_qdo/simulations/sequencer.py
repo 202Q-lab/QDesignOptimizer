@@ -79,7 +79,7 @@ class DemoQDOProject:
                     f"Tune {name}: frequency, then linewidth",
                     tuple(
                         SequenceEntry(
-                            f"{name}.{kind}", save=True, checks=("converged",)
+                            f"{name}.{kind}", save=True, checks=("on_target",)
                         )
                         for kind in ("frequency", "linewidth")
                     ),

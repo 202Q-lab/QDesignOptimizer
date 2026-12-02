@@ -3,7 +3,7 @@
 The same parts a study has, before anything is filled in: the MiniStudy
 (``res_{branch}``), the opt targets its studies take (its own and the
 project's), and the parameter targets and design variables those use, with
-the value of each for every subsystem the template fits. Nothing is
+the value of each for every template input the template fits. Nothing is
 written.
 """
 
@@ -317,7 +317,7 @@ class _Page:
 
     def _plain(self, value: Any) -> Any:
         """As the project wrote it; filled in for a template without
-        keys, which is of one subsystem."""
+        keys, which is of one template input."""
         if self.template.blanks:
             return value
         return fill(value, self.values(self.template), {}, {}, expressions=False)

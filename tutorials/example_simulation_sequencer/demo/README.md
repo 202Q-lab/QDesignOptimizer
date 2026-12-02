@@ -14,8 +14,7 @@ queue, the runner and the GUI without Ansys:
 
 | File | What it shows |
 | --- | --- |
-| `ministudies/frequency.yaml` | a MiniStudy and nothing else. `{branch}` is filled in with the subsystem's name: `R1.frequency`, `R2.frequency` |
-| `subsystems.yaml` | the two resonators, `R1` and `R2`: template + subsystem = study |
+| `ministudies/frequency.yaml` | a MiniStudy and nothing else. `inputs: {branch: [R1, R2]}` at its top makes it two studies, `R1.frequency` and `R2.frequency`: template + input = study |
 | `ministudies/linewidth.yaml` | a chained `ResonatorDecayIntoWaveguideStudy`; its `mode_freq_GHz` is `"=p['resonator_{branch}_freq'] / 1e9"`, read from `parameter_targets.py` when the study starts |
 | `opt_targets/resonators.yaml` | the project's opt targets, each with a `name` (unique in the project, over however many files) and a `tolerance` |
 | `study_sequences/tune_R1_kappa_loop.yaml` | a loop: R1's linewidth measured and its coupling stepped until kappa is within its target's tolerance (1%); converges in round 3 |
@@ -47,8 +46,8 @@ targets in the GUI before it runs.
 
 `chip_a` and `chip_b` use the fake backend: a study "proposes" the
 `value` in its `task.yaml` and writes it back to the project's
-`store.json` when `save` is on and its checks pass. Set `fail: true` to
-see a failed study, `converged: false` to see a failed check.
+`store.json` when `save` is on and it ends on target. Set `fail: true` to
+see a failed study, `on_target: false` to see one that ends off target.
 
 Run from the QDesignOptimizer repo root, with QDO installed (`poetry install`).
 
@@ -105,7 +104,7 @@ study sequence plus one more study takes about 15 s.
 - **A failure that does not stop the rest**: open `tune_all` in the
   browser, give its first study (`R1.frequency`) the settings
   `iterations: 1`, save the template and add it to the queue. It
-  ends off target, fails its `converged` check and writes nothing back;
+  ends off target, fails its `on_target` check and writes nothing back;
   under `on_failure: continue` the other three still run. Under `abort`
   (the default) the runner stops at the failed study. (In `chip_a`,
   `fail: true` in a queued study's `task.yaml` makes it raise instead.)

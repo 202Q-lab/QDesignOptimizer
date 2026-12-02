@@ -12,8 +12,9 @@ Per study:
    variables are pulled now, after everything above it has run.
 4. **Run** it, then its named **checks**.
 5. **Commit** the tuned values to the project's store -- only when
-   every check passed and ``save`` is on. A commit that fails fails the
-   study.
+   every check passed and ``save`` is on; ``save: true`` asks the
+   ``on_target`` check of them too, ``save: always`` does not. A commit
+   that fails fails the study.
 6. **Record** ``result.json``; a failed study's folder gets ``_failed``.
    ``on_failure: abort`` (the default) stops the runner there -- also
    when the study was cut off by a crash and a new runner closes it.
@@ -73,7 +74,7 @@ from .code_change import (
     sequence_of,
     version_of,
 )
-from .job import JobError, load_job, parse_completed
+from .job import ON_TARGET, JobError, load_job, parse_completed
 from .lease import describe, read_lease
 from .project import Project
 from .queue import INPUTS, QueueError, load_job_from
@@ -361,6 +362,17 @@ class Runner:
             **({"campaign": campaign} if campaign else {}),
             "written": st.now(),
         }
+
+    def _must_be_on_target(self, job, result) -> bool:
+        """Whether what the study would write back must be on target
+        although its checks do not ask it: ``save: true``, where the
+        backend can tell."""
+        return (
+            job.save is True
+            and bool(result.updates)
+            and ON_TARGET not in job.checks
+            and ON_TARGET in self.backend.check_names()
+        )
 
     def _note_commit(self, updates, before, job, folder, shown) -> None:
         """Record which study wrote the values back (where the backend
@@ -971,7 +983,10 @@ class Runner:
             record["outputs"] = dict(result.outputs)
             record["updates"] = dict(result.updates)
             record["files"] = list(result.files)
-            for name in [] if stopped else job.checks:
+            checks = list(job.checks)
+            if self._must_be_on_target(job, result):
+                checks.append(ON_TARGET)
+            for name in [] if stopped else checks:
                 try:
                     verdict = self.backend.check(name, job, result)
                 except Exception as exc:  # noqa: BLE001
@@ -982,7 +997,10 @@ class Runner:
                     "message": verdict.message,
                 }
                 if not verdict.ok:
-                    failures.append(f"{name}: {verdict.message or 'failed'}")
+                    why = f"{name}: {verdict.message or 'failed'}"
+                    if name not in job.checks:
+                        why += " -- nothing written back (save: always would)"
+                    failures.append(why)
             if not failures and not stopped and job.save and result.updates:
                 # Say "committing" first: if the runner dies between the
                 # write-back and the final record, the next runner checks

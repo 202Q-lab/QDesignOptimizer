@@ -7,25 +7,25 @@ why_ordered: >-
   design variables, so each writes its own back and the next starts from
   them (the notebook runs them from the same values and merges after).
   The notebook runs eleven rounds of one iteration; here three rounds of
-  two, and only the last round has to converge.
+  two, and only the last round has to end on target.
 defaults:
   settings: {iterations: 2}
   save: true
   on_failure: abort
 studies:
-# Rounds 1 and 2 only bring the modes near their targets: no convergence
-# check, so their values are written back for the next round.
-- {study: Q1.readout, checks: []}
-- {study: Q2.readout, checks: []}
-- {study: C.coupler, checks: []}
-- {study: Q1.readout, checks: []}
-- {study: Q2.readout, checks: []}
-- {study: C.coupler, checks: []}
-# Round 3: each partition must converge; one that does not leaves its
+# Rounds 1 and 2 only bring the modes near their targets: their values are
+# written back off target too (always), for the next round.
+- {study: Q1.readout, save: always}
+- {study: Q2.readout, save: always}
+- {study: C.coupler, save: always}
+- {study: Q1.readout, save: always}
+- {study: Q2.readout, save: always}
+- {study: C.coupler, save: always}
+# Round 3: each partition must be on target; one that is not leaves its
 # values unwritten, and the others still run: they need rounds 1 and 2
 # (entries 1-6), not each other.
-- {study: Q1.readout, checks: [converged], on_failure: continue}
-- {study: Q2.readout, checks: [converged], on_failure: continue,
+- {study: Q1.readout, checks: [on_target], on_failure: continue}
+- {study: Q2.readout, checks: [on_target], on_failure: continue,
    needs: [1, 2, 3, 4, 5, 6]}
-- {study: C.coupler, checks: [converged], on_failure: continue,
+- {study: C.coupler, checks: [on_target], on_failure: continue,
    needs: [1, 2, 3, 4, 5, 6]}

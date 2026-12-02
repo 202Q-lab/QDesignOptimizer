@@ -27,16 +27,34 @@ def test_a_spec_judges_a_target_with_no_tolerance_of_its_own(tiny):
     qdo_project.parameter_specs = lambda: {
         "resonator_x_freq": {"tolerance": {"abs": 2.0e7}}  # solved 10 MHz off
     }
-    job_id = project.add("X.freq", save=True, checks=["converged"])
+    job_id = project.add("X.freq", save=True, checks=["on_target"])
     _edit_targets(project, job_id, _no_nonlin)
     Runner(project).run()
     (done,) = project.queue.completed()
     rec = json.loads((done / "result.json").read_text("utf-8"))
-    assert rec["status"] == "done" and rec["outputs"]["converged"] is True
+    assert rec["status"] == "done" and rec["outputs"]["on_target"] is True
     # The report's details carry the tolerance and where it came from.
     details = project.backend.write_details(done, [LENGTH])
     (goal,) = details[LENGTH]["target"]
     assert goal["tolerance"] == {"kind": "abs", "value": 2.0e7, "from": "spec"}
+
+
+def test_what_is_written_back_needs_a_tolerance(tiny):
+    """Nothing says how close is on target: said by Validate, not after the
+    solve. ``save: always`` and a study that writes nothing need none."""
+    qdo_project, project = tiny
+    qdo_project.converged = None
+    qdo_project.parameter_specs = lambda: {}
+
+    def without(targets):
+        _no_nonlin(targets)
+        targets[0].pop("tolerance", None)
+
+    for save, refused in ((True, True), ("always", False), (False, False)):
+        job_id = project.add("X.freq", save=save)
+        _edit_targets(project, job_id, without)
+        said = " ".join(project.problems(project.queue.folder(job_id), deep=True))
+        assert ("resonator_x_freq' has no tolerance" in said) is refused, said
 
 
 def test_a_targets_own_tolerance_wins_over_the_spec(tiny):
@@ -51,7 +69,7 @@ def test_a_targets_own_tolerance_wins_over_the_spec(tiny):
         targets[0]["tolerance"] = 0.001  # 5 MHz: the solve is 10 MHz off
 
     job_id = project.add(
-        "X.freq", save=True, checks=["converged"], on_failure="continue"
+        "X.freq", save=True, checks=["on_target"], on_failure="continue"
     )
     _edit_targets(project, job_id, tight)
     Runner(project).run()
@@ -68,7 +86,7 @@ def test_a_spec_wins_over_the_projects_hook(tiny):
         "resonator_x_freq": {"tolerance": {"abs": 1.0e6}}
     }
     job_id = project.add(
-        "X.freq", save=True, checks=["converged"], on_failure="continue"
+        "X.freq", save=True, checks=["on_target"], on_failure="continue"
     )
     _edit_targets(project, job_id, _no_nonlin)
     Runner(project).run()

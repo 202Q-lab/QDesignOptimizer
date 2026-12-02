@@ -5,7 +5,7 @@ and one study sequence. A study's own file is ``task.yaml``::
 
     value: 3.0         # output ``value``, proposed as <subject>_value
     fail: false        # true: the task raises
-    converged: true    # false: the ``converged`` check fails
+    on_target: true    # false: the ``on_target`` check fails
     step: 0.0          # not used by the engine; kept for edits
 
 ``settings: {seconds: 2}`` makes a study take that long (GUI demo).
@@ -65,7 +65,7 @@ from ._store import (
 
 TASK_FILE, VARIABLES = "task.yaml", "design_variables.json"
 PARAMS = "parameter_targets.yaml"
-_TASK_KEYS = {"value", "fail", "converged", "step", "anticrossing", "fail_above"}
+_TASK_KEYS = {"value", "fail", "on_target", "step", "anticrossing", "fail_above"}
 
 
 class FakeBackend(SwitchableStore):
@@ -177,7 +177,7 @@ class FakeBackend(SwitchableStore):
         self.calls.append(("reload", ""))
 
     def check_names(self) -> set[str]:
-        return {"converged"}
+        return {"on_target"}
 
     def default_settings(self, task: str) -> dict:
         return {}
@@ -185,7 +185,7 @@ class FakeBackend(SwitchableStore):
     def generate(self, task: str, campaign: str = "") -> tuple[dict[str, str], str]:
         del campaign  # its files have no values to fill in
         self.calls.append(("generate", task))
-        body = {"value": 1.0, "fail": False, "converged": True, "step": 0.0}
+        body = {"value": 1.0, "fail": False, "on_target": True, "step": 0.0}
         return (
             {TASK_FILE: dump_yaml(body, f"fake task {task}")},
             f"fake study {task}",
@@ -320,7 +320,7 @@ class FakeBackend(SwitchableStore):
         return StepResult(
             outputs={
                 "value": value,
-                "converged": bool(data.get("converged", True)),
+                "on_target": bool(data.get("on_target", True)),
                 "started_from": variables.get(key),
             },
             updates={key: value},
@@ -416,9 +416,9 @@ class FakeBackend(SwitchableStore):
         )
 
     def check(self, name: str, job, result: StepResult) -> CheckResult:
-        if name == "converged":
-            ok = bool(result.outputs.get("converged"))
-            return CheckResult(ok, "" if ok else "did not converge")
+        if name == "on_target":
+            ok = bool(result.outputs.get("on_target"))
+            return CheckResult(ok, "" if ok else "off target")
         return CheckResult(False, f"no check named {name!r}")
 
     def commit(

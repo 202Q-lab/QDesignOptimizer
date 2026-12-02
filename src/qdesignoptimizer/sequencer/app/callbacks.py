@@ -10,7 +10,7 @@ from dash import ALL, MATCH, Dash, Input, Output, State, ctx, dcc, html, no_upda
 from dash.exceptions import PreventUpdate
 
 from ..engine.job import numbers
-from . import form_layout, forms, layout, loop_forms, subsystems, template_edit
+from . import form_layout, forms, layout, loop_forms, template_edit, template_inputs
 from .queue_state import HOLD_MARK, Bridge, GuiError, entry_data
 
 #: The loop blocks drawn as rows (``loop_forms``), in the editor's order.
@@ -507,11 +507,11 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
                 "btn-open-new-blank": "new-blank",
                 "btn-open-new-fromtpl": "new-from-template",
                 "btn-open-report": "report",
-                "btn-open-subjects": "subsystems",
+                "btn-open-subjects": "template-inputs",
             }.get(trig, "campaign")
             # The campaign picker: that campaign of the project worked on.
             key = f"{project or ''}::{args[8]}" if kind == "campaign" else ""
-            if kind == "subsystems":
+            if kind == "template-inputs":
                 key = project or ""
             target = {"kind": kind, "key": key}
         elif trig["type"] == "editmode":
@@ -529,8 +529,10 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
                     return no_update, None, _msg(str(exc), False), no_update, ""
                 return target, None, no_update, {"display": "none"}, ""
         elif trig["type"] == "brow":
-            # Any one subsystem opens the project's list of them.
-            key = (project or "") if trig["kind"] == "subsystems" else trig["index"]
+            # Any one template input opens the project's list of them.
+            key = (
+                (project or "") if trig["kind"] == "template-inputs" else trig["index"]
+            )
             target = {"kind": trig["kind"], "key": key}
         else:
             kind = {
@@ -743,9 +745,9 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
                     "tpl": kept,
                     "forms": template_edit.all_values(kept),
                 }
-            if kind == "subsystems":
-                data = bridge.subsystems_view(key if multi else "")
-                return subsystems.view(data), {"subj": data["rows"]}
+            if kind == "template-inputs":
+                data = bridge.inputs_view(key if multi else "")
+                return template_inputs.view(data), {"subj": data["rows"]}
             if kind == "loop":
                 return layout.loop_view(bridge.loop_view(key)), None
             if kind == "loopentry":
@@ -989,7 +991,7 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
                 "settings": _settings_from(form),
                 "checks": layout.checks_list(form.get("checks")),
                 "on_failure": form.get("on_failure") or "abort",
-                "save": bool(form.get("save")),
+                "save": layout.save_from(form.get("save")),
                 "needs": [
                     n.strip() for n in (form.get("needs") or "").split(",") if n.strip()
                 ],
@@ -1548,8 +1550,8 @@ def _edited(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         if now != orig["seq"]:
             dirty.append("the study sequence")
     subj = (orig or {}).get("subj")
-    if subj is not None and subsystems.rows_from(svalues, sids) != subj:
-        dirty.append("the subsystems")
+    if subj is not None and template_inputs.rows_from(svalues, sids) != subj:
+        dirty.append("the template inputs")
     dirty += [x for x in template_edit.unsaved(orig) if x not in dirty]
     return dirty
 
@@ -2062,12 +2064,12 @@ def register_editor_callbacks(app, bridge) -> None:
         name when there is none."""
         name = {"display": "none"} if template or mode == "template" else {}
         if not template or mode == "blank":
-            return subsystems.input_fields(None, mode == "template"), name
+            return template_inputs.input_fields(None, mode == "template"), name
         try:
-            choices = bridge.subsystem_choices(template)
+            choices = bridge.input_choices(template)
         except GuiError as exc:
             return str(exc), name
-        return subsystems.input_fields(choices), name
+        return template_inputs.input_fields(choices), name
 
     @app.callback(Output("tpl-page", "children"), Input("tpl-key", "data"))
     def _template_page(key):
@@ -2109,12 +2111,12 @@ def register_editor_callbacks(app, bridge) -> None:
         Input("subj-meta", "data"),
     )
     def _misfits(meta):
-        """What the design lacks for a template and subsystem: after the
+        """What the design lacks for a template and template input: after the
         list is drawn, since building the design takes a moment."""
         if not meta:
             raise PreventUpdate
         try:
-            return bridge.subsystem_misfits(meta.get("project") or "")
+            return bridge.input_misfits(meta.get("project") or "")
         except GuiError:
             return {}
 
@@ -2125,18 +2127,18 @@ def register_editor_callbacks(app, bridge) -> None:
         State({"type": "subj", "field": ALL, "index": ALL}, "id"),
         State("subj-meta", "data"),
     )
-    def _subsystem_fits(values, misfits, ids, meta):
-        """The templates each subsystem fits, as it is typed."""
+    def _input_fits(values, misfits, ids, meta):
+        """The templates each template input fits, as it is typed."""
         meta = meta or {}
         return [
-            subsystems.fits_cell(
+            template_inputs.fits_cell(
                 row,
                 meta.get("templates") or [],
                 misfits,
                 meta.get("before") or {},
                 bool(meta.get("editable")),
             )
-            for row in subsystems.rows_from(values, ids)
+            for row in template_inputs.rows_from(values, ids)
         ]
 
     @app.callback(
@@ -2147,16 +2149,16 @@ def register_editor_callbacks(app, bridge) -> None:
         State({"type": "subj", "field": ALL, "index": ALL}, "id"),
         prevent_initial_call=True,
     )
-    def _subsystem_rows(_add, _dels, values, ids):
-        """A subsystem added to the list, or taken out."""
+    def _input_rows(_add, _dels, values, ids):
+        """A template input added to the list, or taken out."""
         if not _clicked():
             raise PreventUpdate
-        rows = subsystems.rows_from(values, ids)
+        rows = template_inputs.rows_from(values, ids)
         if ctx.triggered_id == "btn-subj-add":
             rows.append({"name": "", "label": "", "values": ""})
         else:
             rows.pop(ctx.triggered_id["index"])
-        return subsystems.rows_table(rows, editable=True)
+        return template_inputs.rows_table(rows, editable=True)
 
     @app.callback(
         Output("rev", "data", allow_duplicate=True),
@@ -2171,24 +2173,24 @@ def register_editor_callbacks(app, bridge) -> None:
         State("rev", "data"),
         prevent_initial_call=True,
     )
-    def _save_subsystems(n, values, ids, meta, rev):
+    def _save_inputs(n, values, ids, meta, rev):
         if not n:
             raise PreventUpdate
         project = (meta or {}).get("project") or ""
         try:
-            text = bridge.save_subsystems(
-                subsystems.rows_from(values, ids),
+            text = bridge.save_inputs(
+                template_inputs.rows_from(values, ids),
                 (meta or {}).get("before") or {},
                 project,
             )
-            data = bridge.subsystems_view(project)
+            data = bridge.inputs_view(project)
         except GuiError as exc:
             return no_update, _msg(str(exc), False), no_update, no_update, no_update
         # Drawn again as saved: what it is compared with next time.
         return (
             (rev or 0) + 1,
             _msg(text),
-            subsystems.rows_table(data["rows"], editable=True),
+            template_inputs.rows_table(data["rows"], editable=True),
             data,
             {"subj": data["rows"]},
         )
@@ -2500,7 +2502,7 @@ def register_editor_callbacks(app, bridge) -> None:
             "defaults": {
                 "settings": form.get("d_settings") or "",
                 "checks": ", ".join(layout.checks_list(form.get("d_checks"))),
-                "save": bool(form.get("d_save")),
+                "save": layout.save_from(form.get("d_save")),
                 "on_failure": form.get("d_on_failure") or "abort",
             },
             "studies": _rows_from(rvalues, rdatas, rids),

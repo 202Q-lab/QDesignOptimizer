@@ -114,7 +114,7 @@ def _entry_raw(entry: SequenceEntry, needs: list[str]) -> dict[str, Any]:
     if entry.checks is not None:
         out["checks"] = list(entry.checks)
     if entry.save is not None:
-        out["save"] = bool(entry.save)
+        out["save"] = entry.save
     if entry.notes:
         out["notes"] = entry.notes
     if needs:

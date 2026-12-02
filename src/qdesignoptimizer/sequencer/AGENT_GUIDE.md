@@ -71,20 +71,21 @@ is the example to copy; `demo/chip_qdo` a small one.
      otherwise write `main_xyline.txt` wherever the command runs;
    - `parameter_targets()` and `parameter_specs()` from
      `parameter_targets.py`.
-   Beside it, `subsystems.yaml`: one line per numbered part of the chip
-   (`Q1: Qubit 1 and its resonator`), not one per component. Template +
-   subsystem = study: `{n}` in a template is the number in the name,
-   `{subject}` the name.
+   Template + input = study (`Q1.resonator_kappa`). The templates list
+   their inputs themselves (step 4). `template_inputs.yaml` beside the
+   adapter is optional: one line saying what each is
+   (`Q1: Qubit 1 and its resonator`), which also names the ones the
+   templates list by number (`[1, 2]` are then `Q1`, `Q2`).
 4. **MiniStudy templates** from the chip's own study functions, in a
    small script kept in the project (`tools/make_ministudies.py`):
    `qf.to_file_data(study)` then
    `write_ministudy(<project>/"ministudies", name, data, overwrite=True)`,
-   a `{placeholder}` where subsystems differ, and the values it takes in
-   the file's `inputs: {n: [1, 2]}` (left out: any). A function that no longer
+   a `{placeholder}` called after what it is on the chip, and the values
+   it takes in the file's `inputs: {branch: [1, 2]}`. A function that no longer
    runs on this QDO (a removed keyword: `hfss_wire_bond_size`,
    `mode_type`) is copied by hand without it. Junction entries
    (`jj_setup` keys) are not filled from placeholders: one file per
-   subsystem there.
+   input there.
 5. **Opt targets**: QDO's helpers, or written out; `target_param_type`
    is one of `freq`, `kappa`, `nonlinearity`, `charge_line_limited_t1`,
    `capacitance` (anything else is refused). A study takes every target
@@ -106,7 +107,7 @@ is the example to copy; `demo/chip_qdo` a small one.
    simulation-only study per kind (`add --simulation-only`), to see the
    modes come out with the right names and, for Q3D, to read the net
    names a capacitance target needs.
-9. **Sequences**: one file per subsystem (a sequence is not a family);
+9. **Sequences**: one file per input (a sequence is not a family);
    one sequence waits for another's studies with `sequence <file>
    --needs <id>`.
 
@@ -118,7 +119,7 @@ is the example to copy; `demo/chip_qdo` a small one.
 | Queue a study | `add <study> --why "..." [--needs <id>] [--campaign KEY] [--settings @file.json]` |
 | Make it on hold (to fill in before it runs) | `add <study> --hold --why "..."`, then `write <id> <file> --from PATH`, then `unpark <id>` |
 | One study per set of its own design values (the chip is built once) | `add <study> --values a.json b.json ... --why "..."` |
-| A study that only measures (every target switched off) | `add <study> --simulation-only --why "..."` |
+| A study that is simulation only (every opt target off: nothing is judged or written back) | `add <study> --simulation-only --why "..."` |
 | Set a value worked out outside a study, with a record | `campaign set [<campaign>] NAME=VALUE --why "..."` |
 | Queue a study with an analysis of its results | `add <study> --analysis fit.yaml --why "..."` |
 | Run a completed study's analysis again (no solve) | `reanalyse <id or folder> [--analysis other.yaml]` |
@@ -145,9 +146,19 @@ problems if not). Fix them before moving on.
 
 **What `add` makes**: `checks: []`, `save: false`, `on_failure: abort` --
 a study that never writes back. For one that does, `write <id>
-job.yaml` with `checks: [converged]` and `save: true`, or queue it from a
-study sequence whose entries say so. `--values` takes several files, so
+job.yaml` with `save: true`, or queue it from a study sequence whose
+entries say so. `save: true` writes back only when every target is
+within its tolerance (so each needs one) and fails the study otherwise;
+`save: always` writes back off target too: only for a coarse study that
+a later one goes on from, and say so in `--why`. `--values` takes several files, so
 name the study before it: `add <study> --values a.json b.json`.
+
+**What is read when.** The MiniStudy, the opt targets and `job.yaml` are
+copied into the study when it is made: a later change to a template, to
+`opt_targets/` or to a sequence does not reach it. Design variables (the
+campaign's store, else the project's) and parameter targets are read
+when it starts, as are the MiniStudy's `=` values; one set in the
+study's own `design_variables.json` or `parameter_targets.yaml` wins.
 
 `add` prints the ids last, after whatever building the chip printed.
 `campaign set` refuses a name the store does not have and a value of
@@ -177,7 +188,7 @@ a failure of its own: requeue it.
   parameter's **tolerance** (a fraction, or `{"abs": ...}` in its unit)
   and, for a name whose kind does not fix it (`RO1_RF1_g`), its **unit**.
   A target's own `tolerance:` in `opt_targets.yaml` wins over the spec;
-  the spec wins over the project's `converged` hook.
+  the spec wins over the project's `on_target` hook.
 - A study's `parameter_targets.yaml` may change the project's values,
   and may add its own **capacitances** (`<a>_to_<b>_capacitance`, fF,
   Maxwell form: mutual entries negative) and the **frequency of a mode
@@ -191,7 +202,7 @@ a failure of its own: requeue it.
 - A decay study's MiniStudy (kappa, charge-line T1) is given the mode's
   **target** frequency (`mode_freq_GHz: "=p['..._freq'] / 1e9"`), not the
   solved one: its kappa or T1 is at that frequency.
-- **What a converged study writes back** is QDO's proposal for the next
+- **What a study writes back** is QDO's proposal for the next
   iteration (as QDO's own `overwrite_parameters` does), so it differs a
   little from the values its last iteration simulated (those are in
   `iterations.json`).
@@ -294,7 +305,7 @@ entries by number or name; default: every earlier one that writes back),
 `settings:` (a sweep among them), `checks:`, `save:`, `on_failure:`,
 `analysis:`, `simulation_only: true` and `parameter_targets:` (its own
 values; `=` expressions allowed). A sweep entry in a sequence whose
-defaults have `checks: [converged]` must say `checks: []`.
+defaults have `checks: [on_target]` must say `checks: []`.
 
 ## Loops
 

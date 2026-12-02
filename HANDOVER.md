@@ -100,13 +100,16 @@ For a session that continues this work. Written 2026-12-01.
    sweeps; its "Pre-render" column has each study's kept pre-figure as a
    thumbnail (`Bridge.thumbnail`, faded when out of date; a click opens it
    large), in place of the settings, which are tags on the study now.
-   Template + subsystem = study: the subsystems are in `subsystems.yaml`
-   (`Q1: what it is`; `{n}` is the number in the name; an adapter's
-   `subjects` still works, read only), listed and edited under Subsystems
-   (`app/subsystems.py`, backend hooks `save_subjects` and `misfits`);
+   Template + input = study (called subsystem before; `subsystem:` in a
+   job.yaml is still read): a template's own `inputs: {branch: [R1, R2]}` is
+   enough (`qdo_templates.listed_inputs`); `template_inputs.yaml` (optional)
+   says what each is and holds the values of one with several blanks; an
+   adapter's `subjects` still works, read only. Listed and edited under
+   Template inputs (`app/template_inputs.py`, backend hooks `save_subjects`
+   and `misfits`);
    templates are listed once. The new-study form (`layout._study_rows`,
    also on a template's page) is one row per choice -- template, its
-   inputs by key (`inputs: {n: [1, 2]}` in its file limits them),
+   inputs by key,
    campaign, scheduling -- and what is written rather than picked is made
    with the study (`Bridge.make_study`). A template's page shows what it
    holds with its keys kept (backend hook `template_page`,
@@ -133,6 +136,13 @@ For a session that continues this work. Written 2026-12-01.
    its conductor is grounded and not in the matrix. The checks are tick
    boxes that say what they ask (`layout.checks_field`); one that cannot
    pass here is greyed (backend hook `checks_off`). Both dividers drag.
+   Write back is no / when on target / always (`save: false | true |
+   always`): `true` asks the `on_target` check (`converged` before; old
+   files are read) whether ticked or not (`Runner._must_be_on_target`), and
+   Validate refuses a target without a tolerance then. Simulation only is
+   the one name for every opt target off. Each tab of a study says what it
+   is and when it is read; the README's "Which value a study runs with" has
+   the picture (`docs/source/sequencer_values.svg`).
    Not there: adding
    a new item to a file's list in Edit for next rounds (the editor's
    Add).
