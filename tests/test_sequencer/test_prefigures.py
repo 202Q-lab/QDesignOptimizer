@@ -128,3 +128,116 @@ def test_studies_queued_elsewhere_are_drawn_ahead_once(tmp_path, monkeypatch):
     second = bridge.project.add("B.measure")
     bridge.snapshot()
     assert started == [[first], [second]]
+
+
+def _png(size=(400, 200)):
+    import base64
+    import io
+
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.new("RGB", size, "white").save(out, format="PNG")
+    return base64.b64encode(out.getvalue()).decode("ascii")
+
+
+def _size(png):
+    import io
+
+    from PIL import Image
+
+    return Image.open(io.BytesIO(png)).size
+
+
+def test_a_queued_studys_pre_figure_is_a_thumbnail_in_its_row(tmp_path, monkeypatch):
+    from qdesignoptimizer.sequencer.app import layout, queue_state
+    from qdesignoptimizer.sequencer.app.server import build_app
+
+    monkeypatch.setattr(pf, "start_background", lambda ref, ids: None)
+    bridge, _ = _bridge(tmp_path)
+    project = bridge.project
+    job_id = project.add("A.calibrate")
+    # None drawn anywhere: no column.
+    (row,) = bridge.snapshot()["rows"]
+    assert row["pictures"] == {}
+    assert "Pre-render" not in str(layout.queue_table(bridge.snapshot(), None))
+    pictures = [
+        {**PICTURE, "png": _png(), "box": [0.25, 0.0, 0.5, 1.0]},
+        {**PICTURE, "title": "Q3D", "png": _png()},
+    ]
+    project.backend.preview = lambda folder, campaign=None: pictures
+    folder = project.queue.folder(job_id)
+    pf.make(project, folder, None)
+    snap = bridge.snapshot()
+    (row,) = snap["rows"]
+    assert row["pictures"]["titles"] == ["HFSS eigenmode", "Q3D"]
+    assert not row["pictures"]["stale"]
+    # The pictures themselves are not in what every refresh sends.
+    assert pictures[0]["png"] not in json.dumps(snap, default=str)
+    text = str(layout.queue_table(snap, None))
+    assert "Pre-render" in text and "+ 1 more" in text
+    assert "qs-thumb-stale" not in text
+    # Served small, cropped to the plot.
+    client = build_app(project=project).server.test_client()
+    reply = client.get(row["pictures"]["src"])
+    assert reply.status_code == 200 and reply.mimetype == "image/png"
+    assert _size(reply.data) == (100, 200)
+    for other in ("nope", "..", f"../completed/{job_id}", "hold/x"):
+        address = f"{queue_state.THUMBNAIL_URL}/0/{other}"
+        assert client.get(address).status_code == 404
+    # The study edited since: the picture is faded, and says why.
+    (folder / "task.yaml").write_text("value: 2.0\n", "utf-8")
+    snap = bridge.snapshot()
+    assert snap["rows"][0]["pictures"]["stale"]
+    assert "qs-thumb-stale" in str(layout.queue_table(snap, None))
+    # Drawn again: current, at another address.
+    bridge.preview("queue", job_id)
+    again = bridge.snapshot()["rows"][0]["pictures"]
+    assert not again["stale"] and again["src"] != row["pictures"]["src"]
+    # On hold it keeps its picture.
+    bridge.park(job_id)
+    (held,) = bridge.snapshot()["held"]
+    assert "qs-thumb" in str(layout.held_table(bridge.snapshot(), None))
+    assert client.get(held["pictures"]["src"]).status_code == 200
+
+
+def test_a_picture_kept_without_its_plot_area_is_shown_whole(tmp_path):
+    from qdesignoptimizer.sequencer.app import queue_state
+
+    small = queue_state._small_png(  # pylint: disable=protected-access
+        {"png": _png((1000, 500))}
+    )
+    assert _size(small) == (360, 180)
+
+
+def test_a_queued_studys_problem_and_note_are_in_its_study_cell():
+    from qdesignoptimizer.sequencer.app import layout
+
+    row = {
+        "id": "s1",
+        "n": 1,
+        "label": "Resonator R1 frequency",
+        "notes": "check the gap",
+        "problems": ["no such component", "no such pin"],
+    }
+    snap = {"rows": [row], "held": [row]}
+    for page in (layout.queue_table(snap, None), layout.held_table(snap, None)):
+        text = str(page)
+        assert "cannot run: no such component" in text and "no such pin" in text
+        assert "title='check the gap'" in text
+        # What it is: on hover, not a line of its own.
+        assert "title='Resonator R1 frequency'" in text
+        assert "Div(children='Resonator R1 frequency'" not in text
+    assert "Th('Notes')" not in str(layout.queue_table(snap, None))
+
+
+def test_the_study_type_says_its_iterations_and_other_settings():
+    from qdesignoptimizer.sequencer.app import layout
+
+    row = {"study_type": "ANMod optimization", "iterations": 4, "settings": ""}
+    tag = layout._type_tag  # pylint: disable=protected-access
+    assert "ANMod optimization · 4 iterations" in str(tag(row))
+    assert "timeout_hours 2" in str(tag({**row, "settings": "timeout_hours 2"}))
+    # A sweep solves each point once, whatever its iterations say.
+    assert "iterations'" not in str(tag({**row, "study_type": layout.SWEEP_TYPE}))
+    assert "4" not in str(tag({**row, "study_type": layout.SINGLE_TYPE}))

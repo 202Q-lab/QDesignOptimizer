@@ -260,7 +260,7 @@ def test_play_and_pause_wait_for_unsaved_edits(bridge):
             *empty[:4],
             ["edited"],
             [{"type": "jf", "name": "notes"}],
-            *empty[:5],
+            *empty[:7],
             {"job": {"notes": ""}},
         )
         assert "save them before putting it on hold" in msg["text"]
@@ -274,7 +274,7 @@ def test_play_and_pause_wait_for_unsaved_edits(bridge):
             *empty[:4],
             [""],
             [{"type": "jf", "name": "notes"}],
-            *empty[:5],
+            *empty[:7],
             {"job": {"notes": ""}},
         )
         assert bridge.project.hold.ids() == [job_id] and follow["kind"] == "hold"

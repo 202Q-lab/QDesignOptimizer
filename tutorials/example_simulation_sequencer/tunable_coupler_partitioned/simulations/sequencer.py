@@ -64,21 +64,6 @@ class PartitionedProject:
     root = ROOT
     design_variables_file = ROOT / "design_variables.json"
 
-    #: The partitions. ``<subsystem>_<rest>.yaml`` is the study
-    #: ``<subsystem>.<rest>``, and takes the opt targets whose
-    #: ``{placeholders}`` its subsystem's values fill in: ``{n}`` for a
-    #: qubit and its resonator, ``{coupler}`` for the coupler. That is
-    #: what keeps a partition to its own targets.
-    subjects = {
-        "Q1": ("Qubit 1 and its resonator, with the coupler", "res_qb_cplr", {"n": 1}),
-        "Q2": ("Qubit 2 and its resonator, with the coupler", "cplr_qb_res", {"n": 2}),
-        "C": (
-            "The coupler, with both qubits",
-            "qb_cplr_qb",
-            {"coupler": "coupler_1to2"},
-        ),
-    }
-
     #: Ansys refuses a project path longer than this; queueing warns when
     #: a study's folder would get close.
     path_limit = 259

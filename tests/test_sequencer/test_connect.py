@@ -95,7 +95,7 @@ def test_new_study_starts_in_the_campaign_worked_in(project):
     bridge = Bridge(project=project)
     text = str(layout.new_study_view(bridge.snapshot(), "", "tuneup_chip"))
     assert "'value': 'tuneup_chip'" in text or "value='tuneup_chip'" in text
-    assert "add to queue" in text
+    assert "Add to queue" in text
     template = str(layout.new_study_view(bridge.snapshot(), "", template=True))
     assert "Save as template" in template and "Start the template" in template
 
@@ -111,7 +111,7 @@ def test_the_editor_s_new_buttons_offer_one_way_each(project):
     assert "New blank study" in blank and "data='blank'" in blank
     from_template = str(layout.new_study_view(snap, mode="template"))
     assert "New study from template" in from_template
-    assert "pick one of the project's study templates" in from_template
+    assert "pick a template" in from_template
 
 
 def test_open_folder_opens_the_study_s_own_folder(project, monkeypatch):

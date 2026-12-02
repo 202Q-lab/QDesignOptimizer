@@ -1,0 +1,8 @@
+# The subsystems: template + subsystem = study (Q1.resonator_kappa).
+#   <name>: <what it is, for people>
+# {n} in a template becomes the number in the name, {subject} the name.
+# One that a single number does not describe:
+#   <name>: {label: <what it is>, values: {a: 1, b: 2}}
+# The GUI (Subsystems) writes this file anew: comments are not kept.
+Q1: Qubit 1, resonator 1, charge line 1
+Q2: Qubit 2, resonator 2, charge line 2

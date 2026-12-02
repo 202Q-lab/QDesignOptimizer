@@ -64,19 +64,23 @@ is the example to copy; `demo/chip_qdo` a small one.
    by hand (`campaign set` does, with a record).
 3. **The adapter**: copy the tutorial's and change
    - where the chip's code is and the function that builds the design;
-   - the subsystems (`{subject}` and any other placeholder a template
-     uses) and `code_files` (the chip's code: a change holds a sequence);
+   - `code_files` (the chip's code: a change holds a sequence);
    - `before_step`: never close or kill Ansys there (other work may use
      it); leave it empty unless the chip needs a reset;
    - set `design.gds_path` to a folder under `out/`: qiskit-metal routes
      otherwise write `main_xyline.txt` wherever the command runs;
    - `parameter_targets()` and `parameter_specs()` from
      `parameter_targets.py`.
+   Beside it, `subsystems.yaml`: one line per numbered part of the chip
+   (`Q1: Qubit 1 and its resonator`), not one per component. Template +
+   subsystem = study: `{n}` in a template is the number in the name,
+   `{subject}` the name.
 4. **MiniStudy templates** from the chip's own study functions, in a
    small script kept in the project (`tools/make_ministudies.py`):
    `qf.to_file_data(study)` then
    `write_ministudy(<project>/"ministudies", name, data, overwrite=True)`,
-   a `{placeholder}` where subsystems differ. A function that no longer
+   a `{placeholder}` where subsystems differ, and the values it takes in
+   the file's `inputs: {n: [1, 2]}` (left out: any). A function that no longer
    runs on this QDO (a removed keyword: `hfss_wire_bond_size`,
    `mode_type`) is copied by hand without it. Junction entries
    (`jj_setup` keys) are not filled from placeholders: one file per

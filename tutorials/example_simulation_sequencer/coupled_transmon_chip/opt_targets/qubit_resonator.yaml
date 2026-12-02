@@ -1,5 +1,5 @@
 # The project's opt targets. Each has a name, unique in the project, and
-# {n} is a subsystem's value, as in the ministudies.
+# {branch} is the subsystem's number, as the ministudies list it.
 #
 # A study takes every target whose modes are all modes of its MiniStudy
 # and switches on the ones its kind of simulation produces: by parameter
@@ -10,43 +10,43 @@
 # tolerance: how close the last iteration must come for the "converged"
 # check -- relative, or {abs: ...} in the parameter's unit.
 targets:
-- name: "Q{n}_qubit_freq"
+- name: "Q{branch}_qubit_freq"
   helper: qdesignoptimizer.utils.optimization_targets:get_opt_target_qubit_freq_via_lj
   args:
-    qubit: "qubit_{n}"
+    qubit: "qubit_{branch}"
   tolerance: {abs: 20.0e+6}   # Hz
-- name: "Q{n}_qubit_anharmonicity"
+- name: "Q{branch}_qubit_anharmonicity"
   helper: qdesignoptimizer.utils.optimization_targets:get_opt_target_qubit_anharmonicity_via_capacitance_width
   args:
-    qubit: "qubit_{n}"
+    qubit: "qubit_{branch}"
     design_var_constraint: {larger_than: 1um, smaller_than: 900um}
   tolerance: 0.05
-- name: "Q{n}_resonator_freq"
+- name: "Q{branch}_resonator_freq"
   helper: qdesignoptimizer.utils.optimization_targets:get_opt_target_res_freq_via_length
   args:
-    resonator: "resonator_{n}"
+    resonator: "resonator_{branch}"
   tolerance: {abs: 10.0e+6}   # Hz
-- name: "Q{n}_chi"
+- name: "Q{branch}_chi"
   helper: qdesignoptimizer.utils.optimization_targets:get_opt_target_res_qub_chi_via_coupl_length
   args:
-    qubit: "qubit_{n}"
-    resonator: "resonator_{n}"
+    qubit: "qubit_{branch}"
+    resonator: "resonator_{branch}"
   tolerance: 0.1
 
 # The same linewidth, tuned in two kinds of study. The eigenmode solve
 # reads it from the feedline ports' Q, the capacitance study from the
 # coupling capacitance; each study switches on the one it produces.
-- name: "Q{n}_resonator_kappa"
+- name: "Q{branch}_resonator_kappa"
   helper: qdesignoptimizer.utils.optimization_targets:get_opt_target_res_kappa_via_coupl_length
   args:
-    resonator: "resonator_{n}"
+    resonator: "resonator_{branch}"
     resonator_coupled_identifier: tee
     design_var_constraint: {larger_than: 1um, smaller_than: 1500um}
   tolerance: 0.1
-- name: "Q{n}_resonator_kappa_eigenmode"
+- name: "Q{branch}_resonator_kappa_eigenmode"
   helper: qdesignoptimizer.utils.optimization_targets:get_opt_target_res_kappa_via_coupl_length
   args:
-    resonator: "resonator_{n}"
+    resonator: "resonator_{branch}"
     resonator_coupled_identifier: tee
     design_var_constraint: {larger_than: 1um, smaller_than: 1500um}
   simulation: eigenmode

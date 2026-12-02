@@ -224,8 +224,10 @@ def test_the_template_view_has_every_field_the_make_study_callback_reads(bridge)
     for name in (
         "new-study-template",
         "new-study-name",
-        "new-study-campaign",
-        "new-study-task",
+        "'name': 'campaign'",
+        "new-study-inputs",
+        "new-study-where",
+        "new-study-mode",
     ):
         assert name in text
 

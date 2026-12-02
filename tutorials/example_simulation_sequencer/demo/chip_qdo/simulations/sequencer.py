@@ -36,12 +36,6 @@ class DemoQDOProject:
 
     root = ROOT
     design_variables_file = ROOT / "design_variables.json"
-    #: The subsystems: ``{subject}`` in a template is filled in with
-    #: each key, so every template here makes one study per resonator.
-    subjects = {
-        "R1": ("Resonator R1", "chip_qdo"),
-        "R2": ("Resonator R2", "chip_qdo"),
-    }
 
     def __init__(self):
         if not self.design_variables_file.exists():
@@ -78,7 +72,7 @@ class DemoQDOProject:
     def study_sequences(self, tasks) -> list:
         """``tune_R<n>``: frequency, then linewidth, each written back."""
         out = []
-        for name in self.subjects:
+        for name in dict.fromkeys(t.subject for t in tasks if t.subject):
             out.append(
                 SequenceSpec(
                     f"tune_{name}",

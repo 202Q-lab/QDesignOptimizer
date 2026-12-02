@@ -1,14 +1,15 @@
 # A resonator's frequency, from an eigenmode-shaped study. The file is
-# the MiniStudy alone. {subject} makes it one study per resonator (the
-# adapter's subjects: R1.frequency, R2.frequency); the study takes the
+# the MiniStudy alone. {branch} makes it one study per resonator (the
+# R1 and R2 of subsystems.yaml: R1.frequency, R2.frequency); it takes the
 # opt targets of its mode from ../opt_targets/.
+inputs: {branch: [R1, R2]}
 class: qdesignoptimizer.design_analysis_types:MiniStudy
 args:
-  qiskit_component_names: ["res_{subject}", "tee_{subject}"]
+  qiskit_component_names: ["res_{branch}", "tee_{branch}"]
   port_list:
-  - ["tee_{subject}", prime_start, 50]
+  - ["tee_{branch}", prime_start, 50]
   open_pins: []
-  modes: ["resonator_{subject}"]
+  modes: ["resonator_{branch}"]
   nbr_passes: 15
   delta_f: 0.001
-  design_name: "{subject}_frequency"
+  design_name: "{branch}_frequency"

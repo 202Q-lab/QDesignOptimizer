@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -22,11 +24,13 @@ from collections import deque
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import yaml
 
 from ..engine import campaign as cp
 from ..engine import state as st
+from ..engine.backend import outside, values_for
 from ..engine.campaign import problems_of as campaign_problems
 from ..engine.code_change import (
     CONTINUE,
@@ -65,10 +69,16 @@ from ..engine.project import Project
 from ..engine.queue import INPUTS, RESOLVED, QueueError
 from ..engine.runner import ACTIVE_FILE
 from ..engine.workspace import Workspace, find_adapters, open_workspace, user_home
-from . import forms
+from . import forms, subsystems
 
 #: Where the GUI serves a report's pictures (``Bridge.report_file``).
 REPORT_URL = "/qdo-report"
+#: Where the GUI serves the queue's pre-figure thumbnails
+#: (``Bridge.thumbnail``).
+THUMBNAIL_URL = "/qdo-prefigure"
+#: A thumbnail's largest width and height (shown at half: sharp on a
+#: high-resolution screen).
+THUMBNAIL_PX = 360
 #: How many of the latest reports' pictures the GUI serves; older ones,
 #: and those from before a restart, show again by making them again.
 REPORTS_SERVED = 50
@@ -148,6 +158,9 @@ class Bridge:
         # campaign, the store) are rechecked every ROW_RECHECK_S, and at
         # once after anything done here that changes them.
         self._rows: dict[str, tuple[tuple, float, Any, list[str], list[str]]] = {}
+        # A study's kept pre-figures, as its row shows them (_prefigure):
+        # ``{key: (its files' signature, when looked, the row's dict)}``.
+        self._prefigures: dict[str, tuple[tuple, float, dict]] = {}
         # The studies open in Edit mode here: {key: (browser tab, its
         # files' modification times when Edit was pressed, or after our
         # own last save)}. A save finding them changed was overtaken by
@@ -343,6 +356,54 @@ class Bridge:
         warnings = [] if held or isinstance(job, JobError) else project.warnings(local)
         self._rows[key] = (sig, now, job, problems, warnings)
         return job, problems, warnings, editing
+
+    def _prefigure(self, key: str, project, folder: Path, job) -> dict:
+        """A queued study's kept pre-figures for its row: ``{"src": the
+        first one's thumbnail, "titles": one per picture, "stale": whether
+        the study or its design values changed since}``; {} when none are
+        kept. Looked up again when its files change, and every
+        ``ROW_RECHECK_S`` for a design value written meanwhile."""
+        from ..engine import prefigures as pf
+
+        folder = Path(folder)
+        try:
+            stat = (folder / pf.CACHE).stat()
+        except OSError:
+            return {}
+        sig = (_folder_scan(folder)[0], stat.st_mtime_ns, stat.st_size)
+        now = time.monotonic()
+        seen = self._prefigures.get(key)
+        if seen and seen[0] == sig and now - seen[1] < ROW_RECHECK_S:
+            return seen[2]
+        found: dict[str, Any] = {}
+        pictures = _kept_pictures(folder)
+        if pictures:
+            found = {
+                # Another address for another picture: the browser keeps it.
+                "src": f"{THUMBNAIL_URL}/{stat.st_mtime_ns:x}-{THUMBNAIL_PX}"
+                f"/{quote(key)}",
+                "titles": [str(p.get("title") or "") for p in pictures],
+                "stale": pf.load(project, folder, job.campaign or None) is None,
+            }
+        self._prefigures[key] = (sig, now, found)
+        return found
+
+    def thumbnail(self, key: str) -> bytes | None:
+        """A queued or held study's first pre-figure, small and without
+        its axes' labels (PNG); None when it has none."""
+        try:
+            project, local = self._study(key)
+        except GuiError:
+            return None
+        if local not in project.queue.ids():  # a study, not any folder
+            return None
+        pictures = _kept_pictures(project.queue.folder(local))
+        if not pictures:
+            return None
+        try:
+            return _small_png(pictures[0])
+        except Exception:  # noqa: BLE001 -- no picture rather than an error
+            return None
 
     def _problems(self, key: str) -> list[str]:
         """Deep problems while the files are unchanged, else shallow."""
@@ -616,11 +677,17 @@ class Bridge:
                     "sequence": job.sequence.get("id", ""),
                     "sequence_name": job.sequence.get("name", ""),
                     "settings": _settings_short(job.settings),
+                    "iterations": job.settings.get("iterations"),
                     "settings_full": ", ".join(
                         f"{k} {_settings_text(v)}" for k, v in job.settings.items()
                     ),
                     "simulations": _simulations(
                         project, project.queue.folder(job_id), job
+                    ),
+                    "targets": _targets(project, project.queue.folder(job_id), job),
+                    "swept": _swept(job),
+                    "pictures": self._prefigure(
+                        key, project, project.queue.folder(job_id), job
                     ),
                     "save": job.save,
                     "notes": job.notes,
@@ -679,11 +746,17 @@ class Bridge:
                         "label": spec.label if spec else job.task,
                         "subject": job.subject,
                         "settings": _settings_short(job.settings),
+                        "iterations": job.settings.get("iterations"),
                         "settings_full": ", ".join(
                             f"{k} {_settings_text(v)}" for k, v in job.settings.items()
                         ),
                         "simulations": _simulations(
                             project, project.hold.folder(local), job
+                        ),
+                        "targets": _targets(project, project.hold.folder(local), job),
+                        "swept": _swept(job),
+                        "pictures": self._prefigure(
+                            key, project, project.hold.folder(local), job
                         ),
                         "notes": job.notes,
                         "added_by": job.added_by,
@@ -705,6 +778,7 @@ class Bridge:
         shown: set[Any] = {r["id"] for r in rows} | {h["id"] for h in held}
         for gone in set(self._rows) - shown:
             self._rows.pop(gone, None)  # another poll may have pruned it
+            self._prefigures.pop(gone, None)
         out = workspace.state_dir
         runner = st.RunnerState.load(out)
         alive = runner.alive(out)
@@ -794,6 +868,10 @@ class Bridge:
                     "key": workspace.key(name, t.key),
                     "label": prefix + t.label,
                     "minutes": t.minutes,
+                    "subject": t.subject,
+                    "template": t.template,
+                    "blanks": list(t.blanks),
+                    "inputs": {k: list(v) for k, v in t.inputs.items()},
                 }
                 for t in catalog.tasks
             ]
@@ -857,6 +935,10 @@ class Bridge:
                 "elsewhere": elsewhere,
             },
             "catalog": catalog_rows,
+            "subjects": {
+                name: [{"key": s.key, "label": s.label} for s in catalog.subjects]
+                for name, catalog in catalogs.items()
+            },
             "loops": self.loops(),
             **self._drawing_ahead(),
             "campaigns": self.campaigns(),
@@ -1851,12 +1933,343 @@ class Bridge:
             raise GuiError(f"no {project.words.task} {key!r}")
         return {
             "key": key,
-            "label": spec.label,
+            "name": spec.template or key,
+            "label": spec.template.replace("_", " ") or spec.label,
             "subject": spec.subject,
             "family": spec.family,
-            "summary": spec.summary,
+            # The template itself, whichever subsystem's study was named.
+            "summary": (
+                spec.summary.removesuffix(f" ({spec.subject})")
+                if spec.template
+                else spec.summary
+            ),
             "campaigns": _campaign_keys(project),
+            "words": {"subject": project.words.subject},
         }
+
+    # -- subsystems: template + subsystem = study ------------------------
+
+    def _misfits(self, project) -> dict[str, str]:
+        """``{study: why}`` where the design lacks what a template names
+        (the backend's ``misfits``); building the design may take a
+        moment. {} when that cannot be told."""
+        hook = getattr(project.backend, "misfits", None)
+        if hook is None:
+            return {}
+        try:
+            return dict(hook())
+        except Exception:  # noqa: BLE001 -- the study's own check says it
+            return {}
+
+    def _template(self, key: str):
+        """``(project, catalog, spec)`` of study template ``key``; spec is
+        None for one that needs no subsystem."""
+        try:
+            project, local = self.workspace.locate_task(key)
+        except QueueError as exc:
+            raise GuiError(str(exc)) from exc
+        catalog = project.backend.catalog()
+        spec = catalog.task(local)
+        return project, catalog, spec if spec and spec.template else None
+
+    def subsystem_choices(self, key: str) -> dict[str, Any] | None:
+        """The inputs of study template ``key`` (one of its studies), each
+        with its ``key`` and ``options``. One that a subsystem's name gives
+        (``n``, ``branch``; its ``name`` is "") offers the subsystems,
+        those that do not fit greyed out, with why. ``write``: whether
+        another value can be written; not where the template lists them.
+        None for a template without inputs."""
+        project, catalog, spec = self._template(key)
+        if spec is None:
+            return None
+        misfits = self._misfits(project)
+        named = _named(catalog, spec)
+        options, fit = [], []
+        for subject in catalog.subjects:
+            values = _filled(spec, subject.key, subject.values)
+            if outside(spec.inputs, subject.key, values):
+                continue
+            missing = subsystems.lacks(spec.blanks, values)
+            why = (
+                f"no value for {', '.join(missing)}"
+                if missing
+                else misfits.get(f"{subject.key}.{spec.template}", "")
+            )
+            shown = str(values.get(named, subject.key))
+            options.append(subsystems.option(shown, subject.key, subject.label, why))
+            if not why:
+                fit.append(subject)
+        note = "" if fit else "this template fits none of those listed"
+        if named:
+            # A value the template lists and no subsystem has yet.
+            for value in spec.inputs.get(named, ()):
+                new = self._new_option(project, catalog, spec, str(value))
+                if new and new["value"] not in {o["value"] for o in options}:
+                    options.append(new)
+            return {
+                "inputs": [
+                    {
+                        "name": "",
+                        "key": named,
+                        "options": options,
+                        "value": fit[0].key if len(fit) == 1 else None,
+                        "write": not spec.inputs,
+                    }
+                ],
+                "note": note,
+            }
+        inputs = []
+        for name in spec.blanks:
+            known = dict.fromkeys(_input_of(s, name) for s in fit)
+            values = list(map(str, spec.inputs.get(name) or known))
+            inputs.append(
+                {
+                    "name": name,
+                    "key": name,
+                    "options": [{"value": v, "label": v} for v in values],
+                    "value": next(iter(known)) if len(fit) == 1 else None,
+                    "write": name not in spec.inputs,
+                }
+            )
+        return {"inputs": inputs, "note": note}
+
+    def written_option(self, key: str, name: str, typed: str) -> dict[str, Any] | None:
+        """The option for what was written in a field of the new-study form
+        (``campaign``, or ``input:<name>`` of template ``key``); greyed out,
+        with why, for a subsystem the template would not fit."""
+        typed = (typed or "").strip()
+        if not typed:
+            return None
+        if name != "input:":
+            return {"value": typed, "label": f"{typed}  (new)"}
+        project, catalog, spec = self._template(key)
+        return self._new_option(project, catalog, spec, typed) if spec else None
+
+    def _new_option(self, project, catalog, spec, typed: str) -> dict | None:
+        """The option for a subsystem not listed yet, by its name or just
+        its number; None when one listed has that number."""
+        if typed.isdigit() and any(
+            s.values.get("n") == int(typed) for s in catalog.subjects
+        ):
+            return None
+        subject = subsystems.key_of(typed, [s.key for s in catalog.subjects])
+        why = self._unfit(project, catalog, spec, subject, {})
+        values = _filled(spec, subject, subsystems.values_from(subject, ""))
+        shown = str(values.get(_named(catalog, spec), subject))
+        return subsystems.option(shown, subject, why=why, new=True)
+
+    def _unfit(self, project, catalog, spec, subject: str, values: dict) -> str:
+        """Why a subsystem that is not listed cannot be used with a
+        template; "" when it can."""
+        if not catalog.subjects_file:
+            return "the list is in the project's code, add it there"
+        if not re.fullmatch(r"[A-Za-z0-9_\-]+", subject):
+            return "use letters, digits, _ and - only"
+        own = {**subsystems.values_from(subject, ""), **values}
+        values = _filled(spec, subject, own)
+        if not_one := outside(spec.inputs, subject, values):
+            return not_one
+        missing = subsystems.lacks(spec.blanks, values)
+        if missing:
+            return f"no value for {', '.join(missing)}"
+        hook = getattr(project.backend, "misfit", None)
+        try:
+            return hook(spec.key, subject, own) if hook else ""
+        except Exception:  # noqa: BLE001 -- the study's own check says it
+            return ""
+
+    def study_of(self, key: str, inputs: dict) -> tuple[str, dict | None]:
+        """The study to make from study template ``key`` with its inputs
+        (``{"": "Q1"}``, or ``{"a": "1", "b": "2"}``), and the subsystem to
+        add to the list for it, as a row of the editor; None when it is
+        there.
+
+        Raises:
+            GuiError: When an input is missing or does not fit.
+        """
+        project, catalog, spec = self._template(key)
+        if spec is None:
+            return key, None
+        named = _named(catalog, spec)
+        names = [""] if named else list(spec.blanks)
+        given = {n: str(inputs.get(n) or "").strip() for n in names}
+        missing = [n or named for n in names if not given[n]]
+        if missing:
+            raise GuiError(f"the template needs a value for {', '.join(missing)}")
+        values: dict[str, Any] = {}
+        if "" in given:
+            same = [s for s in catalog.subjects if s.key == given[""]]
+            subject = given[""]
+        else:
+            same = [
+                s
+                for s in catalog.subjects
+                if all(_input_of(s, n) == v for n, v in given.items())
+            ]
+            subject = given.get("subject") or subsystems.key_from(given)
+            values = {n: _number(v) for n, v in given.items() if n != "subject"}
+            if not same and any(s.key == subject for s in catalog.subjects):
+                raise GuiError(f"{subject} is listed with other values")
+        if same:
+            subject = same[0].key
+            study = f"{subject}.{spec.template}"
+            filled = _filled(spec, subject, same[0].values)
+            lacking = subsystems.lacks(spec.blanks, filled)
+            why = outside(spec.inputs, subject, filled) or (
+                f"no value for {', '.join(lacking)}"
+                if lacking
+                else self._misfits(project).get(study, "")
+            )
+            row = None
+        else:
+            study = f"{subject}.{spec.template}"
+            why = self._unfit(project, catalog, spec, subject, values)
+            row = {
+                "name": subject,
+                "label": "",
+                "values": subsystems.values_text(subject, values),
+            }
+        if why:
+            raise GuiError(f"{spec.template} does not fit {subject}: {why}")
+        return self.workspace.key(self.workspace.name_of(project), study), row
+
+    def make_study(
+        self,
+        template: str = "",
+        inputs: dict | None = None,
+        name: str = "",
+        campaign: str = "",
+        project: str = "",
+    ) -> tuple[str, str]:
+        """``new_study`` from the form's fields. A subsystem or campaign
+        that was written, not picked, is made first. Returns the study's key
+        and what else was made ("" for nothing)."""
+        study, row = self.study_of(template, inputs or {}) if template else ("", None)
+        if template:
+            project = (
+                ""
+                if self.workspace.single
+                else self.workspace.name_of(self._template(template)[0])
+            )
+        target = self._project_for(project)
+        campaign = (campaign or "").strip()
+        made = []
+        if row:
+            view = self.subsystems_view(project)
+            text = self.save_subsystems([*view["rows"], row], view["before"], project)
+            made.append(f"added {row['name']} to {text.removeprefix('saved ')}")
+        try:
+            if campaign and campaign not in _campaign_keys(target):
+                self.new_campaign(campaign, project=project)
+                made.append(f"made campaign {campaign}")
+            key = self.new_study(study, name, campaign, project)
+        except GuiError:
+            if row:  # not left behind without its study
+                now = self.subsystems_view(project)
+                rows = [r for r in now["rows"] if r["name"] != row["name"]]
+                self.save_subsystems(rows, now["before"], project)
+            raise
+        return key, "; ".join(made)
+
+    def subsystems_view(self, project: str = "") -> dict[str, Any]:
+        """The project's subsystems, for the editor."""
+        target = self._project_for(project)
+        catalog = target.backend.catalog()
+        before = {
+            s.key: {"label": s.label, "values": dict(s.values)}
+            for s in catalog.subjects
+        }
+        tasks = [
+            {
+                "key": t.key,
+                "label": t.label,
+                "template": t.template,
+                "blanks": t.blanks,
+                "inputs": t.inputs,
+            }
+            for t in catalog.tasks
+            if t.template
+        ]
+        return {
+            "project": project,
+            "file": catalog.subjects_file,
+            "editable": bool(catalog.subjects_file),
+            "rows": [
+                {
+                    "name": key,
+                    "label": item["label"] if item["label"] != key else "",
+                    "values": subsystems.values_text(key, item["values"]),
+                }
+                for key, item in before.items()
+            ],
+            # As it was: a change made meanwhile is not written over.
+            "before": before,
+            "templates": [
+                {
+                    "template": t["template"],
+                    "blanks": list(t["blanks"]),
+                    "inputs": {k: list(v) for k, v in t["inputs"].items()},
+                }
+                for t in subsystems.templates_of(tasks)
+            ],
+        }
+
+    def subsystem_misfits(self, project: str = "") -> dict[str, str]:
+        """``_misfits`` of the project worked on."""
+        return self._misfits(self._project_for(project))
+
+    def save_subsystems(self, rows: list[dict], before: dict, project: str = "") -> str:
+        """Write the project's subsystems from the editor's rows. Refused
+        while studies that would no longer be known wait to run."""
+        from ..engine import loop as lp
+
+        target = self._project_for(project)
+        found: dict[str, dict] = {}
+        for row in rows:
+            key = (row.get("name") or "").strip()
+            label = (row.get("label") or "").strip()
+            if not key:
+                if label or (row.get("values") or "").strip():
+                    raise GuiError("give every subsystem a name")
+                continue  # added and left empty
+            if key in found:
+                raise GuiError(f"two subsystems are called {key!r}")
+            try:
+                values = subsystems.values_from(key, row.get("values"))
+            except ValueError as exc:
+                raise GuiError(str(exc)) from exc
+            found[key] = {"label": label or key, "values": values}
+        waiting = set()
+        for queue in (target.queue, target.hold):
+            for job_id in queue.ids():
+                try:
+                    waiting.add(load_job(queue.folder(job_id), target.words).task)
+                except (JobError, OSError):
+                    continue  # its own row says what is wrong with it
+        for state in lp.all_loops(target):
+            if state.get("status") not in lp.ENDED:
+                entries = (state.get("spec") or {}).get("entries") or []
+                waiting.update(e.get("task") or "" for e in entries)
+        hook = getattr(target.backend, "save_subjects", None)
+        if hook is None:
+            raise GuiError("this project's subsystems are in its code: edit them there")
+        try:
+            name = hook(found, before, sorted(waiting))
+        except Exception as exc:  # noqa: BLE001 -- shown to the user
+            raise GuiError(str(exc)) from exc
+        self._forget()
+        catalog = target.backend.catalog()
+        broken = [
+            s.key
+            for s in catalog.sequences
+            if any(catalog.task(e.task) is None for e in s.entries)
+        ]
+        text = f"saved {name}"
+        if broken:
+            text += (
+                f" -- study sequences naming studies there are not: {', '.join(broken)}"
+            )
+        return text
 
     def new_study(
         self, task: str = "", name: str = "", campaign: str = "", project: str = ""
@@ -2699,6 +3112,34 @@ def _relative(project, path) -> str:
         return str(path)
 
 
+def _named(catalog, spec) -> str:
+    """``subsystems.named`` of a template, by the study it is listed with."""
+    own = next((s.values for s in catalog.subjects if s.key == spec.subject), {})
+    return subsystems.named(spec.blanks, own)
+
+
+def _filled(spec, subject: str, values: dict) -> dict:
+    """What a subsystem fills a template with (``values_for``)."""
+    return values_for(spec.blanks, spec.inputs, subject, values)
+
+
+def _input_of(subject, name: str) -> str:
+    """What a subsystem fills in a template's blank with, as written."""
+    return subject.key if name == "subject" else str(subject.values.get(name, ""))
+
+
+def _number(text: str) -> Any:
+    """A written value: a number when it is one."""
+    for kind in (int, float):
+        try:
+            number = kind(text)
+        except ValueError:
+            continue
+        if str(number) == text:  # "07" and "nan" as they are written
+            return number if math.isfinite(number) else text
+    return text
+
+
 def _campaign_keys(project) -> list[str]:
     """The project's campaign keys, parents first ([] if unreadable)."""
     try:
@@ -3204,42 +3645,116 @@ def _loop_held(project, job) -> str:
 
 
 def _settings_short(settings: dict) -> str:
-    """A study's settings for the queue's column, short: a sweep as its
-    size and what it sweeps (the full text on hover)."""
-    parts = []
-    for name, value in settings.items():
-        if name == "sweep" and isinstance(value, dict):
-            sizes = {len(v) for v in value.values() if isinstance(v, list)}
-            count = f"{sizes.pop()} points of " if len(sizes) == 1 else ""
-            parts.append(f"sweep: {count}{', '.join(value)}")
-        else:
-            parts.append(f"{name} {_settings_text(value)}")
-    return ", ".join(parts)
+    """A study's settings besides the iterations and the sweep, which the
+    queue shows on their own (its study type; what it simulates and
+    sweeps): a time limit, the project's own; "" for none."""
+    return ", ".join(
+        f"{name} {_settings_text(value)}"
+        for name, value in settings.items()
+        if name not in ("iterations", "sweep")
+    )
 
 
-#: ``{folder: (its files' signature, what it simulates)}``: the column
-#: asks the backend (a worker round trip) only when a study's files change.
-_SIMULATIONS_SEEN: dict[str, tuple] = {}
+def _kept_pictures(folder: Path) -> list[dict]:
+    """The pre-figures kept in a study's folder, up to date or not."""
+    from ..engine import prefigures as pf
+
+    try:
+        data = st.read_json(Path(folder) / pf.CACHE)
+    except (OSError, ValueError):
+        return []  # being written, or cut off
+    pictures = data.get("pictures") if isinstance(data, dict) else None
+    if not isinstance(pictures, list):
+        return []
+    return [p for p in pictures if isinstance(p, dict) and p.get("png")]
+
+
+def _small_png(picture: dict) -> bytes:
+    """A pre-figure cropped to its plot area (``box``; one kept without it
+    whole) and made small."""
+    import io
+
+    from PIL import Image, ImageFilter  # matplotlib's, which drew it
+
+    image = Image.open(io.BytesIO(base64.b64decode(picture["png"]))).convert("RGB")
+    box = picture.get("box")
+    if box:
+        width, height = image.size
+        left, top, right, bottom = box
+        image = image.crop(
+            (
+                round(left * width),
+                round(top * height),
+                round(right * width),
+                round(bottom * height),
+            )
+        )
+    # A line a few pixels wide fades to nothing made this small: widened
+    # first by what the shrinking takes (the darkest of its neighbours).
+    shrink = round(max(image.size) / THUMBNAIL_PX)
+    if shrink > 1:
+        image = image.filter(ImageFilter.MinFilter(2 * shrink + 1))
+    image.thumbnail((THUMBNAIL_PX, THUMBNAIL_PX))
+    out = io.BytesIO()
+    image.save(out, format="PNG")
+    return out.getvalue()
+
+
+#: ``{(hook, folder): (its files' signature, what the hook said)}``: the
+#: queue's columns ask the backend (a worker round trip) only when a
+#: study's files change.
+_SUMMARIES_SEEN: dict[tuple[str, str], tuple] = {}
+
+
+def _summary(project, folder, name: str) -> list:
+    """What the backend's ``name`` hook says of a queued study, [] when it
+    has none. Kept per folder until its files change: every refresh of
+    the queue asks, and the worker may be busy for long."""
+    hook = getattr(project.backend, name, None)
+    if hook is None:
+        return []
+    sig = _folder_scan(Path(folder))[0]
+    seen = _SUMMARIES_SEEN.get((name, str(folder)))
+    if seen is not None and seen[0] == sig:
+        return list(seen[1])
+    try:
+        found = list(hook(folder) or [])
+    except Exception:  # noqa: BLE001 -- a column, not a check
+        return []
+    _SUMMARIES_SEEN[(name, str(folder))] = (sig, list(found))
+    return found
+
+
+def _swept(job) -> dict[str, str]:
+    """The design variables a queued study sweeps, with their values as
+    text ({} for any other study)."""
+    sweep = (job.settings or {}).get("sweep")
+    if not isinstance(sweep, dict):
+        return {}
+    return {
+        str(name): (
+            ", ".join(str(v) for v in values)
+            if isinstance(values, list)
+            else str(values)
+        )
+        for name, values in sweep.items()
+    }
+
+
+def _targets(project, folder, job) -> list[dict]:
+    """The opt targets a queued study uses (its backend's
+    ``targets_used``): none for a sweep, whose points are solved as
+    they are, whatever its file has switched on."""
+    if (job.settings or {}).get("sweep"):
+        return []
+    return _summary(project, folder, "targets_used")
 
 
 def _simulations(project, folder, job) -> list[str]:
     """What a queued study simulates (its backend's
     ``simulations_summary``), a sweep's points counted; [] when the
-    backend does not say. Kept per folder until its files change: every
-    refresh of the queue asks, and the worker may be busy for long."""
-    hook = getattr(project.backend, "simulations_summary", None)
-    if hook is None:
-        return []
-    sig = _folder_scan(Path(folder))[0]
-    seen = _SIMULATIONS_SEEN.get(str(folder))
-    if seen is not None and seen[0] == sig:
-        found = list(seen[1])
-    else:
-        try:
-            found = list(hook(folder) or [])
-        except Exception:  # noqa: BLE001 -- a column, not a check
-            return []
-        _SIMULATIONS_SEEN[str(folder)] = (sig, list(found))
+    backend does not say."""
+    found = _summary(project, folder, "simulations_summary")
     sweep = (job.settings or {}).get("sweep")
     if found and isinstance(sweep, dict):
         sizes = {len(v) for v in sweep.values() if isinstance(v, list)}

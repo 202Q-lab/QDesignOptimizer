@@ -114,6 +114,9 @@ def test_a_picture_shows_only_the_study_s_components_with_bridges():
     assert picture["components"] == ["line_in"]
     assert picture["missing"] == ["nosuch"]
     assert picture["bridges"] >= 2  # a 2 mm line at 500 um
+    # Where the plot is in the picture, for the queue's thumbnail.
+    left, top, right, bottom = picture["box"]
+    assert 0 < left < right < 1 and 0 < top < bottom < 1
     assert base64.b64decode(picture["png"])[:4] == b"\x89PNG"
     assert "HFSS renderer" in picture["caption"]
 

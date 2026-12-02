@@ -563,7 +563,53 @@ def test_the_simulations_column_asks_the_backend_once_per_change(tmp_path):
     )
     bridge.snapshot()
     assert len(calls) == 2
-    qs._SIMULATIONS_SEEN.clear()  # pylint: disable=protected-access
+    qs._SUMMARIES_SEEN.clear()  # pylint: disable=protected-access
+
+
+def test_the_queue_names_the_modes_and_design_variables_of_the_opt_targets(tmp_path):
+    bridge = Bridge(project=make_project(tmp_path))
+    assert "design_var → opt_target" not in str(
+        layout.queue_table(_queued(bridge), None)
+    )
+    bridge.project.backend.targets_used = lambda folder: [
+        {"name": "t", "kind": "kappa", "modes": ["res_1"], "design_var": "v_coupl"},
+        {"name": "a", "kind": "nonlin", "modes": ["q", "q"], "design_var": "v_w"},
+        {"name": "c", "kind": "nonlin", "modes": ["q", "res_1"], "design_var": "v_c"},
+    ]
+    snap = _queued(bridge)
+    for page in (layout.queue_table(snap, None), layout.held_table(_held(snap), None)):
+        text = str(page)
+        assert "'v_coupl'" in text and "→ res_1 · kappa" in text
+        assert "q · nonlin" in text and "q × q" not in text
+        assert "q × res_1 · nonlin" in text
+        assert "is changed to reach its target" in text
+    assert "design_var → opt_target" in str(layout.queue_table(snap, None))
+    # One iteration changes no design variable: the hover says so.
+    snap["rows"][0]["study_type"] = layout.SINGLE_TYPE
+    assert "is not changed" in str(layout.queue_table(snap, None))
+    # Many targets: the first ones, the rest on hover.
+    snap["rows"][0]["targets"] *= 3
+    text = str(layout.queue_table(snap, None))
+    assert f"+ {9 - layout.VARIABLES_SHOWN} more" in text
+    # A swept design variable stands there without a target.
+    snap["rows"][0].update(targets=[], swept={"v_len": "1um, 2um"})
+    text = str(layout.queue_table(snap, None))
+    assert "design_var → opt_target" in text and "'v_len'" in text
+    # (The only arrow is the column title's.)
+    assert "swept: v_len over 1um, 2um" in text and text.count("→") == 1
+
+
+def _queued(bridge):
+    from qdesignoptimizer.sequencer.app import queue_state as qs
+
+    qs._SUMMARIES_SEEN.clear()  # pylint: disable=protected-access
+    if not bridge.project.queue.ids():
+        bridge.project.add("A.calibrate")
+    return bridge.snapshot()
+
+
+def _held(snap):
+    return {**snap, "held": snap["rows"]}
 
 
 def test_an_untouched_entry_form_keeps_its_file_as_written():

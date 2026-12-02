@@ -124,6 +124,8 @@ body { font-family: "Segoe UI", system-ui, sans-serif; margin: 0;
 .qs-table td { border-bottom: 1px solid #eceff1; padding: 6px;
                vertical-align: top; }
 .qs-row { cursor: pointer; }
+.qs-table td.qs-num, .qs-table th.qs-num {
+    border-right: 1px solid #cfd8dc; }
 .qs-table td.qs-lanes, .qs-table th.qs-lanes { position: relative;
     padding: 0; }
 .qs-lane { position: absolute; width: 2px; }
@@ -145,10 +147,30 @@ body { font-family: "Segoe UI", system-ui, sans-serif; margin: 0;
   border-radius: 4px; font-size: 13px; }
 .qs-jump { font-size: 13px; margin: 6px 0 2px; }
 .qs-jump a { color: inherit; }
-.qs-section > summary { cursor: pointer; list-style: revert; margin-top: 14px; }
+/* Running, Queue, On hold, Completed: each under a bold line. */
+.qs-part { border-top: 3px solid #78909c; margin-top: 18px;
+           padding-top: 8px; }
+.qs-section > summary { cursor: pointer; list-style: revert; }
 .qs-section > summary > h3 { display: inline; }
 .qs-tag-code { background: #fff8e1 !important; color: #8d6e00 !important; }
-.qs-tag-waits { background: #e3f2fd !important; color: #0d47a1 !important; }
+.qs-thumb { border: 1px solid #cfd8dc; border-radius: 4px; padding: 2px;
+            background: white; cursor: zoom-in; }
+.qs-thumb:hover { border-color: #1565c0; }
+.qs-thumb img { display: block; max-width: 180px; max-height: 100px; }
+.qs-thumb-stale img { opacity: 0.35; }
+.qs-lightbox { position: fixed; inset: 0; z-index: 1000; display: flex;
+               align-items: center; justify-content: center; }
+.qs-lightbox-back { position: absolute; inset: 0; cursor: zoom-out;
+                    background: rgba(38, 50, 56, 0.6); }
+.qs-lightbox-card { position: relative; background: white; border-radius: 8px;
+                    padding: 12px 16px; box-sizing: border-box;
+                    width: min(1100px, 94vw); max-height: 94vh; overflow: auto; }
+.qs-lightbox-head { display: flex; justify-content: space-between;
+                    align-items: center; margin-bottom: 6px; }
+.qs-lightbox-card img { width: auto !important; max-width: 100%;
+                        max-height: 68vh; display: block; margin: 0 auto; }
+.qs-tag-waits { background: #e3f2fd !important; color: #0d47a1 !important;
+                white-space: normal !important; }
 .qs-tag-editing { background: #fff3e0 !important; color: #e65100 !important; }
 .qs-tag-type { background: #eceff1 !important; color: #37474f !important; }
 .qs-tag { display: inline-block; border-radius: 4px; padding: 0 6px;
@@ -186,6 +208,27 @@ body { font-family: "Segoe UI", system-ui, sans-serif; margin: 0;
 .qs-frow { display: grid; grid-template-columns: minmax(140px, 38%) 1fr;
            gap: 8px; align-items: center; margin: 2px 0; }
 .qs-frow label { font-size: 12px; color: #455a64; overflow-wrap: anywhere; }
+/* The new-study form: the same row for every choice. */
+.qs-nrow { display: grid; grid-template-columns: 110px minmax(0, 420px);
+           gap: 12px; align-items: center; margin: 8px 0; }
+.qs-nrow > label { font-size: 13px; color: #455a64; }
+/* On hold / Add to queue: a green circle beside the one chosen. */
+.qs-toggle { display: inline-flex; gap: 22px; }
+.qs-toggle .dash-options-list-option,
+.qs-toggle .dash-options-list-option:hover,
+.qs-toggle .dash-options-list-option.selected { display: inline-flex;
+             align-items: center; gap: 7px; margin: 0; padding: 4px 0;
+             cursor: pointer; font-size: 13px; background: none;
+             color: #263238; }
+.qs-toggle input[type=radio] { appearance: none; width: 14px; height: 14px;
+             margin: 0; border: 2px solid #b0bec5; border-radius: 50%;
+             background: white; cursor: pointer; display: block; }
+.qs-toggle input[type=radio]:checked { background: #2e9e4f;
+             border-color: #2e9e4f; }
+.qs-named { display: flex; gap: 10px; align-items: center; font-size: 13px;
+            color: #455a64; }
+.qs-named + .qs-named { margin-top: 6px; }
+.qs-named > .qs-pick { flex: 1; min-width: 0; }
 .qs-input { width: 100%; box-sizing: border-box; padding: 2px 6px;
             font-size: 13px; }
 .qs-mono { font-family: Consolas, monospace; font-size: 12px; }

@@ -13,7 +13,7 @@ from dash import dash_table, dcc, html
 from ..engine.backend import Words
 from ..engine.job import study_type
 from ..engine.report import FLOW_TEXT
-from . import form_layout, forms, loop_forms, theme
+from . import form_layout, forms, loop_forms, subsystems, theme
 
 #: The project picker's last entry: opens the connected folders.
 CONNECT = "__connect__"
@@ -98,6 +98,7 @@ def page() -> html.Div:
                     _editor_area(),
                 ],
             ),
+            _picture_box(),
         ],
     )
 
@@ -159,9 +160,9 @@ def _queue_area() -> Any:
                 ],
             ),
             html.Div(id="queue-jump", className="qs-jump"),
-            html.H3("Running", id="title-running", className="qs-h"),
+            html.H3("Running", id="title-running", className="qs-h qs-part"),
             html.Div(id="running-table"),
-            html.H3("Queue", id="title-queue", className="qs-h"),
+            html.H3("Queue", id="title-queue", className="qs-h qs-part"),
             html.Div(id="queue-table"),
             html.Div(
                 className="qs-bar",
@@ -197,7 +198,7 @@ def _queue_area() -> Any:
             ),
             html.Details(
                 open=True,
-                className="qs-section",
+                className="qs-section qs-part",
                 children=[
                     html.Summary(
                         html.H3("On hold", id="title-hold", className="qs-h"),
@@ -212,7 +213,7 @@ def _queue_area() -> Any:
             ),
             html.Details(
                 open=True,
-                className="qs-section",
+                className="qs-section qs-part",
                 children=[
                     html.Summary(
                         html.H3("Completed", id="title-completed", className="qs-h"),
@@ -332,6 +333,14 @@ def _project_area() -> Any:
                 "start one from a template or from scratch, then Save as " "template",
             ),
             html.Div(id="browser-templates"),
+            _nav_head(
+                "title-subjects",
+                "btn-open-subjects",
+                "what the templates are combined with (template + subsystem = "
+                "study): see, add and edit them",
+                "Edit",
+            ),
+            html.Div(id="browser-subjects"),
             _nav_head(
                 "title-campaigns",
                 "btn-open-new-campaign",
@@ -674,6 +683,8 @@ def queue_table(snap: dict, selected: dict | None) -> Any:
     rows = snap.get("rows") or []
     multi = bool(snap.get("multi"))
     lanes, marks = dependency_lanes(rows)
+    variables = _has_variables(rows)
+    pictures = any(r.get("pictures") for r in rows)
     head = html.Tr(
         [
             *(
@@ -689,10 +700,15 @@ def queue_table(snap: dict, selected: dict | None) -> Any:
                 if lanes
                 else []
             ),
-            html.Th("#"),
+            html.Th("#", className="qs-num"),
             *([html.Th("Project")] if multi else []),
             html.Th(_title(words, "sequence", "study sequence")),
-            html.Th(_title(words, "subject", "subject")),
+            html.Th(
+                # Short: the column is as narrow as its "R1", "Q2".
+                _title(words, "subject", "subject").replace("Subsystem", "Subsys"),
+                title=f"{words.get('subject', 'subject')}: what the study's "
+                "template was combined with (listed under Projects)",
+            ),
             html.Th(_title(words, "task", "task")),
             html.Th(
                 "Simulations",
@@ -700,12 +716,30 @@ def queue_table(snap: dict, selected: dict | None) -> Any:
                 "nonlinearities, decay through ports), Q3D (capacitances, a "
                 "decay into a line, a charge line's T1)",
             ),
-            html.Th(
-                "Settings",
-                title="the study's own run settings (job.yaml): iterations, "
-                "a sweep, a time limit; empty: the project's defaults",
+            *(
+                [
+                    html.Th(
+                        "design_var → opt_target",
+                        title="the design variables the study changes: one it "
+                        "tunes with its opt target under it (the mode(s) and "
+                        "what is tuned of them), one it sweeps alone; empty: it "
+                        "only measures",
+                    )
+                ]
+                if variables
+                else []
             ),
-            html.Th("Notes"),
+            *(
+                [
+                    html.Th(
+                        "Pre-render",
+                        title="what the study simulates, drawn when it was "
+                        "queued: click one to see it large",
+                    )
+                ]
+                if pictures
+                else []
+            ),
             html.Th(""),
         ]
     )
@@ -715,7 +749,7 @@ def queue_table(snap: dict, selected: dict | None) -> Any:
     )
     places = loop_places(snap)
     loops = {r["key"]: r for r in snap.get("loops") or []}
-    width = 8 + (1 if multi else 0) + (1 if lanes else 0)
+    width = 6 + sum(map(bool, (multi, lanes, variables, pictures)))
     headed: set[str] = set()
     # A running loop between its studies (none queued or running) heads
     # the queue: it is where the runner is.
@@ -730,15 +764,6 @@ def queue_table(snap: dict, selected: dict | None) -> Any:
         if key and key in loops and key not in headed:
             body.append(_loop_header(loops[key], width, selected))
             headed.add(key)
-        problems = row.get("problems") or []
-        note = (
-            html.Span(
-                f"cannot run: {problems[0]}",
-                style={"color": theme.STATUS_COLORS["failed"][0]},
-            )
-            if problems
-            else html.Span(row.get("notes", ""), className="qs-muted")
-        )
         body.append(
             html.Tr(
                 className="qs-row",
@@ -749,7 +774,7 @@ def queue_table(snap: dict, selected: dict | None) -> Any:
                 **{"data-step": row["id"]},
                 children=[
                     *([_lanes_cell(lanes, mark)] if lanes else []),
-                    html.Td(str(row["n"]), className="qs-muted"),
+                    html.Td(str(row["n"]), className="qs-muted qs-num"),
                     *(
                         [html.Td(row.get("project", ""), className="qs-small")]
                         if multi
@@ -781,12 +806,12 @@ def queue_table(snap: dict, selected: dict | None) -> Any:
                         n_clicks=0,
                     ),
                     html.Td(_simulations_cell(row), className="qs-small"),
-                    html.Td(
-                        row.get("settings", ""),
-                        className="qs-small",
-                        title=row.get("settings_full", ""),
+                    *(
+                        [html.Td(_variables_cell(row), className="qs-small")]
+                        if variables
+                        else []
                     ),
-                    html.Td(note),
+                    *([html.Td(_picture_cell(row))] if pictures else []),
                     html.Td(_actions(row, row["n"] == 1, row["n"] == len(rows))),
                 ],
             )
@@ -796,7 +821,7 @@ def queue_table(snap: dict, selected: dict | None) -> Any:
             html.Tr(
                 html.Td(
                     "The queue is empty. Add a study or a " "study sequence below.",
-                    colSpan=8 if multi else 7,
+                    colSpan=width,
                     className="qs-muted",
                 )
             )
@@ -843,8 +868,9 @@ def held_table(snap: dict, selected: dict | None) -> Any:
             "Nothing on hold.", className="qs-muted", style={"margin": "4px 0"}
         )
     body = []
+    variables = _has_variables(rows)
+    pictures = any(r.get("pictures") for r in rows)
     for row in rows:
-        problems = row.get("problems") or []
 
         def icon(action, text, title, row=row):
             return html.Button(
@@ -884,19 +910,12 @@ def held_table(snap: dict, selected: dict | None) -> Any:
                         n_clicks=0,
                     ),
                     html.Td(_simulations_cell(row), className="qs-small"),
-                    html.Td(
-                        row.get("settings", ""),
-                        className="qs-small",
-                        title=row.get("settings_full", ""),
+                    *(
+                        [html.Td(_variables_cell(row), className="qs-small")]
+                        if variables
+                        else []
                     ),
-                    html.Td(
-                        html.Span(
-                            f"cannot run: {problems[0]}",
-                            style={"color": theme.STATUS_COLORS["failed"][0]},
-                        )
-                        if problems
-                        else html.Span(row.get("notes", ""), className="qs-muted")
-                    ),
+                    *([html.Td(_picture_cell(row))] if pictures else []),
                     html.Td(
                         html.Span(
                             [
@@ -1057,21 +1076,35 @@ STUDY_TYPE_HOVER = {
 
 
 def _type_tag(row: dict) -> list:
-    """A study's type: the project's optimization, a parameter sweep or
-    a single iteration (``engine/job.py`` ``study_type``)."""
+    """A study's type: the project's optimization with its iterations, a
+    parameter sweep or a single iteration (``engine/job.py``
+    ``study_type``); then its other settings (a time limit, say)."""
     kind = row.get("study_type")
     if not kind:
         return []
+    steps = row.get("iterations")
+    tuned = kind not in (SWEEP_TYPE, SINGLE_TYPE)
     return [
         html.Span(
-            kind,
+            kind + (f" · {steps} iterations" if tuned and steps else ""),
             className="qs-tag qs-tag-type",
             title=STUDY_TYPE_HOVER.get(
                 kind,
                 "steps its design variables towards the targets, an iteration "
                 "a solve (its iterations, else the project's)",
             ),
-        )
+        ),
+        *(
+            [
+                html.Span(
+                    row["settings"],
+                    className="qs-tag qs-tag-type",
+                    title="the study's other run settings (job.yaml)",
+                )
+            ]
+            if row.get("settings")
+            else []
+        ),
     ]
 
 
@@ -1378,7 +1411,7 @@ def details(data: dict | None, words: dict, editing: bool = False) -> Any:
         )
     buttons.append(
         html.Button(
-            "Generate pre-figures",
+            "Pre-render",
             id="btn-preview",
             className="qs-btn",
             title="draw what each solver run of this study simulates (its "
@@ -2121,15 +2154,13 @@ def _pick(kind: str, key: str, text, picked: dict | None, small: str = "", depth
     )
 
 
-def _nav_head(title_id: str, button_id: str, tip: str) -> Any:
-    """A heading of the left side with its + New button."""
+def _nav_head(title_id: str, button_id: str, tip: str, text: str = "+ New") -> Any:
+    """A heading of the left side with its + New (or other) button."""
     return html.Div(
         className="qs-navhead",
         children=[
             html.B(id=title_id),
-            html.Button(
-                "+ New", id=button_id, className="qs-btn qs-btn-small", title=tip
-            ),
+            html.Button(text, id=button_id, className="qs-btn qs-btn-small", title=tip),
         ],
     )
 
@@ -2165,6 +2196,20 @@ def browser_parts(snap: dict, selected: dict | None, project: str = "") -> dict:
     words = snap.get("words") or {}
     multi = bool(snap.get("multi"))
     sequences, tasks, campaigns = _of_project(snap, project)
+    templates = subsystems.templates_of(tasks)
+    of_projects = snap.get("subjects") or {}
+    subjects = of_projects.get(project) or (
+        [] if multi else next(iter(of_projects.values()), [])
+    )
+
+    def open_one(item):
+        """``selected``, on the template's line for any of its studies."""
+        chosen = selected or {}
+        if chosen.get("kind") == "template" and chosen.get("key") in [
+            t["key"] for t in item["studies"]
+        ]:
+            return {"kind": "template", "key": item["key"]}
+        return chosen
 
     def items(rows, empty):
         return rows or html.Div(empty, className="qs-muted qs-small")
@@ -2192,16 +2237,36 @@ def browser_parts(snap: dict, selected: dict | None, project: str = "") -> dict:
                     "template",
                     c["key"],
                     _bare(c["label"], project, multi),
-                    selected,
-                    c["key"].rpartition("/")[2] if multi else c["key"],
+                    open_one(c),
+                    # One combined with a subsystem: those it fits.
+                    (
+                        "+ " + " / ".join(t.get("subject", "") for t in c["studies"])
+                        if c["template"]
+                        else c["key"].rpartition("/")[2] if multi else c["key"]
+                    ),
                 )
-                for c in tasks
+                for c in templates
             ],
             "none yet",
         ),
+        "subjects": items(
+            [
+                _pick(
+                    "subsystems",
+                    s["key"],
+                    s["key"],
+                    None,
+                    s["label"] if s["label"] != s["key"] else "",
+                )
+                for s in subjects
+            ],
+            "none yet: a template without {blanks} needs none",
+        ),
+        "title_subjects": f"{_title(words, 'subject', 'subject')}s ({len(subjects)})",
         "title_sequences": f"{_title(words, 'sequence', 'study sequence')} templates "
         f"({len(sequences)})",
-        "title_templates": f"{_title(words, 'task', 'study')} templates ({len(tasks)})",
+        "title_templates": f"{_title(words, 'task', 'study')} templates "
+        f"({len(templates)})",
         "title_campaigns": f"Campaigns ({len(campaigns)})",
         "campaigns": [
             {
@@ -2224,6 +2289,8 @@ def browser(snap: dict, selected: dict | None, project: str = "") -> Any:
             html.Div(parts["sequences"]),
             html.B(parts["title_templates"]),
             html.Div(parts["templates"]),
+            html.B(parts["title_subjects"]),
+            html.Div(parts["subjects"]),
             html.B(parts["title_campaigns"]),
             html.Div([o["label"] for o in parts["campaigns"]]),
         ]
@@ -2269,11 +2336,18 @@ def template_view(data: dict) -> Any:
         [
             html.H3(data["label"], className="qs-h"),
             html.Div(
-                f"{data['key']}  --  {data.get('family') or 'study template'}",
+                f"{data.get('name') or data['key']}  --  "
+                f"{data.get('family') or 'study template'}",
                 className="qs-muted",
             ),
             html.Pre(data.get("summary") or "", className="qs-pre qs-light"),
-            _new_study_bar(data.get("campaigns") or [], data["key"]),
+            *_study_rows(
+                [{"label": data.get("name") or data["key"], "value": data["key"]}],
+                data["key"],
+                campaigns=data.get("campaigns") or [],
+                words=data.get("words") or {},
+                mode="template",
+            ),
             html.Div(
                 className="qs-bar",
                 children=[
@@ -2297,64 +2371,93 @@ def template_view(data: dict) -> Any:
     )
 
 
-def _new_study_bar(
+def _study_rows(
+    options: list,
+    value: str | None = None,
+    *,
     campaigns: list,
-    task: str = "",
+    words: dict,
     campaign: str = "",
     template: bool = False,
     mode: str = "",
-) -> Any:
-    """Its campaign, where it goes (on hold or into the queue) and the
-    button that makes it. ``template``: the start of a study template,
-    always on hold."""
+) -> list:
+    """The form a study is made with, one row per choice and the button
+    last: from a template (``options``; ``value``: this one), or blank.
+    ``template`` and ``mode``: see ``new_study_view``."""
     hidden = {"display": "none"}
-    where = dcc.RadioItems(
-        id="new-study-where",
-        options=[
-            {"label": " on hold", "value": "hold"},
-            {"label": " add to queue", "value": "queue"},
-        ],
-        value="hold",
-        inline=True,
-        inputStyle={"marginLeft": "8px"},
-    )
-    return html.Div(
-        className="qs-bar",
-        children=[
-            # The form's other fields, when the bar is drawn without it (a
-            # study template's view): the callback reads them all.
-            *(
-                [
-                    html.Div(dcc.Dropdown(id="new-study-template"), style=hidden),
-                    dcc.Input(id="new-study-name", style=hidden),
-                ]
-                if task
-                else []
-            ),
-            html.Div(
-                dcc.Dropdown(
-                    id="new-study-campaign",
-                    options=list(campaigns),
-                    value=campaign if campaign in campaigns else None,
-                    placeholder="no campaign",
+    row = subsystems.form_row
+    word = words.get("subject") or "subsystem"
+    return [
+        row(
+            "Template",
+            dcc.Dropdown(
+                id="new-study-template",
+                options=options,
+                value=value,
+                disabled=value is not None,
+                clearable=value is None,
+                placeholder=(
+                    "pick a template"
+                    if mode == "template"
+                    else "None: a blank MiniStudy"
                 ),
-                style={"minWidth": "220px"},
             ),
-            html.Div(where, style=hidden) if template else where,
-            html.Button(
-                (
-                    "Start the template (on hold)"
-                    if template
-                    else "Make a study from it" if task else "Make the study"
-                ),
-                id="btn-make-study",
-                className="qs-btn qs-btn-primary",
+            style=hidden if mode == "blank" else {},
+        ),
+        # Filled in by ``_template_inputs``, and shown for a template only.
+        row(
+            "Template input",
+            # The first look at a design builds it, which takes seconds.
+            dcc.Loading(html.Div(id="new-study-inputs"), type="dot"),
+            style=hidden if mode == "blank" else {},
+            title="what fills in the template's {blanks}. A template can list the "
+            "values each takes (inputs: in its file). One written here that no "
+            f"{word} has is added to the list",
+        ),
+        row(
+            "Name",
+            dcc.Input(
+                id="new-study-name", className="qs-input", placeholder="purcell_filter"
             ),
-            dcc.Store(id="new-study-task", data=task),
-            # "template": one must be picked (+ New study from template).
-            dcc.Store(id="new-study-mode", data=mode),
-        ],
-    )
+            id="new-study-name-row",
+            style=hidden if mode == "template" else {},
+            title="the blank study's name",
+        ),
+        row(
+            "Campaign",
+            subsystems.pick(
+                "campaign",
+                [{"label": c, "value": c} for c in campaigns],
+                campaign if campaign in campaigns else None,
+            ),
+            title="None, one of the project's, or write a new one: it is made with "
+            "the study, with its own copy of the design variables",
+        ),
+        row(
+            "Scheduling",
+            dcc.RadioItems(
+                id="new-study-where",
+                options=[
+                    {"label": "On hold", "value": "hold"},
+                    {"label": "Add to queue", "value": "queue"},
+                ],
+                value="hold",
+                className="qs-toggle",
+            ),
+            # A study template is written on hold.
+            style=hidden if template else {},
+            title="On hold: edit it first, then queue it (▶ in the On hold list).\n"
+            "Add to queue: it runs as it is.",
+        ),
+        html.Button(
+            "Start the template (on hold)" if template else "Make the study",
+            id="btn-make-study",
+            className="qs-btn qs-btn-primary",
+            style={"margin": "12px 0"},
+        ),
+        # "template": one must be picked (+ New study from template).
+        dcc.Store(id="new-study-mode", data=mode),
+    ]
 
 
 def new_study_view(
@@ -2370,7 +2473,6 @@ def new_study_view(
     starts as a study on hold, saved as a template once edited. ``mode``
     ``blank`` or ``template`` shows only that way of making it (the
     Study editor's two New buttons); "" offers both."""
-    hidden = {"display": "none"}
     multi = bool(snap.get("multi"))
     tasks = [
         c
@@ -2401,44 +2503,23 @@ def new_study_view(
                     "template or start from scratch, edit it, then Save as "
                     "template at the bottom of its page."
                     if template
-                    else "On hold: edit it first, then queue it (▶ in the On "
-                    "hold list). Add to queue: it runs as it is."
+                    else ""
                 ),
                 className="qs-small",
             ),
-            html.Div(
-                className="qs-frow",
-                style=hidden if mode == "blank" else {},
-                children=[
-                    html.Label("template"),
-                    dcc.Dropdown(
-                        id="new-study-template",
-                        options=[
-                            {"label": f"{t['label']} ({t['key']})", "value": t["key"]}
-                            for t in tasks
-                        ],
-                        placeholder=(
-                            "pick one of the project's study templates"
-                            if mode == "template"
-                            else "blank: a MiniStudy from scratch"
-                        ),
-                    ),
+            *_study_rows(
+                [
+                    {
+                        "label": t["template"] or f"{t['label']} ({t['key']})",
+                        "value": t["key"],
+                    }
+                    for t in subsystems.templates_of(tasks)
                 ],
-            ),
-            html.Div(
-                className="qs-frow",
-                style=hidden if mode == "template" else {},
-                children=[
-                    html.Label("name" if mode == "blank" else "name (blank study)"),
-                    dcc.Input(
-                        id="new-study-name",
-                        className="qs-input",
-                        placeholder="purcell_filter",
-                    ),
-                ],
-            ),
-            _new_study_bar(
-                campaigns, campaign=campaign or "", template=template, mode=mode
+                campaigns=campaigns,
+                words=snap.get("words") or {},
+                campaign=campaign,
+                template=template,
+                mode=mode,
             ),
         ]
     )
@@ -4600,14 +4681,32 @@ def loop_entry_view(data: dict) -> Any:
 
 
 def _study_cell(row: dict, *tags: list) -> list:
-    """A queued study: ``Name: <id>`` first, what it is under it, then its
-    tags on one row (a tag's own line breaks dropped)."""
+    """A queued study: ``Name: <id>`` (what it is on hover: the columns
+    beside it say it too), why it cannot run, then its tags on one row (a
+    tag's own line breaks dropped), its note the last."""
     flat = [tag for group in tags for tag in group if not isinstance(tag, html.Br)]
+    if row.get("notes"):
+        flat.append(
+            html.Span("note", className="qs-tag qs-tag-type", title=row["notes"])
+        )
+    problems = row.get("problems") or []
     return [
         html.Div(
             [html.Span("Name: ", className="qs-muted"), html.B(row["id"])],
+            title=row.get("label", ""),
         ),
-        html.Div(row.get("label", ""), className="qs-small"),
+        *(
+            [
+                html.Div(
+                    f"cannot run: {problems[0]}",
+                    className="qs-small",
+                    title="\n".join(problems),
+                    style={"color": theme.STATUS_COLORS["failed"][0]},
+                )
+            ]
+            if problems
+            else []
+        ),
         *(
             [
                 html.Div(
@@ -4630,6 +4729,130 @@ def _simulations_cell(row: dict) -> list:
     """What a study solves, one line each (``HFSS eigenmode · 15 passes``,
     ``Q3D: capacitance matrix``)."""
     return [html.Div(line) for line in row.get("simulations") or []]
+
+
+def _picture_cell(row: dict) -> Any:
+    """A study's pre-render, small; a click shows it large (``picture-box``),
+    drawn again first when the study changed since. One not drawn yet
+    can be drawn."""
+    if "pictures" not in row:  # a study that does not read
+        return []
+    kept = row["pictures"]
+    ident = {"type": "thumb", "index": row["id"]}
+    if not kept:
+        return html.Button(
+            "draw",
+            id=ident,
+            className="qs-btn qs-btn-small",
+            title="no pre-render yet: draw what the study simulates (a few seconds)",
+            n_clicks=0,
+        )
+    titles = kept["titles"]
+    more = len(titles) - 1
+    return html.Button(
+        [
+            html.Img(src=kept["src"], alt=titles[0], draggable="false"),
+            *([html.Div(f"+ {more} more", className="qs-small")] if more else []),
+        ],
+        id=ident,
+        className="qs-thumb" + (" qs-thumb-stale" if kept["stale"] else ""),
+        title="click to see it large: "
+        + ", ".join(titles)
+        + (
+            "\nfaded: the study or its design values changed since it was "
+            "drawn; a click draws it again (a few seconds)"
+            if kept["stale"]
+            else ""
+        ),
+        n_clicks=0,
+    )
+
+
+def _picture_box() -> Any:
+    """A study's pre-renders large, over the page (hidden until a
+    thumbnail is clicked); Esc closes it too (assets/picture_box.js)."""
+    return html.Div(
+        id="picture-box",
+        className="qs-lightbox",
+        style={"display": "none"},
+        children=[
+            html.Div(id="picture-back", className="qs-lightbox-back", n_clicks=0),
+            html.Div(
+                className="qs-lightbox-card",
+                children=[
+                    html.Div(
+                        [
+                            html.B(id="picture-title"),
+                            html.Button(
+                                "✕",
+                                id="picture-close",
+                                className="qs-icon",
+                                title="close (Esc)",
+                                n_clicks=0,
+                            ),
+                        ],
+                        className="qs-lightbox-head",
+                    ),
+                    dcc.Loading(
+                        html.Div(id="picture-view", style={"minHeight": "120px"}),
+                        type="dot",
+                    ),
+                ],
+            ),
+        ],
+    )
+
+
+#: How many design variables the queue lists per study; the rest on hover.
+VARIABLES_SHOWN = 4
+
+
+def _has_variables(rows: list[dict]) -> bool:
+    """Whether any of these studies tunes or sweeps a design variable."""
+    return any(r.get("targets") or r.get("swept") for r in rows)
+
+
+def _variables_cell(row: dict) -> Any:
+    """The design variables a study changes: a swept one alone, a tuned
+    one with its opt target under it -- its mode(s) and what is tuned of
+    them (``design_var_coupl_length_resonator_1_tee``, ``→ resonator_1 ·
+    kappa``)."""
+    lines = [
+        (variable, "", f"swept: {variable} over {values}")
+        for variable, values in (row.get("swept") or {}).items()
+    ]
+    for t in row.get("targets") or []:
+        # A mode with itself (an anharmonicity) is named once.
+        about = " × ".join(dict.fromkeys(t["modes"])) + f" · {t['kind']}"
+        name = f" (target {t['name']})" if t.get("name") else ""
+        lines.append((t["design_var"], about, f"{t['design_var']} → {about}{name}"))
+    if not lines:
+        return []
+    hover = [line[2] for line in lines]
+    if row.get("targets"):
+        hover.insert(
+            0,
+            (
+                "one iteration: compared with its target, the design variable "
+                "is not changed"
+                if row.get("study_type") == SINGLE_TYPE
+                else "the design variable is changed to reach its target (→):"
+            ),
+        )
+    shown = [
+        html.Div(
+            [
+                html.Div(variable, style={"color": "#37474f"}),
+                *([html.Div(f"→ {about}")] if about else []),
+            ],
+            # A name is not broken in two, nor the arrow left alone.
+            style={"whiteSpace": "nowrap"},
+        )
+        for variable, about, _ in lines[:VARIABLES_SHOWN]
+    ]
+    if len(lines) > VARIABLES_SHOWN:
+        shown.append(html.Div(f"+ {len(lines) - VARIABLES_SHOWN} more"))
+    return html.Div(shown, title="\n".join(hover))
 
 
 # -- the sweep editor ----------------------------------------------------------
@@ -4941,7 +5164,7 @@ def sweep_check_view(problems: list[str], summary: str) -> Any:
     return html.Div(summary, className="qs-small qs-muted")
 
 
-def details_title(selected: dict | None) -> tuple[Any, dict]:
+def details_title(selected: dict | None, snap: dict | None = None) -> tuple[Any, dict]:
     """The editor pane's lower title: what is open (a study, a template,
     a loop, a study sequence, a campaign, a report, a new study) and
     whether it is viewed or edited -- and its style (hidden for nothing)."""
@@ -4956,7 +5179,8 @@ def details_title(selected: dict | None) -> tuple[Any, dict]:
             "queue": ("study", short),
             "hold": ("study on hold", short),
             "completed": ("completed study", short),
-            "template": ("template", short),
+            "template": ("template", subsystems.template_name(snap or {}, short)),
+            "subsystems": ("subsystems", ""),
             "loop": ("loop", short),
             "sequence": ("study sequence", short),
             "new-sequence": ("new study sequence", ""),
@@ -4973,6 +5197,7 @@ def details_title(selected: dict | None) -> tuple[Any, dict]:
         text = f"{what[0]} {what[1]}".strip()
         editing = bool(selected.get("edit")) or kind in (
             "sequence",
+            "subsystems",
             "new-sequence",
             "new-campaign",
             "new-study",

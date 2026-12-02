@@ -101,34 +101,79 @@ def solve(self, study, targets, folder, settings, variables, params):
     return analysis
 ```
 
-`subjects` names the subsystems a template is made for: here `Q1` and
-`Q2`, each with a value `n` that fills `{n}` in the templates. The full
-list of hooks (all optional beyond `solve`, `parameter_targets`,
-`settings_keys`, `default_settings`, `before_step`) is the `QDOProject`
-protocol in `src/qdesignoptimizer/sequencer/backends/qdo.py`.
+The full list of hooks (all optional beyond `solve`,
+`parameter_targets`, `settings_keys`, `default_settings`, `before_step`)
+is the `QDOProject` protocol in
+`src/qdesignoptimizer/sequencer/backends/qdo.py`.
+
+### Subsystems: `subsystems.yaml`
+
+**Template + subsystem = study.** A subsystem is a number with a name:
+everything on the chip that has that number, here qubit 1, its
+resonator, its tee and its charge line.
+
+```yaml
+Q1: Qubit 1, resonator 1, charge line 1
+Q2: Qubit 2, resonator 2, charge line 2
+```
+
+| Template | Subsystem | Study |
+| --- | --- | --- |
+| `resonator_kappa.yaml` | `Q1` (`branch` is 1) | `Q1.resonator_kappa` |
+| `resonator_kappa.yaml` | `Q2` (`branch` is 2) | `Q2.resonator_kappa` |
+
+- A template names its blank after what it is on the chip, here
+  `{branch}`, and lists the values it takes (`inputs`, below): the
+  subsystems' numbers or their names. Without a list, `{n}` is the number
+  and `{subject}` the name.
+- What one number does not describe, such as a coupler between two
+  qubits, lists its own values:
+  `C12: {label: The coupler, values: {a: 1, b: 2}}` fills `{a}` and
+  `{b}`.
+- A subsystem holds nothing else: the components and modes are the
+  template's. A template without `{blanks}` needs no subsystem.
+
+In the GUI, **Subsystems** (Edit) lists them all with the templates each
+fits, and is where to add or change one. A template the design has no
+components for is struck through there (with the project's `design()`
+hook). Making a study from a template asks for its inputs by their keys
+(`branch`, or `a` and `b`); values that do not fit are greyed out, with why.
+Where the template does not list them (`inputs`, below), another can be
+written: it is checked against the design and added to `subsystems.yaml`
+with the study. A queued study keeps the values it was made with; a name
+that studies still waiting need cannot be removed.
+
+A project without the file may have them in its adapter instead
+(`subjects`); the GUI then only shows them.
 
 ### MiniStudy templates: `ministudies/*.yaml`
 
-A template is a `MiniStudy` written as its constructor call, nothing
-else:
+A template is a `MiniStudy` written as its constructor call, and the
+values its blanks take:
 
 ```yaml
+inputs: {branch: [1, 2]}
 class: qdesignoptimizer.design_analysis_types:MiniStudy
 args:
-  qiskit_component_names: ["name_resonator_{n}_", "name_tee_{n}_"]
-  modes: ["resonator_{n}"]
+  qiskit_component_names: ["name_resonator_{branch}_", "name_tee_{branch}_"]
+  modes: ["resonator_{branch}"]
   run_capacitance_studies_only: true
   nbr_passes: 7
   capacitance_matrix_studies:
   - class: qdesignoptimizer.sim_capacitance_matrix:ResonatorDecayIntoWaveguideStudy
     args:
-      mode: "resonator_{n}"
-      mode_freq_GHz: "=p['resonator_{n}_freq'] / 1e9"
+      mode: "resonator_{branch}"
+      mode_freq_GHz: "=p['resonator_{branch}_freq'] / 1e9"
       ...
 ```
 
-- `{n}` makes the file a family: one study per subsystem that sets `n`
+- `{branch}` makes the file fit several subsystems: a study each
   (`Q1.resonator_kappa`, `Q2.resonator_kappa`).
+- `inputs` lists the values each blank takes, like a Python `Literal`:
+  only those make a study, and the GUI offers only them. With `[1, 2]`,
+  `{branch}` is the subsystem's number; with `[Q1, Q2]`, its name. It is
+  the same in the opt targets, so use one name for it in the project.
+  Without `inputs`, use `{n}` or `{subject}`; any value can be written.
 - A string starting with `=` is an expression of `p` (the parameter
   targets) and `v` (the design variables). In a MiniStudy it stays in
   the queued file and is evaluated when the study starts, with the
@@ -148,15 +193,15 @@ The project's targets, not a study's. Each has a `name`, unique in the
 project, and either calls a QDO helper or spells the target out:
 
 ```yaml
-- name: "Q{n}_resonator_freq"
+- name: "Q{branch}_resonator_freq"
   helper: qdesignoptimizer.utils.optimization_targets:get_opt_target_res_freq_via_length
-  args: {resonator: "resonator_{n}"}
+  args: {resonator: "resonator_{branch}"}
   tolerance: {abs: 10.0e+6}    # Hz; or a number: relative
-- name: "Q{n}_charge_line_t1"
+- name: "Q{branch}_charge_line_t1"
   target_param_type: charge_line_limited_t1
-  involved_modes: ["qubit_{n}"]
-  design_var: "design_var_cl_pos_x_qubit_{n}"
-  prop_to: "-v['design_var_cl_pos_x_qubit_{n}'] ** 3"
+  involved_modes: ["qubit_{branch}"]
+  design_var: "design_var_cl_pos_x_qubit_{branch}"
+  prop_to: "-v['design_var_cl_pos_x_qubit_{branch}'] ** 3"
   tolerance: 0.2
 ```
 
@@ -299,7 +344,7 @@ own `.npy` and `_design_variables.json`.
 
 Open a queued study in the GUI:
 
-- **Generate pre-figures** draws each solver run as it is saved: only
+- **Pre-render** draws each solver run as it is saved: only
   that run's components, with the airbridges the solver adds.
 - The **MiniStudy** tab edits one study at a time. **Study:** at the top
   picks the MiniStudy (its HFSS eigenmode model) or one of its chained
@@ -475,7 +520,7 @@ qdesignoptimizer.sequencer guide` prints them. A chip project's own
   `design_files()` and `sequencer.py` itself). Before each study the
   runner reloads it if it changed, and every run records the version it
   used (`code` in `result.json`); the GUI reloads too, and clears
-  pre-figures drawn with the old code. A study on its own just runs on
+  pre-renders drawn with the old code. A study on its own just runs on
   the new code. A study sequence that ran in part on the old code waits
   -- the rest of the queue moves up -- until you choose, in the GUI
   (its studies are tagged "code changed: continue or restart?") or with

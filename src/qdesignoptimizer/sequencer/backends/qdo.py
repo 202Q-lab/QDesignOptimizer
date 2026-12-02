@@ -68,12 +68,14 @@ import json
 import logging
 import math
 import os
+from dataclasses import replace
 from numbers import Real
 from pathlib import Path
 from typing import Any, Protocol
 
 import yaml
 
+from ..engine import state as st
 from ..engine.backend import (
     Catalog,
     CheckResult,
@@ -82,6 +84,7 @@ from ..engine.backend import (
     SubjectSpec,
     TaskSpec,
     Words,
+    values_for,
 )
 from ..engine.expressions import Expression
 from ..engine.job import dump_yaml, is_custom, numbers
@@ -97,14 +100,19 @@ from ._store import (
 )
 from .qdo_templates import (
     MINISTUDY_DIR,
+    SUBSYSTEMS_FILE,
     TARGETS_DIR,
     Template,
     TemplateError,
+    component_names,
     discover_templates,
+    dump_subsystems,
     evaluate,
     has_expressions,
+    load_subsystems,
     load_targets,
     put_back,
+    read_subsystems,
     render,
     template_files,
     write_ministudy,
@@ -160,7 +168,8 @@ class QDOProject(Protocol):
     The adapter says HOW the project solves. WHAT can be queued is not
     listed here: it is the project's templates, in ``<root>/ministudies``
     and ``<root>/opt_targets`` (or the folders ``ministudy_dir`` and
-    ``opt_targets_dir`` name), and its study sequences, in
+    ``opt_targets_dir`` name), filled in for its subsystems
+    (``<root>/subsystems.yaml``), and its study sequences, in
     ``<root>/study_sequences`` (or ``sequence_dir``).
     """
 
@@ -206,9 +215,11 @@ class QDOProject(Protocol):
     # ``converged(analysis) -> {param: (deviation, within tolerance)}``:
     #   the project's own verdict for targets that set no ``tolerance``
     #   (a frequency's deviation in Hz, any other's as a fraction);
-    # ``subjects``: the subsystems, ``{key: (label, group)}`` or
-    #   ``{key: (label, group, values)}`` -- ``values`` are the
-    #   ``{placeholders}`` a template is filled in with for it;
+    # ``subjects``: the subsystems in code, for a project without a
+    #   ``subsystems.yaml`` (which the GUI can edit): ``{key: {"label":
+    #   ..., "values": {...}}}`` -- ``values`` are the ``{placeholders}``
+    #   a template is filled in with for it. Older projects' ``(label,
+    #   group, values)`` is read too; the group is not used;
     # ``sequence_dir``: where study sequence files are, if not
     #   ``<root>/study_sequences``;
     # ``study_sequences(tasks) -> [SequenceSpec]``: study sequences built in code;
@@ -298,12 +309,46 @@ class QDOBackend(SwitchableStore):
             or Path(self.project.root) / SEQUENCE_DIR
         )
 
+    @property
+    def subsystems_file(self) -> Path:
+        """Where the subsystems are, unless the adapter has them in code."""
+        return Path(self.project.root) / SUBSYSTEMS_FILE
+
+    def _subjects_in_code(self) -> bool:
+        """Whether the subsystems are the adapter's ``subjects``."""
+        return bool(
+            getattr(self.project, "subjects", None)
+            and not self.subsystems_file.is_file()
+        )
+
+    def _subsystems(self) -> tuple[dict[str, dict], list[str]]:
+        """``subsystems.yaml`` as read, kept until the file changes."""
+        path = self.subsystems_file
+        try:
+            stat = path.stat()
+        except OSError:
+            return {}, []
+        stamp = (str(path), stat.st_mtime_ns, stat.st_size)
+        kept = getattr(self, "_subsystems_kept", None)
+        if kept is None or kept[0] != stamp:
+            found, problems = load_subsystems(path)
+            if getattr(self.project, "subjects", None):
+                problems = [
+                    *problems,
+                    f"{path.name} has the subsystems: the adapter's subjects are "
+                    "not used, remove them",
+                ]
+            kept = self._subsystems_kept = (stamp, found, problems)
+        return dict(kept[1]), list(kept[2])
+
     def subjects(self) -> dict[str, dict]:
-        """The project's subsystems: ``{key: {label, group, values}}``
-        from its ``subjects`` (a label, ``(label, group)`` or ``(label,
-        group, values)`` each)."""
+        """The project's subsystems, ``{key: {label, values}}``: those of
+        ``subsystems.yaml``, or without one the adapter's ``subjects`` (a
+        mapping, a label, or ``(label, group, values)`` each)."""
+        if not self._subjects_in_code():
+            return self._subsystems()[0]
         out = {}
-        for key, value in (getattr(self.project, "subjects", None) or {}).items():
+        for key, value in self.project.subjects.items():  # type: ignore[attr-defined]
             if isinstance(value, dict):
                 item = dict(value)
             elif isinstance(value, (tuple, list)):
@@ -312,10 +357,93 @@ class QDOBackend(SwitchableStore):
                 item = {"label": value}
             out[str(key)] = {
                 "label": item.get("label") or str(key),
-                "group": item.get("group") or "",
                 "values": dict(item.get("values") or {}),
             }
         return out
+
+    def save_subjects(self, subjects: dict, before: dict, keep: list[str]) -> str:
+        """Write ``subsystems.yaml``. Returns what was written.
+
+        Args:
+            subjects: ``{key: {"label", "values"}}``, in order.
+            before: The same, as it was when the edit began: a change made
+                meanwhile is not written over.
+            keep: Studies (``Q1.resonator_kappa``) that must still exist:
+                the ones waiting to run.
+
+        Raises:
+            TemplateError: When it cannot be saved; nothing is written.
+        """
+        if self._subjects_in_code():
+            raise TemplateError(
+                "the subsystems are the adapter's subjects (sequencer.py): edit "
+                "them there"
+            )
+        path = self.subsystems_file
+        # The file as it is, not as last read: its time moves in steps.
+        now, problems = load_subsystems(path) if path.is_file() else ({}, [])
+        if problems:
+            raise TemplateError(f"mend the file first: {'; '.join(problems)}")
+        if now != before:
+            raise TemplateError(
+                f"{path.name} was changed meanwhile: open Subsystems again"
+            )
+        found, problems = read_subsystems(subjects)
+        if problems:
+            raise TemplateError("; ".join(problems))
+        made = discover_templates(
+            self.ministudy_dir,
+            {k: v["values"] for k, v in found.items()},
+            self.template_values(),
+        )[0]
+        gone = sorted((set(keep) & set(self.templates())) - {t.key for t in made})
+        if gone:
+            raise TemplateError(
+                f"studies of {', '.join(gone)} are waiting to run and would no "
+                "longer be known: run or remove them first"
+            )
+        st.write_text(path, dump_subsystems(found))
+        self._subsystems_kept = None
+        self._template_stamp = ()
+        return path.name
+
+    def misfits(self) -> dict[str, str]:
+        """``{study: why}`` for each template filled in for a subsystem
+        whose Qiskit components the design does not have (``{}`` without a
+        ``design()`` hook, or when it does not build). Builds the design,
+        kept until it changes."""
+        have = self._design_components()
+        if have is None:
+            return {}
+        found = {
+            key: self._lacking(template, have)
+            for key, template in self.templates().items()
+            if template.blanks
+        }
+        return {key: why for key, why in found.items() if why}
+
+    def misfit(self, study: str, subject: str, values: dict) -> str:
+        """Why the template of ``study`` would not fit a subsystem that is
+        not listed yet (``misfits``); "" when it fits or cannot be told."""
+        have = self._design_components()
+        template = self.templates().get(study)
+        if have is None or template is None:
+            return ""
+        return self._lacking(
+            replace(
+                template,
+                subject=subject,
+                values=values_for(template.blanks, template.inputs, subject, values),
+            ),
+            have,
+        )
+
+    def _lacking(self, template: Template, have: set) -> str:
+        try:
+            missing = sorted(component_names(template, self.template_values()) - have)
+        except TemplateError as exc:
+            return str(exc)
+        return f"the design has no {', '.join(missing)}" if missing else ""
 
     def project_targets(self) -> list[dict]:
         """The project's opt-target entries (named, unique), as its
@@ -371,21 +499,32 @@ class QDOBackend(SwitchableStore):
                     ),
                     family=gen.family,
                     summary=gen.call_text(),
+                    template=gen.ministudy_file.stem if gen.blanks else "",
+                    blanks=gen.blanks,
+                    inputs=gen.inputs,
                 )
             )
-        subjects = []
-        for key in dict.fromkeys(t.subject for t in tasks):
-            group = known_subjects.get(key, {}).get("group", "")
-            subjects.append(SubjectSpec(key, subject_label(key), group))
+        subjects = [
+            SubjectSpec(key, item["label"], item["values"])
+            for key, item in known_subjects.items()
+        ]
         hook = getattr(self.project, "study_sequences", None)
         sequences = list(hook(tasks)) if hook is not None else []
         problems = list(self._discovery_problems)
+        in_code = self._subjects_in_code()
+        if not in_code:
+            problems.extend(self._subsystems()[1])
         specs, more = load_sequence_dir(self.sequence_dir, self.words)
         known = {c.key for c in sequences}
         sequences.extend(s for s in specs if s.key not in known)
         problems.extend(more)
         self.catalog_problems = problems
-        return Catalog(tasks=tasks, sequences=sequences, subjects=subjects)
+        return Catalog(
+            tasks=tasks,
+            sequences=sequences,
+            subjects=subjects,
+            subjects_file="" if in_code else self.subsystems_file.name,
+        )
 
     def files(self) -> list[FileSpec]:
         return [
@@ -2046,6 +2185,35 @@ class QDOBackend(SwitchableStore):
         for study in args.get("capacitance_matrix_studies") or []:
             name = str((study or {}).get("class", "")).rsplit(":", 1)[-1]
             out.append("Q3D: " + _Q3D_KINDS.get(name, name or "capacitance"))
+        return out
+
+    def targets_used(self, folder: Path) -> list[dict]:
+        """The opt targets a queued study has switched on, as the queue
+        lists them: ``{"name", "kind", "modes", "design_var"}`` each, in
+        file order. Read from the file; a helper entry is built for what
+        it names, and one that does not build is left out (the study's
+        check says why)."""
+        from . import qdo_files as qf
+
+        try:
+            data = yaml.safe_load((Path(folder) / TARGETS).read_text("utf-8"))
+        except (OSError, yaml.YAMLError):
+            return []
+        out = []
+        for entry in qf.active_targets(_targets_of(data)):
+            try:
+                built = qf.entry_targets(entry)
+            except Exception:  # noqa: BLE001 -- a column, not a check
+                continue
+            out += [
+                {
+                    "name": str(entry.get("name") or ""),
+                    "kind": str(getattr(t, "target_param_type", "") or ""),
+                    "modes": [str(m) for m in getattr(t, "involved_modes", []) or []],
+                    "design_var": str(getattr(t, "design_var", "") or ""),
+                }
+                for t in built
+            ]
         return out
 
     def report_inputs(self, folder: Path) -> dict:

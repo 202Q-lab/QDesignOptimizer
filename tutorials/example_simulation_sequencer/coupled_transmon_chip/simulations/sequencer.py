@@ -59,16 +59,6 @@ class CoupledTransmonProject:
     root = ROOT
     design_variables_file = ROOT / "design_variables.json"
 
-    #: The subsystems. ``{n}`` in a template is filled in with each one's
-    #: value, so a template using it makes one study per subsystem:
-    #: ``ministudies/resonator_kappa.yaml`` -> ``Q1.resonator_kappa``,
-    #: ``Q2.resonator_kappa``. A template without placeholders named
-    #: ``Q1_<rest>.yaml`` is the study ``Q1.<rest>``.
-    subjects = {
-        "Q1": ("Qubit 1, resonator 1, charge line 1", "group 1", {"n": 1}),
-        "Q2": ("Qubit 2, resonator 2, charge line 2", "group 2", {"n": 2}),
-    }
-
     #: Ansys refuses a project path longer than this; queueing warns when
     #: a study's folder would get close.
     path_limit = 259

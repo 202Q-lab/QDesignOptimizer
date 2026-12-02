@@ -250,7 +250,10 @@ def render(
 
     Returns:
         ``{"png": <base64>, "caption": str, "components": [...],
-        "missing": [...], "bridges": int}``.
+        "missing": [...], "bridges": int}``, and ``"box"`` (not with
+        ``tight``): the plot area in the picture, ``[left, top, right,
+        bottom]`` as parts of its width and height, for a thumbnail
+        without the axes' labels.
     """
     import matplotlib
 
@@ -497,6 +500,7 @@ def render(
         fig.savefig(buffer, format="png", bbox_inches="tight", pad_inches=0.08)
     else:
         fig.savefig(buffer, format="png")
+    area = ax.get_position()  # as drawn: the aspect is applied by now
     plt.close(fig)
     caption = (
         f"{len(present)} component(s): {', '.join(present) or 'none'}; "
@@ -510,6 +514,13 @@ def render(
         "components": present,
         "missing": missing,
         "bridges": len(bridged),
+        **(
+            {}
+            if tight
+            else {
+                "box": [float(x) for x in (area.x0, 1 - area.y1, area.x1, 1 - area.y0)]
+            }
+        ),
     }
 
 

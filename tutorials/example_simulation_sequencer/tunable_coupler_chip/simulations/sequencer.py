@@ -56,12 +56,6 @@ class TunableCouplerProject:
     root = ROOT
     design_variables_file = ROOT / "design_variables.json"
 
-    #: One subsystem: the whole chip, since every study solves all five
-    #: modes together. ``chip_<rest>.yaml`` is the study ``chip.<rest>``.
-    subjects = {
-        "chip": ("Qubits 1 and 2, their resonators, the coupler", "five modes", {}),
-    }
-
     #: Ansys refuses a project path longer than this; queueing warns when
     #: a study's folder would get close.
     path_limit = 259

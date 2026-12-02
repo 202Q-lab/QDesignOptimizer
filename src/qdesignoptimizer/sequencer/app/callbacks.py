@@ -10,7 +10,7 @@ from dash import ALL, MATCH, Dash, Input, Output, State, ctx, dcc, html, no_upda
 from dash.exceptions import PreventUpdate
 
 from ..engine.job import numbers
-from . import form_layout, forms, layout, loop_forms
+from . import form_layout, forms, layout, loop_forms, subsystems
 from .queue_state import HOLD_MARK, Bridge, GuiError, entry_data
 
 #: The loop blocks drawn as rows (``loop_forms``), in the editor's order.
@@ -334,8 +334,10 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         Output("add-campaign", "options"),
         Output("browser-sequences", "children"),
         Output("browser-templates", "children"),
+        Output("browser-subjects", "children"),
         Output("title-sequences", "children"),
         Output("title-templates", "children"),
+        Output("title-subjects", "children"),
         Output("title-campaigns", "children"),
         Output("work-campaign", "options"),
         Output("new-project", "options"),
@@ -373,8 +375,10 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
             layout.campaign_options(snap),
             parts["sequences"],
             parts["templates"],
+            parts["subjects"],
             parts["title_sequences"],
             parts["title_templates"],
+            parts["title_subjects"],
             parts["title_campaigns"],
             parts["campaigns"],
             [
@@ -480,6 +484,7 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         Input("btn-open-report", "n_clicks"),
         Input({"type": "lrow", "index": ALL}, "n_clicks"),
         Input({"type": "loopentry", "index": ALL}, "n_clicks"),
+        Input("btn-open-subjects", "n_clicks"),
         State("new-project", "value"),
         *_EDIT_STATES,
         State("pending-select", "data"),
@@ -488,7 +493,7 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         prevent_initial_call=True,
     )
     def _select(*args):
-        project, *edits, pending, current, tab = args[15:]
+        project, *edits, pending, current, tab = args[16:]
         del pending  # asked again whenever the edits are still there
         if not _clicked():
             return no_update, no_update, no_update, no_update, no_update
@@ -502,9 +507,12 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
                 "btn-open-new-blank": "new-blank",
                 "btn-open-new-fromtpl": "new-from-template",
                 "btn-open-report": "report",
+                "btn-open-subjects": "subsystems",
             }.get(trig, "campaign")
             # The campaign picker: that campaign of the project worked on.
             key = f"{project or ''}::{args[8]}" if kind == "campaign" else ""
+            if kind == "subsystems":
+                key = project or ""
             target = {"kind": kind, "key": key}
         elif trig["type"] == "editmode":
             # Edit (nothing to lose) or Done editing (asks below if
@@ -519,7 +527,9 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
                     return no_update, None, _msg(str(exc), False), no_update, ""
                 return target, None, no_update, {"display": "none"}, ""
         elif trig["type"] == "brow":
-            target = {"kind": trig["kind"], "key": trig["index"]}
+            # Any one subsystem opens the project's list of them.
+            key = (project or "") if trig["kind"] == "subsystems" else trig["index"]
+            target = {"kind": trig["kind"], "key": key}
         else:
             kind = {
                 "qrow": "queue",
@@ -723,6 +733,9 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
                 }
             if kind == "template":
                 return layout.template_view(bridge.template_view(key)), None
+            if kind == "subsystems":
+                data = bridge.subsystems_view(key if multi else "")
+                return subsystems.view(data), {"subj": data["rows"]}
             if kind == "loop":
                 return layout.loop_view(bridge.loop_view(key)), None
             if kind == "loopentry":
@@ -1420,12 +1433,27 @@ _EDIT_STATES = (
     State({"type": "seqrow", "field": ALL, "index": ALL}, "value"),
     State({"type": "seqrow", "field": ALL, "index": ALL}, "data"),
     State({"type": "seqrow", "field": ALL, "index": ALL}, "id"),
+    State({"type": "subj", "field": ALL, "index": ALL}, "value"),
+    State({"type": "subj", "field": ALL, "index": ALL}, "id"),
     State("details-orig", "data"),
 )
 
 
 def _edited(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-    ff, ff_ids, fo, fo_ids, fields, field_ids, seq, seq_ids, rvalues, rdatas, rids, orig
+    ff,
+    ff_ids,
+    fo,
+    fo_ids,
+    fields,
+    field_ids,
+    seq,
+    seq_ids,
+    rvalues,
+    rdatas,
+    rids,
+    svalues,
+    sids,
+    orig,
 ) -> list[str]:
     """What in the editor has edits not saved yet ([] for none), from
     the values of ``_EDIT_STATES``."""
@@ -1439,6 +1467,9 @@ def _edited(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         )
         if now != orig["seq"]:
             dirty.append("the study sequence")
+    subj = (orig or {}).get("subj")
+    if subj is not None and subsystems.rows_from(svalues, sids) != subj:
+        dirty.append("the subsystems")
     return dirty
 
 
@@ -1518,6 +1549,45 @@ def register_preview_callbacks(app, bridge) -> None:
             ]
         )
 
+    # The queue's thumbnails. Two callbacks: the box opens at once, its
+    # pictures follow (seconds, when they are drawn again).
+    @app.callback(
+        Output("picture-box", "style"),
+        Output("picture-title", "children"),
+        Input({"type": "thumb", "index": ALL}, "n_clicks"),
+        prevent_initial_call=True,
+    )
+    def _picture_open(_clicks):
+        if not _clicked():
+            raise PreventUpdate
+        return {}, ctx.triggered_id["index"]
+
+    @app.callback(
+        Output("picture-view", "children"),
+        Input({"type": "thumb", "index": ALL}, "n_clicks"),
+        prevent_initial_call=True,
+    )
+    def _picture_show(_clicks):
+        if not _clicked():
+            raise PreventUpdate
+        try:
+            pictures = bridge.preview("queue", ctx.triggered_id["index"])
+        except GuiError as exc:
+            return html.Div(str(exc), className="qs-problems")
+        if not pictures:
+            return html.Div("this study runs no simulation", className="qs-small")
+        return _pictures(pictures)
+
+    @app.callback(
+        Output("picture-box", "style", allow_duplicate=True),
+        Output("picture-view", "children", allow_duplicate=True),
+        Input("picture-back", "n_clicks"),
+        Input("picture-close", "n_clicks"),
+        prevent_initial_call=True,
+    )
+    def _picture_close(_back, _close):
+        return {"display": "none"}, None
+
     @app.callback(
         Output("message", "data", allow_duplicate=True),
         Input("btn-code-continue", "n_clicks"),
@@ -1552,7 +1622,7 @@ def register_preview_callbacks(app, bridge) -> None:
             return rev, no_update
         return rev, html.Div(
             f"{code.get('note', 'The code changed')}. The pictures drawn "
-            "before are gone; press Pre-figures to draw them again.",
+            "before are gone; press Pre-render to draw them again.",
             className="qs-warning",
         )
 
@@ -1833,10 +1903,10 @@ def register_editor_callbacks(app, bridge) -> None:
         Output("message", "data", allow_duplicate=True),
         Output("selected", "data", allow_duplicate=True),
         Input("btn-make-study", "n_clicks"),
-        State("new-study-task", "data"),
         State("new-study-template", "value"),
+        State({"type": "newpick", "name": ALL}, "value"),
+        State({"type": "newpick", "name": ALL}, "id"),
         State("new-study-name", "value"),
-        State("new-study-campaign", "value"),
         State("new-study-where", "value"),
         State("new-study-mode", "data"),
         State("new-project", "value"),
@@ -1844,23 +1914,28 @@ def register_editor_callbacks(app, bridge) -> None:
         prevent_initial_call=True,
     )
     def _make_study(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-        n, task, template, name, campaign, where, mode, project, rev
+        n, template, picked, ids, name, where, mode, project, rev
     ):
         if not n:
             return no_update, no_update, no_update
-        if mode == "template" and not (task or template):
+        if mode == "template" and not template:
             return no_update, _msg("pick a study template first", False), no_update
-        if mode == "blank":
-            template = None
+        fields = {i["name"]: value or "" for i, value in zip(ids, picked)}
         try:
-            key = bridge.new_study(
-                task or template or "",
+            key, made = bridge.make_study(
+                "" if mode == "blank" else template or "",
+                {
+                    k.removeprefix("input:"): v
+                    for k, v in fields.items()
+                    if k.startswith("input:")
+                },
                 name or "",
-                campaign or "",
+                fields.get("campaign", ""),
                 (project or "") if not bridge.workspace.single else "",
             )
         except GuiError as exc:
             return no_update, _msg(str(exc), False), no_update
+        made = f" ({made})" if made else ""
         if where == "queue":
             try:
                 text = bridge.unpark(key)
@@ -1872,23 +1947,158 @@ def register_editor_callbacks(app, bridge) -> None:
                 )
             return (
                 (rev or 0) + 1,
-                _msg(text),
+                _msg(text + made),
                 {"kind": "queue", "key": _queued_key(text)},
             )
         return (
             (rev or 0) + 1,
-            _msg(f"made {key.rsplit('/', 1)[-1]} on hold: edit it, then queue it (▶)"),
+            _msg(
+                f"made {key.rsplit('/', 1)[-1]} on hold: edit it, then queue it (▶)"
+                + made
+            ),
             {"kind": "hold", "key": key, "edit": True},
+        )
+
+    @app.callback(
+        Output("new-study-inputs", "children"),
+        Output("new-study-name-row", "style"),
+        Input("new-study-template", "value"),
+        State("new-study-mode", "data"),
+    )
+    def _template_inputs(template, mode):
+        """What fills in the template picked (or open); a blank study's
+        name when there is none."""
+        name = {"display": "none"} if template or mode == "template" else {}
+        if not template or mode == "blank":
+            return subsystems.input_fields(None, mode == "template"), name
+        try:
+            choices = bridge.subsystem_choices(template)
+        except GuiError as exc:
+            return str(exc), name
+        return subsystems.input_fields(choices), name
+
+    @app.callback(
+        Output({"type": "newpick", "name": MATCH}, "options"),
+        Input({"type": "newpick", "name": MATCH}, "search_value"),
+        State({"type": "newpick", "name": MATCH}, "value"),
+        State({"type": "newpick-known", "name": MATCH}, "data"),
+        State({"type": "newpick", "name": MATCH}, "id"),
+        State("new-study-template", "value"),
+        prevent_initial_call=True,
+    )
+    def _write_pick(typed, value, known, pick, template):
+        """What is written becomes one more option, and stays one while it
+        is the field's value."""
+        if not known or not known["write"]:
+            raise PreventUpdate
+        options = list(known["options"])
+        for text in (value, typed):
+            try:
+                option = bridge.written_option(template or "", pick["name"], text)
+            except GuiError:
+                continue
+            if option and option["value"] not in {o["value"] for o in options}:
+                options.append(option)
+        return options
+
+    @app.callback(
+        Output("subj-misfits", "data"),
+        Input("subj-meta", "data"),
+    )
+    def _misfits(meta):
+        """What the design lacks for a template and subsystem: after the
+        list is drawn, since building the design takes a moment."""
+        if not meta:
+            raise PreventUpdate
+        try:
+            return bridge.subsystem_misfits(meta.get("project") or "")
+        except GuiError:
+            return {}
+
+    @app.callback(
+        Output({"type": "subjfits", "index": ALL}, "children"),
+        Input({"type": "subj", "field": ALL, "index": ALL}, "value"),
+        Input("subj-misfits", "data"),
+        State({"type": "subj", "field": ALL, "index": ALL}, "id"),
+        State("subj-meta", "data"),
+    )
+    def _subsystem_fits(values, misfits, ids, meta):
+        """The templates each subsystem fits, as it is typed."""
+        meta = meta or {}
+        return [
+            subsystems.fits_cell(
+                row,
+                meta.get("templates") or [],
+                misfits,
+                meta.get("before") or {},
+                bool(meta.get("editable")),
+            )
+            for row in subsystems.rows_from(values, ids)
+        ]
+
+    @app.callback(
+        Output("subj-rows", "children"),
+        Input("btn-subj-add", "n_clicks"),
+        Input({"type": "subjdel", "index": ALL}, "n_clicks"),
+        State({"type": "subj", "field": ALL, "index": ALL}, "value"),
+        State({"type": "subj", "field": ALL, "index": ALL}, "id"),
+        prevent_initial_call=True,
+    )
+    def _subsystem_rows(_add, _dels, values, ids):
+        """A subsystem added to the list, or taken out."""
+        if not _clicked():
+            raise PreventUpdate
+        rows = subsystems.rows_from(values, ids)
+        if ctx.triggered_id == "btn-subj-add":
+            rows.append({"name": "", "label": "", "values": ""})
+        else:
+            rows.pop(ctx.triggered_id["index"])
+        return subsystems.rows_table(rows, editable=True)
+
+    @app.callback(
+        Output("rev", "data", allow_duplicate=True),
+        Output("message", "data", allow_duplicate=True),
+        Output("subj-rows", "children", allow_duplicate=True),
+        Output("subj-meta", "data"),
+        Output("details-orig", "data", allow_duplicate=True),
+        Input("btn-subj-save", "n_clicks"),
+        State({"type": "subj", "field": ALL, "index": ALL}, "value"),
+        State({"type": "subj", "field": ALL, "index": ALL}, "id"),
+        State("subj-meta", "data"),
+        State("rev", "data"),
+        prevent_initial_call=True,
+    )
+    def _save_subsystems(n, values, ids, meta, rev):
+        if not n:
+            raise PreventUpdate
+        project = (meta or {}).get("project") or ""
+        try:
+            text = bridge.save_subsystems(
+                subsystems.rows_from(values, ids),
+                (meta or {}).get("before") or {},
+                project,
+            )
+            data = bridge.subsystems_view(project)
+        except GuiError as exc:
+            return no_update, _msg(str(exc), False), no_update, no_update, no_update
+        # Drawn again as saved: what it is compared with next time.
+        return (
+            (rev or 0) + 1,
+            _msg(text),
+            subsystems.rows_table(data["rows"], editable=True),
+            data,
+            {"subj": data["rows"]},
         )
 
     @app.callback(
         Output("details-title", "children"),
         Output("details-title", "style"),
         Input("selected", "data"),
+        State("snapshot", "data"),
     )
-    def _details_title(selected):
+    def _details_title(selected, snap):
         """What the editor pane's lower part shows, and viewed or edited."""
-        return layout.details_title(selected)
+        return layout.details_title(selected, snap)
 
     @app.callback(
         Output("sw-rows", "children"),

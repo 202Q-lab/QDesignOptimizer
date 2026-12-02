@@ -14,8 +14,9 @@ queue, the runner and the GUI without Ansys:
 
 | File | What it shows |
 | --- | --- |
-| `ministudies/frequency.yaml` | a MiniStudy and nothing else. `{subject}` makes it one study per resonator of the adapter's `subjects`: `R1.frequency`, `R2.frequency` |
-| `ministudies/linewidth.yaml` | a chained `ResonatorDecayIntoWaveguideStudy`; its `mode_freq_GHz` is `"=p['resonator_{subject}_freq'] / 1e9"`, read from `parameter_targets.py` when the study starts |
+| `ministudies/frequency.yaml` | a MiniStudy and nothing else. `{branch}` is filled in with the subsystem's name: `R1.frequency`, `R2.frequency` |
+| `subsystems.yaml` | the two resonators, `R1` and `R2`: template + subsystem = study |
+| `ministudies/linewidth.yaml` | a chained `ResonatorDecayIntoWaveguideStudy`; its `mode_freq_GHz` is `"=p['resonator_{branch}_freq'] / 1e9"`, read from `parameter_targets.py` when the study starts |
 | `opt_targets/resonators.yaml` | the project's opt targets, each with a `name` (unique in the project, over however many files) and a `tolerance` |
 | `study_sequences/tune_R1_kappa_loop.yaml` | a loop: R1's linewidth measured and its coupling stepped until kappa is within its target's tolerance (1%); converges in round 3 |
 | `study_sequences/tune_all.yaml` | a study sequence as a file: four chained studies, `defaults` for all of them, one entry with its own settings and notes, `on_failure`, `why_ordered` |
@@ -132,8 +133,11 @@ study sequence plus one more study takes about 15 s.
   make it in the project and campaign picked on the left, on hold or
   straight into the queue.
 - **New study**: + New study (next to the campaign picker) makes one
-  from a study template or a blank MiniStudy, in the campaign picked,
-  on hold (edit it, then ▶) or straight into the queue.
+  from a study template or a blank MiniStudy. The form asks for what
+  fills the template in by its key (here `branch`, one of the `inputs`
+  in the template's file; greyed out for a template that needs nothing),
+  the campaign (one of the project's, or write a new one), and whether it
+  goes on hold (edit it, then ▶) or straight into the queue.
 - **New study template**: its + New starts one as a study on hold (a
   copy of a template, or blank); edit it, then **Save as template** at
   the bottom of its page.
@@ -142,7 +146,7 @@ study sequence plus one more study takes about 15 s.
   **Validate** in the Study editor checks the same: that its files read,
   its objects build, the names it gives are in the design and its
   targets and values resolve.
-- **Pre-figures**: **Generate pre-figures** draws what each solver run
+- **Pre-renders**: **Pre-render** draws what each solver run
   of a study simulates (its components, with the airbridges the solve
   adds), the chip built with the design variables the study would
   fetch now (its campaign's or the project's, plus its own). The project

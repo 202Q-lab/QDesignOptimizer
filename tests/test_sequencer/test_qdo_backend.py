@@ -417,7 +417,7 @@ def test_skeleton_problems_are_reported(tiny):
     # A header is not a MiniStudy.
     _skeletons(qdo_project, ministudy="study: {name: res}\n" + _SKELETON)
     project.backend.catalog()
-    assert any("the MiniStudy alone" in p for p in project.backend.catalog_problems)
+    assert any("and its inputs" in p for p in project.backend.catalog_problems)
 
 
 _MORE_TARGETS = """
@@ -852,3 +852,42 @@ def test_every_single_target_qdo_helper_is_written_out_exactly():
             }
         )["prop_to"]
     )
+
+
+def test_the_queue_is_told_the_modes_and_design_variables_tuned(tiny):
+    from qdesignoptimizer.sequencer.app.queue_state import Bridge
+
+    _, project = tiny
+    job_id = project.add("X.freq", settings={"iterations": 3})
+    folder = project.queue.folder(job_id)
+    freq, nonlin = project.backend.targets_used(folder)
+    assert (freq["name"], freq["kind"]) == ("x_freq", "freq")
+    assert (freq["modes"], freq["design_var"]) == ([RES], LENGTH)
+    assert (nonlin["modes"], nonlin["design_var"]) == ([RES, RES], WIDTH)
+    # One switched off is not used; a helper entry says what it makes; one
+    # that does not build is left to the study's own check.
+    _edit_targets(project, job_id, lambda t: t[1].update(active=False))
+    assert project.backend.targets_used(folder) == [freq]
+    helper = "qdesignoptimizer.utils.optimization_targets:"
+    helper += "get_opt_target_res_freq_via_length"
+    _edit_targets(
+        project,
+        job_id,
+        lambda t: t.__setitem__(
+            slice(None),
+            [
+                {"name": "x_freq", "helper": helper, "args": {"resonator": RES}},
+                {"name": "bad", "helper": helper, "args": {"nope": 1}},
+            ],
+        ),
+    )
+    assert project.backend.targets_used(folder) == [freq]
+    # A sweep solves its points as they are: no target is used.
+    swept = project.add("X.freq", settings={"sweep": {LENGTH: ["4900um", "5000um"]}})
+    rows = {r["id"]: r for r in Bridge(project=project).snapshot()["rows"]}
+    assert rows[job_id]["targets"] == [freq] and rows[swept]["targets"] == []
+    assert rows[job_id]["swept"] == {}
+    assert rows[swept]["swept"] == {LENGTH: "4900um, 5000um"}
+    # The sweep and the iterations have their own places in the row.
+    assert rows[swept]["settings"] == "" and rows[job_id]["iterations"] == 3
+    assert project.backend.targets_used(project.queue.folder(swept))

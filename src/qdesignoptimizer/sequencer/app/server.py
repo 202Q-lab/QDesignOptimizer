@@ -35,7 +35,7 @@ from .callbacks import (
     register_preview_callbacks,
     register_template_callbacks,
 )
-from .queue_state import REPORT_URL, Bridge, read_connected
+from .queue_state import REPORT_URL, THUMBNAIL_URL, Bridge, read_connected
 
 #: The connected project folders, kept for the next start.
 CONNECTED_FILE = "connected.json"
@@ -100,6 +100,18 @@ def build_app(
         if path is None:
             flask.abort(404)
         return flask.send_file(path)
+
+    @app.server.route(f"{THUMBNAIL_URL}/<version>/<path:key>")
+    def _thumbnail(version: str, key: str):  # the queue's small pre-figures
+        del version  # in the address for the browser: a new one, a new picture
+        png = bridge.thumbnail(key)
+        if png is None:
+            flask.abort(404)
+        return flask.Response(
+            png,
+            mimetype="image/png",
+            headers={"Cache-Control": "private, max-age=86400"},
+        )
 
     return app
 

@@ -9,6 +9,7 @@ Ansys, an instrument or a store itself.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
@@ -48,6 +49,12 @@ class TaskSpec:
         family: Free word for grouping (``eigenmode``, ``capacitance``).
         summary: One line on what it answers / which code generates it.
         minutes: Rough wall time per iteration, None when unmeasured.
+        template: The template it is, when that one is filled in for a
+            subject (``kappa``): the GUI lists the template once and asks
+            for the subject. "" for a task that needs none picked.
+        blanks: What the template needs a subject to set (``n``).
+        inputs: The values some of them are limited to
+            (``{"n": (1, 2)}``); any, for one not in it.
     """
 
     key: str
@@ -56,6 +63,9 @@ class TaskSpec:
     family: str = ""
     summary: str = ""
     minutes: float | None = None
+    template: str = ""
+    blanks: tuple[str, ...] = ()
+    inputs: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -111,13 +121,49 @@ class SequenceSpec:
     loop: dict | None = None
 
 
+def number_in(key: str) -> int | None:
+    """The number of a subject, from its name: 1 for ``Q1``; None when the
+    name has none, or several (``coupler_1to2``)."""
+    found = re.findall(r"\d+", str(key))
+    return int(found[0]) if len(found) == 1 else None
+
+
+def values_for(blanks, inputs: dict, key: str, values: dict) -> dict:
+    """What a subject fills a template with: its own values and, for a
+    template whose one blank is none of them, its name or its number,
+    whichever the template's ``inputs`` list (``{"branch": ("R1", "R2")}``
+    or ``{"branch": (1, 2)}``)."""
+    out = dict(values)
+    if len(blanks) == 1 and blanks[0] not in {"subject", *out}:
+        for value in inputs.get(blanks[0], ()):
+            if str(value) in (key, str(values.get("n", key))):
+                out[blanks[0]] = value
+    return out
+
+
+def outside(inputs: dict, key: str, values: dict) -> str:
+    """Why a subject is not one of those a template is limited to (its
+    ``inputs``, ``{"n": (1, 2)}``); "" when it is."""
+    for name, allowed in inputs.items():
+        value = key if name == "subject" else values.get(name, "")
+        if str(value) not in map(str, allowed):
+            return f"{name} is {' or '.join(map(str, allowed))} in this template"
+    return ""
+
+
 @dataclass(frozen=True)
 class SubjectSpec:
-    """A thing tuned or characterised on its own (one ATS, one qubit)."""
+    """A thing tuned or characterised on its own (one ATS, one qubit).
+
+    Attributes:
+        key: Its name in task keys (``Q1`` of ``Q1.kappa``).
+        label: Human name.
+        values: What it fills a template's blanks in with (``n: 1``).
+    """
 
     key: str
     label: str
-    group: str = ""
+    values: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -145,6 +191,10 @@ class Catalog:
     tasks: list[TaskSpec] = field(default_factory=list)
     sequences: list[SequenceSpec] = field(default_factory=list)
     subjects: list[SubjectSpec] = field(default_factory=list)
+    #: The file the subjects are in, relative to the project, when the GUI
+    #: may edit it (the backend's ``save_subjects``); "" when they are in
+    #: the project's code.
+    subjects_file: str = ""
 
     def task(self, key: str) -> TaskSpec | None:
         """The task with this key, or None."""

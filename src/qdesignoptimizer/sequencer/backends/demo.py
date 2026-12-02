@@ -77,6 +77,9 @@ class DemoBackend(FakeBackend):
                     f"{r} {label}",
                     family=family,
                     minutes=SOLVE_SECONDS / 60,
+                    template=kind,
+                    blanks=("branch",),
+                    inputs={"branch": self.resonators},
                 )
                 for r in self.resonators
                 for kind, (label, family) in _STUDIES.items()
@@ -102,9 +105,7 @@ class DemoBackend(FakeBackend):
                 )
                 for r in self.resonators
             ],
-            subjects=[
-                SubjectSpec(r, f"Resonator {r}", "demo") for r in self.resonators
-            ],
+            subjects=[SubjectSpec(r, f"Resonator {r}") for r in self.resonators],
         )
 
     def settings_keys(self) -> set[str]:

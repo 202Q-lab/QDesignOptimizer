@@ -94,7 +94,23 @@ For a session that continues this work. Written 2026-12-01.
    study editor picks the study type, and a study being edited pauses the
    queue at it (`runner._next`); a MiniStudy's `modes` / a chained study's
    `mode` get a picker of the project's modes (backend hook
-   `field_choices`, QDO: read off the parameter targets). Not there: adding
+   `field_choices`, QDO: read off the parameter targets); the queue's
+   "design_var → opt_target" column names the design variables a study tunes
+   (with the target's modes and kind: backend hook `targets_used`) or
+   sweeps; its "Pre-render" column has each study's kept pre-figure as a
+   thumbnail (`Bridge.thumbnail`, faded when out of date; a click opens it
+   large), in place of the settings, which are tags on the study now.
+   Template + subsystem = study: the subsystems are in `subsystems.yaml`
+   (`Q1: what it is`; `{n}` is the number in the name; an adapter's
+   `subjects` still works, read only), listed and edited under Subsystems
+   (`app/subsystems.py`, backend hooks `save_subjects` and `misfits`);
+   templates are listed once. The new-study form (`layout._study_rows`,
+   also on a template's page) is one row per choice -- template, its
+   inputs by key (`inputs: {n: [1, 2]}` in its file limits them),
+   campaign, scheduling -- and what is written rather than picked is made
+   with the study (`Bridge.make_study`). Add to queue and the study
+   sequence editor still list the combined studies (`Q1.resonator_kappa`).
+   Not there: adding
    a new item to a file's list in Edit for next rounds (the study editor's
    Add).
 5. **Not yet seen by the person in the browser**: the review fixes of `89b17d4`.
