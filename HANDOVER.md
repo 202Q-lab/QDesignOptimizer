@@ -108,7 +108,15 @@ For a session that continues this work. Written 2026-12-01.
    also on a template's page) is one row per choice -- template, its
    inputs by key (`inputs: {n: [1, 2]}` in its file limits them),
    campaign, scheduling -- and what is written rather than picked is made
-   with the study (`Bridge.make_study`). Add to queue and the study
+   with the study (`Bridge.make_study`). A template's page shows what it
+   holds with its keys kept (backend hook `template_page`,
+   `backends/qdo_template_page.py`): its MiniStudy, its opt targets, and
+   the parameter targets and design variables those and its components
+   use, with the values per input. Edit unlocks the first two
+   (`app/template_edit.py`): a draft on the page until Save, which
+   (`backends/qdo_template_edit.py`) refuses what would leave a template
+   making no study and patches the files' text, comments kept
+   (`engine/yaml_edit.py`). Add to queue and the study
    sequence editor still list the combined studies (`Q1.resonator_kappa`).
    Not there: adding
    a new item to a file's list in Edit for next rounds (the study editor's

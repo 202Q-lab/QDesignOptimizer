@@ -174,6 +174,10 @@ args:
   `{branch}` is the subsystem's number; with `[Q1, Q2]`, its name. It is
   the same in the opt targets, so use one name for it in the project.
   Without `inputs`, use `{n}` or `{subject}`; any value can be written.
+- In the GUI, click the template to see all of it with `{branch}` in the
+  names: its MiniStudy, the opt targets its studies take, and the
+  parameter targets and design variables they use. **Edit** there changes
+  the MiniStudy, the `inputs` and the opt targets in their files.
 - A string starting with `=` is an expression of `p` (the parameter
   targets) and `v` (the design variables). In a MiniStudy it stays in
   the queued file and is evaluated when the study starts, with the

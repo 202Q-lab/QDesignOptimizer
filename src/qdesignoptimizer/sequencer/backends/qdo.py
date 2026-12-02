@@ -68,6 +68,7 @@ import json
 import logging
 import math
 import os
+import threading
 from dataclasses import replace
 from numbers import Real
 from pathlib import Path
@@ -259,6 +260,7 @@ class QDOBackend(SwitchableStore):
         self._templates: dict[str, Template] = {}
         self._targets: list[dict] = []
         self._template_stamp: tuple = ()
+        self._design_lock = threading.RLock()
         self._discovery_problems: list[str] = []
         self.catalog_problems: list[str] = []
         extra = getattr(project, "code_modules", ())
@@ -444,6 +446,58 @@ class QDOBackend(SwitchableStore):
         except TemplateError as exc:
             return str(exc)
         return f"the design has no {', '.join(missing)}" if missing else ""
+
+    def template_page(self, key: str) -> dict[str, Any] | None:
+        """What the template of study ``key`` holds, its keys kept
+        (``qdo_template_page``). Builds the design, as ``misfits``."""
+        from .qdo_template_page import template_page
+
+        names = self._design_components()
+        design = self._design_cache[1] if names is not None else None
+        return template_page(self, key, names, design)
+
+    def save_template_page(  # pylint: disable=too-many-arguments
+        self, key: str, part: str, edited: dict, *, keep: list[str]
+    ) -> tuple[str, str]:
+        """Write a part edited on a template's page (``template_page``'s
+        ``edit``) to the project's files (``qdo_template_edit``).
+
+        Args:
+            part: ``ministudy`` or ``targets``.
+            edited: The part as ``new``, as it ``was`` shown, its
+                ``version``, and for the targets the name each had
+                (``ids``) and the ``names`` of those shown.
+            keep: Studies that must still exist: the ones waiting to run.
+
+        Returns:
+            What was written ("" for no change), and the key of a study
+            the template makes now.
+
+        Raises:
+            TemplateError: When it cannot be saved; nothing is written.
+        """
+        from .qdo_template_edit import save_ministudy, save_targets
+
+        template = self.templates().get(key)
+        if template is None:
+            raise TemplateError(f"no study template {key!r}")
+        if part == "ministudy":
+            return save_ministudy(
+                self, template, edited["new"], edited["was"], edited["version"], keep
+            )
+        files = save_targets(
+            self,
+            template,
+            edited["new"]["targets"],
+            edited["ids"],
+            edited["names"],
+            edited["version"],
+        )
+        return ", ".join(files), key
+
+    def forget_templates(self) -> None:
+        """Read the templates anew: a file was written just now."""
+        self._template_stamp = ()
 
     def project_targets(self) -> list[dict]:
         """The project's opt-target entries (named, unique), as its
@@ -942,17 +996,18 @@ class QDOBackend(SwitchableStore):
         build = getattr(self.project, "design", None)
         if build is None:
             return None
-        stamp = self._design_stamp()
-        cached = getattr(self, "_design_cache", None)
-        if cached is not None and cached[0] == stamp:
-            return cached[2]
-        design = build()
-        names = {
-            str(name): set(getattr(component, "pins", {}) or {})
-            for name, component in design.components.items()
-        }
-        self._design_cache = (stamp, design, names)
-        return names
+        with self._design_lock:  # one build, whoever asks meanwhile
+            stamp = self._design_stamp()
+            cached = getattr(self, "_design_cache", None)
+            if cached is not None and cached[0] == stamp:
+                return cached[2]
+            design = build()
+            names = {
+                str(name): set(getattr(component, "pins", {}) or {})
+                for name, component in design.components.items()
+            }
+            self._design_cache = (stamp, design, names)
+            return names
 
     def _design_components(self) -> set[str] | None:
         """Every component name of the built design, or None when the

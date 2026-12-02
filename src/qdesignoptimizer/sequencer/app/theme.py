@@ -103,7 +103,6 @@ body { font-family: "Segoe UI", system-ui, sans-serif; margin: 0;
 .qs-warning { background: #fff8e1; border: 1px solid #ffb300;
               border-radius: 6px; padding: 8px; margin-bottom: 8px; }
 .qs-brow { padding: 2px 4px; border-radius: 4px; }
-.qs-light { background: #eceff1; color: #263238; }
 .qs-readme { font-size: 13px; }
 /* Narrower than this, the areas stack and the page scrolls. */
 @media (max-width: 1100px) {

@@ -13,7 +13,7 @@ from dash import dash_table, dcc, html
 from ..engine.backend import Words
 from ..engine.job import study_type
 from ..engine.report import FLOW_TEXT
-from . import form_layout, forms, loop_forms, subsystems, theme
+from . import form_layout, forms, loop_forms, subsystems, template_edit, theme
 
 #: The project picker's last entry: opens the connected folders.
 CONNECT = "__connect__"
@@ -1510,7 +1510,11 @@ def _mode_bar(data: dict, editing: bool) -> Any:
                     id={"type": "editmode", "index": "edit"},
                     className="qs-btn qs-btn-primary",
                     n_clicks=0,
-                    title="change its settings and files (it has not run yet)",
+                    title=(
+                        "change its MiniStudy and its opt targets"
+                        if data["kind"] == "template"
+                        else "change its settings and files (it has not run yet)"
+                    ),
                 ),
             ],
         )
@@ -2329,18 +2333,27 @@ def editor_message(text: str) -> Any:
     return html.Div(text, className="qs-muted")
 
 
-def template_view(data: dict) -> Any:
-    """A study template: what it is, and a button that makes a study
-    from it, on hold."""
+def template_view(data: dict, page: dict | None = None, drafts=None) -> Any:
+    """A study template: what it is, the form that makes a study from
+    it, and what it holds (``template_page``); being edited (``drafts``,
+    ``template_edit.drafts``), what it holds as forms, and its name."""
+    if drafts:
+        return html.Div(
+            [
+                _mode_bar({"kind": "template", "key": data["key"]}, True),
+                *_template_head(data),
+                _rename_bar(data["key"]),
+                template_page(page, drafts),
+            ]
+        )
     return html.Div(
         [
-            html.H3(data["label"], className="qs-h"),
-            html.Div(
-                f"{data.get('name') or data['key']}  --  "
-                f"{data.get('family') or 'study template'}",
-                className="qs-muted",
+            *(
+                [_mode_bar({"kind": "template", "key": data["key"]}, False)]
+                if data.get("editable")
+                else []
             ),
-            html.Pre(data.get("summary") or "", className="qs-pre qs-light"),
+            *_template_head(data),
             *_study_rows(
                 [{"label": data.get("name") or data["key"], "value": data["key"]}],
                 data["key"],
@@ -2348,27 +2361,216 @@ def template_view(data: dict) -> Any:
                 words=data.get("words") or {},
                 mode="template",
             ),
-            html.Div(
-                className="qs-bar",
+            *([] if data.get("editable") else [_rename_bar(data["key"])]),
+            # Filled once the page is drawn: it may build the design.
+            dcc.Store(id="tpl-key", data=data["key"]),
+            dcc.Loading(html.Div(id="tpl-page"), type="dot"),
+        ]
+    )
+
+
+def _template_head(data: dict) -> list:
+    about = (data.get("family") or "study template", data.get("summary"))
+    return [
+        html.H3(data["label"], className="qs-h"),
+        html.Div("  --  ".join(x for x in about if x), className="qs-muted"),
+    ]
+
+
+def _rename_bar(key: str) -> Any:
+    return html.Div(
+        className="qs-bar",
+        children=[
+            html.Label("rename to"),
+            dcc.Input(
+                id="tpl-rename-name",
+                value=key.rpartition(".")[2].rpartition("/")[2],
+                className="qs-input",
+                style={"width": "200px"},
+            ),
+            html.Button(
+                "Rename",
+                id="btn-tpl-rename",
+                className="qs-btn",
+                title="rename its file in ministudies/; studies "
+                "already made from it keep their own copy",
+            ),
+        ],
+    )
+
+
+def template_page(page: dict | None, drafts: dict | None = None) -> Any:
+    """What a template holds, as a study's tabs, the keys in it: its
+    MiniStudy, its opt targets and the values they use. ``drafts``: the
+    first two as forms (``template_edit``)."""
+    if not page:
+        return html.Div()
+    panes = template_panes(page, drafts)
+    return html.Div(
+        [
+            _template_pane("problem", panes),
+            dcc.Tabs(
+                id="file-tabs",
+                value="MiniStudy",
+                className="qs-tabs",
                 children=[
-                    html.Label("rename to"),
-                    dcc.Input(
-                        id="tpl-rename-name",
-                        value=data["key"].rpartition(".")[2].rpartition("/")[2],
-                        className="qs-input",
-                        style={"width": "200px"},
-                    ),
-                    html.Button(
-                        "Rename",
-                        id="btn-tpl-rename",
-                        className="qs-btn",
-                        title="rename its file in ministudies/; studies "
-                        "already made from it keep their own copy",
-                    ),
+                    dcc.Tab(
+                        label=label,
+                        value=label,
+                        children=[
+                            _template_pane(f"{label} about", panes),
+                            _template_pane(label, panes),
+                        ],
+                    )
+                    for label in panes
+                    if label != "problem" and not label.endswith(" about")
                 ],
             ),
         ]
     )
+
+
+def _template_pane(name: str, panes: dict) -> Any:
+    """One pane, redrawn on its own when another's part is saved."""
+    return html.Div(id={"type": "file-pane", "name": name}, children=panes[name])
+
+
+def template_panes(page: dict, drafts: dict | None = None) -> dict[str, list]:
+    """What each pane of ``template_page`` shows, by its name."""
+    targets = page["targets"]["targets"]
+    off = [
+        html.Div([html.B(name), f": {why}"], className="qs-muted qs-small")
+        for name, why in page.get("notes") or []
+    ]
+    values = (
+        ""
+        if not drafts
+        else " To read: a template has no values of its own, only "
+        "names, and those are in the MiniStudy and the opt targets."
+    )
+    return {
+        "problem": (
+            [
+                html.Div(
+                    f"No study can be made of it now: {page['problem']}",
+                    className="qs-problems",
+                )
+            ]
+            if page.get("problem")
+            else []
+        ),
+        "MiniStudy about": [
+            _about(
+                "What is simulated. Each {key} is filled in when a study is "
+                "made; what the template's file leaves out is at its default."
+            )
+        ],
+        "MiniStudy": (
+            template_edit.form("MiniStudy", drafts["MiniStudy"])
+            if drafts
+            else [form_layout.template_form("MiniStudy", page["ministudy"])]
+        ),
+        "Opt targets about": [
+            _about(
+                (
+                    "The project's opt targets (opt_targets/) its studies take: "
+                    "those of the MiniStudy's modes."
+                    if targets
+                    else "Its studies take none of the project's opt targets."
+                )
+                + (
+                    " They are shared: a change here is for every template that "
+                    "takes them."
+                    if drafts
+                    else ""
+                )
+            ),
+            *off,
+        ],
+        "Opt targets": (
+            template_edit.form("Opt targets", drafts["Opt targets"])
+            if drafts
+            else (
+                [form_layout.template_form("Opt targets", page["targets"])]
+                if targets
+                else []
+            )
+        ),
+        "Parameter targets about": [],
+        "Parameter targets": _values_table(
+            page["parameters"],
+            page["studies"],
+            "The parameter targets its studies use, with the project's "
+            f"values now; a study reads them when it starts.{values}",
+        ),
+        "Design variables about": [],
+        "Design variables": _values_table(
+            page["variables"],
+            page["studies"],
+            "The design variables its studies tune and its components are "
+            "drawn with, with the project's values now; a study reads them "
+            f"(a campaign's study that campaign's) when it starts.{values}",
+        ),
+    }
+
+
+def _about(text: str) -> Any:
+    return html.Div(text, className="qs-muted", style={"margin": "6px 0"})
+
+
+def _values_table(rows: list[dict], studies: list[dict], about: str) -> list:
+    """Values by the name a template has for them, one column for each of
+    its studies."""
+    if not rows:
+        return [_about("None.")]
+
+    def column(study):
+        given = ", ".join(f"{k} = {v}" for k, v in study["inputs"].items())
+        return html.Th(given or "value", title=study["study"])
+
+    def value(name, held):
+        return html.Td(
+            "not set" if held is None else str(forms.show(held)),
+            title=name,
+            className="qs-muted" if held is None else None,
+            style={"whiteSpace": "nowrap"},
+        )
+
+    return [
+        _about(about),
+        html.Div(
+            className="qs-scroll",
+            children=html.Table(
+                className="qs-table qs-small",
+                children=[
+                    html.Thead(
+                        html.Tr(
+                            [
+                                html.Th("name"),
+                                *map(column, studies),
+                                html.Th("used for"),
+                            ]
+                        )
+                    ),
+                    html.Tbody(
+                        [
+                            html.Tr(
+                                [
+                                    html.Td(
+                                        row["name"],
+                                        style={"overflowWrap": "anywhere"},
+                                    ),
+                                    *map(value, row["names"], row["values"]),
+                                    html.Td(row["use"], className="qs-muted"),
+                                ]
+                            )
+                            for row in rows
+                        ]
+                    ),
+                ],
+            ),
+        ),
+    ]
 
 
 def _study_rows(

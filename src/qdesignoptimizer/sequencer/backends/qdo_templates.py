@@ -566,22 +566,26 @@ def has_expressions(value: Any) -> bool:
     return isinstance(value, str) and value.startswith("=")
 
 
-def put_back(data: Any, template: Any) -> Any:
+def put_back(data: Any, template: Any, keys: bool = False) -> Any:
     """``data`` (a study as written from its rebuilt object) with the
     template's ``=`` expressions where the template had them: the queued
-    file keeps them, to be filled in at start."""
-    if isinstance(template, str) and template.startswith("="):
+    file keeps them, to be filled in at start. With ``keys`` its
+    ``{placeholders}`` too."""
+    if isinstance(template, str) and (
+        template.startswith("=") or (keys and placeholders_in(template))
+    ):
         return template
     if isinstance(data, dict) and isinstance(template, dict):
         return {
-            k: put_back(x, template[k]) if k in template else x for k, x in data.items()
+            k: put_back(x, template[k], keys) if k in template else x
+            for k, x in data.items()
         }
     if (
         isinstance(data, list)
         and isinstance(template, list)
         and len(data) == len(template)
     ):
-        return [put_back(x, t) for x, t in zip(data, template)]
+        return [put_back(x, t, keys) for x, t in zip(data, template)]
     return data
 
 

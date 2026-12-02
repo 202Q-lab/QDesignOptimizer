@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -340,6 +341,31 @@ def _parent(data: Any, path: tuple):
     return get(data, path[:-1]), path[-1]
 
 
+#: A word with a template's key in it, outside quotes.
+_QUOTED_OR_KEYED = re.compile(
+    r"""('(?:[^']|'')*'|"(?:[^"\\]|\\.)*")|([\w.+/-]*(?:\{[A-Za-z_]\w*\}[\w.+/-]*)+)"""
+)
+
+
+def parse_keyed(raw: Any, original: Any, label: str = "value") -> Any:
+    """``parse`` for a template's value: ``{branch}`` may be in it, without
+    quotes in a list, and in place of a number (an ``=`` expression too).
+
+    Raises:
+        FormError: If it cannot be that type.
+    """
+    if isinstance(original, (bool, str)) or not isinstance(raw, str):
+        return parse(raw, original, label)
+    text = raw.strip()
+    if not isinstance(original, (list, tuple, dict)):
+        word = _QUOTED_OR_KEYED.fullmatch(text)
+        if text.startswith("=") or (word and word[2]):
+            return text
+    return parse(
+        _QUOTED_OR_KEYED.sub(lambda m: m[1] or f"'{m[2]}'", text), original, label
+    )
+
+
 def parse(raw: Any, original: Any, label: str = "value") -> Any:
     """An input's content as the type the value had.
 
@@ -384,12 +410,13 @@ def _yaml(text: str, label: str) -> Any:
         raise FormError(f"{label}: {text!r} does not read: {exc}") from exc
 
 
-def apply(data: Any, edits: dict) -> Any:
+def apply(data: Any, edits: dict, keyed: bool = False) -> Any:
     """``data`` with every edit written in (a copy).
 
     Args:
         data: The file's data.
         edits: ``{key(path): what the input holds}``.
+        keyed: Whether it is a template's (``parse_keyed``).
 
     Raises:
         FormError: For a value that cannot go in, or a path that is no
@@ -405,7 +432,8 @@ def apply(data: Any, edits: dict) -> Any:
             raise FormError(
                 f"{'.'.join(map(str, path))} is no longer in the file"
             ) from exc
-        parent[last] = parse(raw, original, str(path[-1]))
+        read = parse_keyed if keyed else parse
+        parent[last] = read(raw, original, str(path[-1]))
     return out
 
 

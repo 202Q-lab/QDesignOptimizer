@@ -10,7 +10,7 @@ from dash import ALL, MATCH, Dash, Input, Output, State, ctx, dcc, html, no_upda
 from dash.exceptions import PreventUpdate
 
 from ..engine.job import numbers
-from . import form_layout, forms, layout, loop_forms, subsystems
+from . import form_layout, forms, layout, loop_forms, subsystems, template_edit
 from .queue_state import HOLD_MARK, Bridge, GuiError, entry_data
 
 #: The loop blocks drawn as rows (``loop_forms``), in the editor's order.
@@ -520,6 +520,8 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
             if not current:
                 return no_update, no_update, no_update, no_update, no_update
             target = {**current, "edit": trig["index"] == "edit"}
+            if target["edit"] and current["kind"] == "template":
+                return target, None, no_update, {"display": "none"}, ""
             if target["edit"]:
                 try:  # the lease: refused while someone else edits it
                     bridge.begin_edit(current["kind"], current["key"], tab or "")
@@ -732,7 +734,15 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
                     "seq": layout.sequence_fields(view)
                 }
             if kind == "template":
-                return layout.template_view(bridge.template_view(key)), None
+                view = bridge.template_view(key)
+                page = bridge.template_page(key) if selected.get("edit") else None
+                if not page:
+                    return layout.template_view(view), None
+                kept = template_edit.drafts(page)
+                return layout.template_view(view, page, kept), {
+                    "tpl": kept,
+                    "forms": template_edit.all_values(kept),
+                }
             if kind == "subsystems":
                 data = bridge.subsystems_view(key if multi else "")
                 return subsystems.view(data), {"subj": data["rows"]}
@@ -1016,6 +1026,7 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         Output("message", "data", allow_duplicate=True),
         Output("details-orig", "data", allow_duplicate=True),
         Output({"type": "file-pane", "name": ALL}, "children"),
+        Output("selected", "data", allow_duplicate=True),
         Input({"type": "file-save", "name": ALL}, "n_clicks"),
         Input({"type": "fop", "file": ALL, "path": ALL, "op": ALL}, "n_clicks"),
         Input({"type": "fadd", "file": ALL, "path": ALL}, "n_clicks"),
@@ -1067,15 +1078,33 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         if (
             not _clicked()
             or not selected
-            or selected.get("kind") not in ("queue", "hold")
+            or selected.get("kind") not in ("queue", "hold", "template")
         ):
-            return no_update, no_update, no_update, panes
+            return no_update, no_update, no_update, panes, no_update
         trig = ctx.triggered_id
         name = trig.get("name") or trig.get("file")
         key = selected["key"]
         edits = {
             i["path"]: v for i, v in zip(ff_ids or [], ff or []) if i["file"] == name
         }
+        if selected["kind"] == "template":
+            return _template_file(
+                trig,
+                name,
+                edits,
+                next(
+                    (
+                        v
+                        for i, v in zip(add_ids or [], add_choice or [])
+                        if (i["file"], i["path"]) == (name, trig.get("path"))
+                    ),
+                    "",
+                ),
+                form_layout.current_values(ff, ff_ids, [], []),
+                selected,
+                orig or {},
+                rev,
+            )
         rows: dict = {}
         for i, v in zip(fo_ids or [], fo or []):
             if i["file"] == name:
@@ -1136,7 +1165,7 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
                 )
             spec = bridge.file_spec(key, name)
         except GuiError as exc:
-            return no_update, _msg(str(exc), False), no_update, panes
+            return no_update, _msg(str(exc), False), no_update, panes, no_update
         panes = [
             (
                 # the study picked stays picked
@@ -1161,6 +1190,62 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
             _msg(text, "cannot run" not in text),
             orig,
             panes,
+            no_update,
+        )
+
+    def _template_file(trig, name, edits, choice, now, selected, orig, rev):
+        """``_file`` on a template's page: an item added, removed or
+        switched stays on the page; Save writes the pane's part and redraws
+        what depends on it, but no other pane with edits of its own."""
+        names = [out["id"]["name"] for out in ctx.outputs_list[3]]
+        panes = [no_update] * len(names)
+        key, kept = selected["key"], dict(orig.get("tpl") or {})
+        try:
+            if trig["type"] != "file-save":
+                kept[name] = template_edit.change(
+                    bridge, key, kept[name], trig, choice or "", edits
+                )
+                orig = {
+                    **orig,
+                    "tpl": kept,
+                    "forms": {
+                        **(orig.get("forms") or {}),
+                        **template_edit.values(name, kept[name]),
+                    },
+                }
+                drawn = template_edit.form(name, kept[name])
+                panes = [drawn if n == name else no_update for n in names]
+                return no_update, _msg("not saved yet"), orig, panes, no_update
+            files, made = template_edit.save(bridge, key, kept[name], edits)
+            page = bridge.template_page(made)
+        except GuiError as exc:
+            return no_update, _msg(str(exc), False), no_update, panes, no_update
+        text = _msg(f"saved {files}" if files else f"{name}: nothing to save")
+        fresh = template_edit.drafts(page)
+        before = orig.get("forms") or {}
+        for other, draft in kept.items():
+            mine = {k: v for k, v in now.items() if k.startswith(f"{other}|")}
+            edited = draft["draft"] != draft["was"] or any(
+                before.get(k) != v for k, v in mine.items()
+            )
+            if other != name and edited:
+                fresh[other] = draft
+        drawn = layout.template_panes(page, fresh)
+        panes = [
+            no_update if fresh.get(n) is kept.get(n, ()) else drawn[n] for n in names
+        ]
+        shown = template_edit.all_values(fresh)
+        for other, draft in fresh.items():
+            if draft is kept[other]:
+                shown.update(
+                    {k: v for k, v in before.items() if k.startswith(f"{other}|")}
+                )
+        return (
+            (rev or 0) + 1,
+            text,
+            {**orig, "tpl": fresh, "forms": shown},
+            panes,
+            {**selected, "key": made} if made != key else no_update,
         )
 
     def _requeue_one(name, rev, exact=False):
@@ -1470,6 +1555,7 @@ def _edited(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     subj = (orig or {}).get("subj")
     if subj is not None and subsystems.rows_from(svalues, sids) != subj:
         dirty.append("the subsystems")
+    dirty += [x for x in template_edit.unsaved(orig) if x not in dirty]
     return dirty
 
 
@@ -1685,11 +1771,16 @@ def register_preview_callbacks(app, bridge) -> None:
         State("tpl-rename-name", "value"),
         State("selected", "data"),
         State("rev", "data"),
+        *_EDIT_STATES,
         prevent_initial_call=True,
     )
-    def _rename_template(n, name, selected, rev):
+    def _rename_template(n, name, selected, rev, *edits):
         if not n or not selected or selected.get("kind") != "template":
             return no_update, no_update, no_update
+        dirty = _edited(*edits)
+        if dirty:  # the page is drawn anew under its new name
+            text = f"unsaved edits in {', '.join(dirty)}: save them before renaming"
+            return no_update, _msg(text, False), no_update
         try:
             key = bridge.rename_template(selected["key"], name or "")
         except GuiError as exc:
@@ -1697,7 +1788,7 @@ def register_preview_callbacks(app, bridge) -> None:
         return (
             (rev or 0) + 1,
             _msg(f"renamed {selected['key']} to {key}"),
-            {"kind": "template", "key": key},
+            {**selected, "key": key},
         )
 
     @app.callback(
@@ -1976,6 +2067,17 @@ def register_editor_callbacks(app, bridge) -> None:
         except GuiError as exc:
             return str(exc), name
         return subsystems.input_fields(choices), name
+
+    @app.callback(Output("tpl-page", "children"), Input("tpl-key", "data"))
+    def _template_page(key):
+        """What the open template holds: after its page is drawn, since
+        building the design takes a moment."""
+        if not key:
+            raise PreventUpdate
+        try:
+            return layout.template_page(bridge.template_page(key))
+        except GuiError as exc:
+            return layout.editor_message(str(exc))
 
     @app.callback(
         Output({"type": "newpick", "name": MATCH}, "options"),

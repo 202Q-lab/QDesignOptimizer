@@ -132,6 +132,12 @@ def entry_form(name: str, data: Any) -> Any:
     return _section(forms.build(data, name), name, True, ids=ENTRY_IDS)
 
 
+def template_form(label: str, data: Any) -> Any:
+    """A template's data, its keys in it, to read (ids of its own: nothing
+    here is a study's field)."""
+    return _section(forms.build(data, label), label, False, ids=("tplf", "tplop"))
+
+
 def form_values(spec: dict, editable: bool = True) -> dict:
     """Every input's value exactly as ``file_form`` draws it, keyed
     ``<file>|<id part>`` (what "unsaved" is measured against)."""
@@ -320,6 +326,18 @@ def _picker(name: str, path: str, choice: dict) -> Any:
     modes): pick one to add to its list, or to set it; the field stays
     typed, for a name the project does not list."""
     multi = bool(choice.get("multi"))
+    if choice.get("what") == "component":
+        return html.Div(
+            dcc.Dropdown(
+                id={"type": "ffpick", "file": name, "path": path},
+                options=choice.get("options") or [],
+                value=None,
+                placeholder="add a component ...",
+                clearable=False,
+            ),
+            title="the design's components: picked, one is added to the list",
+            style={"width": "180px", "flex": "none"},
+        )
     return html.Div(
         dcc.Dropdown(
             id={"type": "ffpick", "file": name, "path": path},
@@ -334,7 +352,7 @@ def _picker(name: str, path: str, choice: dict) -> Any:
             + ("picked, one is added to the list" if multi else "picked, it is set")
             + "; a mode the project does not list (a spare) can be typed"
         ),
-        style={"minWidth": "230px"},
+        style={"width": "180px", "flex": "none"},
     )
 
 

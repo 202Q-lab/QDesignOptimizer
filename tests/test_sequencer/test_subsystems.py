@@ -3,10 +3,13 @@ them, and the one picked when a study is made from a template."""
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from qdesignoptimizer.sequencer.app import layout, subsystems
 from qdesignoptimizer.sequencer.app.queue_state import Bridge, GuiError
+from qdesignoptimizer.sequencer.backends import qdo_files as qf
 from qdesignoptimizer.sequencer.backends.qdo import QDOBackend
 from qdesignoptimizer.sequencer.backends.qdo_templates import (
     dump_subsystems,
@@ -340,6 +343,130 @@ def test_the_templates_page_is_the_templates(bridge):
         assert "new-study-inputs" in str(form)
     title, _ = layout.details_title({"kind": "template", "key": "R2.res"}, snap)
     assert "template res" in str(title)
+
+
+def _page(tiny, key="R1.res"):
+    page = tiny.backend.template_page(key)
+    rows = {
+        kind: {r["name"]: r for r in page[kind]} for kind in ("parameters", "variables")
+    }
+    return page, rows["parameters"], rows["variables"]
+
+
+def _targets_of_n(qdo):
+    """A resonator's target by QDO's helper and one written out, for {n},
+    of a study with a port, so with a linewidth."""
+    (qdo.root / "ministudies" / "res.yaml").write_text(
+        _RES.replace("port_list: []", 'port_list: [["res_{n}", start, 50]]')
+    )
+    (qdo.root / "opt_targets" / "resonators.yaml").write_text(
+        """
+targets:
+- name: "R{n}_freq"
+  helper: qdesignoptimizer.utils.optimization_targets:get_opt_target_res_freq_via_length
+  args: {resonator: "resonator_{n}"}
+- name: "R{n}_kappa"
+  target_param_type: kappa
+  simulation: eigenmode
+  involved_modes: ["resonator_{n}"]
+  design_var: "design_var_gap_{n}"
+  design_var_constraint: {larger_than: 1um, smaller_than: 9um}
+  prop_to: "v['design_var_gap_{n}'] * p['resonator_{n}_freq']"
+  independent_target: true
+""",
+        "utf-8",
+    )
+    qdo.design_variables_file.write_text(
+        json.dumps(
+            {
+                "design_var_length_resonator_1": "4mm",
+                "design_var_length_resonator_2": "5mm",
+                "design_var_width_1": "10um",
+                "design_var_width_2": "20um",
+                "design_var_bond": "1um",
+            }
+        )
+    )
+    qdo.parameter_targets = lambda: {
+        "resonator_1_freq": 5e9,
+        "resonator_2_freq": 6e9,
+        "resonator_1_kappa": 1e6,
+    }
+    design = qdo.design()
+    for n in (1, 2):
+        design.components[f"res_{n}"].options = {
+            "pad": {"width": f"design_var_width_{n}"},
+            "gap": "2 * design_var_bond",
+        }
+    qdo.design = lambda: design
+
+
+def test_a_templates_page_has_the_study_with_its_keys(tiny, qdo):
+    _targets_of_n(qdo)
+    page, parameters, variables = _page(tiny)
+    assert page["problem"] == ""
+    args = page["ministudy"]["args"]
+    assert args["qiskit_component_names"] == ["res_{n}"]
+    assert args["modes"] == ["resonator_{n}"] and args["delta_f"] == 0.1
+    assert "nbr_passes" in args  # not in the file: at its default
+    freq, kappa = page["targets"]["targets"]
+    # The helper's target is written out, in keys too.
+    assert freq["name"] == "R{n}_freq" and kappa["name"] == "R{n}_kappa"
+    assert freq["design_var"] == "design_var_length_resonator_{n}"
+    # R3 is in the list only, not in the design.
+    assert [s["inputs"] for s in page["studies"]] == [{"n": 1}, {"n": 2}]
+    assert parameters["resonator_{n}_freq"]["values"] == [5e9, 6e9]
+    length = variables["design_var_length_resonator_{n}"]
+    assert length["values"] == ["4mm", "5mm"] and length["use"] == "tuned by R{n}_freq"
+    # By the components' options: one per resonator, and one they share.
+    assert variables["design_var_width_{n}"]["values"] == ["10um", "20um"]
+    assert variables["design_var_width_{n}"]["use"] == "shapes res_{n}"
+    assert variables["design_var_bond"]["names"] == ["design_var_bond"] * 2
+
+
+def test_a_templates_page_says_what_a_study_cannot_use(tiny, qdo):
+    _targets_of_n(qdo)
+    page, parameters, variables = _page(tiny)
+    # resonator_2 has no kappa to aim at; R1's study has the target on.
+    assert qf.is_active(page["targets"]["targets"][1])
+    assert parameters["resonator_{n}_kappa"]["values"] == [1e6, None]
+    assert variables["design_var_gap_{n}"]["values"] == [None, None]
+    ((name, why),) = page["notes"]
+    assert name == "R{n}_kappa" and why.endswith("(in R2.res)")
+    assert "no value in the parameter targets" in why
+
+
+def test_a_template_that_makes_no_study_still_shows_its_file(bridge, tiny, qdo):
+    _targets_of_n(qdo)
+    path = qdo.root / "ministudies" / "res.yaml"
+    path.write_text(_RES + "  no_such_setting: 1\n", "utf-8")
+    page, _, _ = _page(tiny)
+    assert "no_such_setting" in page["problem"]
+    assert page["ministudy"]["args"]["modes"] == ["resonator_{n}"]
+    assert page["targets"]["targets"] == []
+    text = str(layout.template_page(bridge.template_page("R1.res")))
+    assert "No study can be made of it now" in text
+
+
+def test_a_template_without_keys_is_shown_as_its_one_study(tiny, qdo):
+    _targets_of_n(qdo)
+    (qdo.root / "ministudies" / "R1_full.yaml").write_text(
+        _RES.replace("{n}", "1"), "utf-8"
+    )
+    page, parameters, _ = _page(tiny, "R1.full")
+    assert [s["inputs"] for s in page["studies"]] == [{}]
+    assert page["targets"]["targets"][0]["name"] == "R1_freq"
+    assert parameters["resonator_1_freq"]["values"] == [5e9]
+
+
+def test_the_templates_page_draws_what_it_holds(bridge, qdo):
+    _targets_of_n(qdo)
+    text = str(layout.template_page(bridge.template_page("R1.res")))
+    for shown in ("res_{n}", "R{n}_freq", "n = 1", "design_var_width_{n}", "not set"):
+        assert shown in text
+    # To read: nothing on it is taken for a study's field.
+    assert "'type': 'ff'" not in text and "'type': 'fop'" not in text
+    assert bridge.template_page("Z.nothing") is None
 
 
 def test_the_list_is_saved_and_its_studies_are_there_at_once(bridge, tiny):

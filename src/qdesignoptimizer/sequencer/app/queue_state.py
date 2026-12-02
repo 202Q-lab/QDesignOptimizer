@@ -1945,7 +1945,48 @@ class Bridge:
             ),
             "campaigns": _campaign_keys(project),
             "words": {"subject": project.words.subject},
+            "editable": hasattr(project.backend, "save_template_page"),
         }
+
+    def template_page(self, key: str) -> dict[str, Any] | None:
+        """What a study template holds, its keys kept (the backend's
+        ``template_page``); None for a backend that does not say."""
+        try:
+            project, local = self.workspace.locate_task(key)
+        except QueueError as exc:
+            raise GuiError(str(exc)) from exc
+        hook = getattr(project.backend, "template_page", None)
+        if hook is None:
+            return None
+        try:
+            return hook(local)
+        except Exception as exc:  # noqa: BLE001 -- shown on the page
+            raise GuiError(f"the template does not read: {exc}") from exc
+
+    def template_item(self, key: str, name: str, choice: str) -> dict:
+        """A new, blank item (``backend.make_item``) for a template's form."""
+        if not choice:
+            raise GuiError("pick what to add first")
+        project, _ = self.workspace.locate_task(key)
+        try:
+            return project.backend.make_item(name, choice)
+        except Exception as exc:  # noqa: BLE001 -- shown to the user
+            raise GuiError(f"not added: {exc}") from exc
+
+    def save_template_page(self, key: str, part: str, edited: dict) -> tuple[str, str]:
+        """Write a part edited on a template's page to the project's files
+        (the backend's ``save_template_page``). Returns what was written
+        and the key of a study the template makes now."""
+        try:
+            project, local = self.workspace.locate_task(key)
+            files, made = project.backend.save_template_page(
+                local, part, edited, keep=_waiting(project)
+            )
+        except Exception as exc:  # noqa: BLE001 -- shown to the user
+            raise GuiError(f"not saved: {exc}") from exc
+        self._forget()
+        name = self.workspace.name_of(project)
+        return files, key if made == local else self.workspace.key(name, made)
 
     # -- subsystems: template + subsystem = study ------------------------
 
@@ -2221,8 +2262,6 @@ class Bridge:
     def save_subsystems(self, rows: list[dict], before: dict, project: str = "") -> str:
         """Write the project's subsystems from the editor's rows. Refused
         while studies that would no longer be known wait to run."""
-        from ..engine import loop as lp
-
         target = self._project_for(project)
         found: dict[str, dict] = {}
         for row in rows:
@@ -2239,22 +2278,11 @@ class Bridge:
             except ValueError as exc:
                 raise GuiError(str(exc)) from exc
             found[key] = {"label": label or key, "values": values}
-        waiting = set()
-        for queue in (target.queue, target.hold):
-            for job_id in queue.ids():
-                try:
-                    waiting.add(load_job(queue.folder(job_id), target.words).task)
-                except (JobError, OSError):
-                    continue  # its own row says what is wrong with it
-        for state in lp.all_loops(target):
-            if state.get("status") not in lp.ENDED:
-                entries = (state.get("spec") or {}).get("entries") or []
-                waiting.update(e.get("task") or "" for e in entries)
         hook = getattr(target.backend, "save_subjects", None)
         if hook is None:
             raise GuiError("this project's subsystems are in its code: edit them there")
         try:
-            name = hook(found, before, sorted(waiting))
+            name = hook(found, before, _waiting(target))
         except Exception as exc:  # noqa: BLE001 -- shown to the user
             raise GuiError(str(exc)) from exc
         self._forget()
@@ -3110,6 +3138,25 @@ def _relative(project, path) -> str:
         return Path(path).resolve().relative_to(project.root.resolve()).as_posix()
     except ValueError:
         return str(path)
+
+
+def _waiting(project) -> list[str]:
+    """The studies (``R1.frequency``) waiting to run: queued, on hold, or
+    of a loop that has not ended."""
+    from ..engine import loop as lp
+
+    waiting = set()
+    for queue in (project.queue, project.hold):
+        for job_id in queue.ids():
+            try:
+                waiting.add(load_job(queue.folder(job_id), project.words).task)
+            except (JobError, OSError):
+                continue  # its own row says what is wrong with it
+    for state in lp.all_loops(project):
+        if state.get("status") not in lp.ENDED:
+            entries = (state.get("spec") or {}).get("entries") or []
+            waiting.update(e.get("task") or "" for e in entries)
+    return sorted(waiting)
 
 
 def _named(catalog, spec) -> str:

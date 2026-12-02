@@ -178,6 +178,8 @@ def test_the_template_view_and_new_study_views_draw(bridge):
     view = bridge.template_view("A.calibrate")
     assert view["label"] == "A calibrate"
     layout.template_view(view)
+    assert bridge.template_page("A.calibrate") is None  # a backend without it
+    layout.template_page(None)
     layout.new_study_view(bridge.snapshot())
     layout.new_campaign_view()
     with pytest.raises(GuiError):

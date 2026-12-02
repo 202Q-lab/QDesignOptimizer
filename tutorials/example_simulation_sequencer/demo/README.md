@@ -152,8 +152,19 @@ study sequence plus one more study takes about 15 s.
   fetch now (its campaign's or the project's, plus its own). The project
   needs a `design(variables)` hook (`chip_qdo` has none; the tutorial's
   `coupled_transmon_chip` has one).
-- **Rename a template**: a study template's page has **Rename** (its
-  file in `ministudies/`); a study sequence template is renamed by
+- **See what a template holds**: click a study template. Below the form
+  that makes a study are its MiniStudy, the opt targets its studies
+  take, and the parameter targets and design variables they use, with
+  the keys in the names (`design_var_length_resonator_{branch}`) and the
+  values now for each input (`R1`, `R2`).
+- **Edit a template**: **Edit** on its page unlocks the MiniStudy (and
+  the values each key takes) and the opt targets; a key is typed as it
+  is, `[res_{branch}, tee]`. Nothing is written before **Save**, which
+  changes only those lines of the file and refuses what no study could
+  be made of. The opt targets are the project's: a change is for every
+  template that takes them. Studies already made keep their own copy.
+- **Rename a template**: a study template's page, after **Edit**, has
+  **Rename** (its file in `ministudies/`); a study sequence template is renamed by
   changing its file name and saving it. Studies already made keep their
   own copy.
 - **Notes** at the top go away after a few seconds; an error stays
