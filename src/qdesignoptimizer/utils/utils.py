@@ -41,7 +41,8 @@ def _aedt_project_directories() -> List[str]:
     )
     for cfg in sorted(glob.glob(pattern), key=os.path.getmtime, reverse=True):
         try:
-            text = open(cfg, encoding="utf-8", errors="replace").read()
+            with open(cfg, encoding="utf-8", errors="replace") as file:
+                text = file.read()
         except OSError:
             continue
         for match in re.finditer(
@@ -85,14 +86,16 @@ def close_ansys(sweep_recovery_files: bool = False) -> None:
     Releases any session pyaedt is holding first, which shuts AEDT down
     cleanly and leaves no recovery files, then force-kills whatever is still
     running (a GUI left open by hand, or an orphan from an earlier run).
-    With ``sweep_recovery_files=True``, recovery files from those killed sessions
-    are deleted afterwards, because AEDT blocks on a modal "found a recovery
-    file" dialog on its next launch -- invisible to a headless caller, and
-    surfacing minutes later as an opaque COM error from ``Analyze()``.
+    With ``sweep_recovery_files=True``, recovery files in the project folders are
+    deleted afterwards, also those of earlier sessions, because AEDT blocks on a
+    modal "found a recovery file" dialog on its next launch -- invisible to a headless
+    caller, and surfacing minutes later as an opaque COM error from ``Analyze()``.
 
     Args:
-        sweep_recovery_files: Delete stale ``.aedt.auto``/``.aedt.lock`` from
-            the project folders AEDT itself reports. Defaults to False
+        sweep_recovery_files: Delete ``.aedt.auto``/``.aedt.lock`` files from the
+            project folders AEDT itself reports. Changes which were not saved to the
+            ``.aedt`` project are lost. The ``.aedt.auto`` file of a project which was
+            never saved is kept, since it is the only copy. Defaults to False.
 
     Note:
         The force-kill step is Windows-only.
@@ -108,12 +111,51 @@ def close_ansys(sweep_recovery_files: bool = False) -> None:
         return
     for directory in _aedt_project_directories():
         for fname in os.listdir(directory):
-            if fname.endswith((".aedt.auto", ".aedt.lock")):
-                try:
-                    os.remove(os.path.join(directory, fname))
-                    log.info("Removed stale recovery file %s", fname)
-                except OSError:
-                    pass
+            if not fname.endswith((".aedt.auto", ".aedt.lock")):
+                continue
+            path = os.path.join(directory, fname)
+            if fname.endswith(".auto") and not os.path.exists(
+                path.removesuffix(".auto")
+            ):
+                log.warning("Kept %s, the only copy of an unsaved project", path)
+                continue
+            try:
+                os.remove(path)
+                log.info("Removed recovery file %s", fname)
+            except OSError:
+                pass
+
+
+def draw_air_bridges(modeler, design, component_names: List[str]) -> None:
+    """Draw the custom air bridges of the components in the active HFSS design.
+
+    Air bridges are defined by components with a method ``get_air_bridge_coordinates``, which
+    returns a (start, end) pair of points in mm for each bridge.
+
+    Args:
+        modeler: The modeler of the HFSS renderer (``renderer.modeler``).
+        design: The Qiskit Metal design object.
+        component_names: Names of the rendered components.
+    """
+    for component_name in component_names:
+        component = design.components[component_name]
+        if not hasattr(component, "get_air_bridge_coordinates"):
+            continue
+        for start, end in component.get_air_bridge_coordinates():
+            # Ansys reads numbers without a unit as metres
+            start_m = np.asarray(start[:2], dtype=float) * 1e-3
+            end_m = np.asarray(end[:2], dtype=float) * 1e-3
+            length = float(np.linalg.norm(end_m - start_m))
+            modeler.draw_wirebond(
+                pos=(start_m + end_m) / 2,
+                ori=(end_m - start_m) / length,
+                width=length,
+                height="0.005mm",
+                wire_diameter="0.005mm",
+                name="air_bridge",
+                material="aluminum",
+                solve_inside=False,
+            )
 
 
 def get_junction_position(design, qcomponent) -> Tuple[str, str]:

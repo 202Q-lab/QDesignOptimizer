@@ -18,13 +18,15 @@ All notable changes to this project will be documented in this file.
   - `MiniStudy` (eigenmode): the default `hfss_wire_bond_size` is 2 instead of 3. Set
     `hfss_wire_bond_size=3` to reproduce earlier results.
   - `CapacitanceMatrixStudy` and the decay studies based on it: the defaults are size 2 and
-    threshold `"300um"` instead of size 5 and `"400um"`. Set `hfss_wire_bond_size=5, hfss_wire_bond_threshold="400um"` to reproduce earlier
-    results.
+    threshold `"300um"` instead of size 5 and `"400um"`. Set `hfss_wire_bond_size=5` and
+    `hfss_wire_bond_threshold="400um"` to reproduce earlier results.
 - The default `minimization_tol` is 1e-17 instead of 1e-12
 
 ### Fixed
 - `DesignAnalysis` simulated the wrong setup if its eigenmode design already existed in Ansys while
   another design was active
+- Custom air bridges (`get_air_bridge_coordinates`) were drawn 1000 times too large and far outside
+  the chip in the eigenmode simulation, since their coordinates in mm were read as metres
 
 
 ## [0.2.0] - 2026-10-07

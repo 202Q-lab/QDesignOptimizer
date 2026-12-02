@@ -11,6 +11,7 @@ from resonator_tools import circuit
 
 from qdesignoptimizer.logger import log
 from qdesignoptimizer.utils.names_parameters import Mode
+from qdesignoptimizer.utils.utils import draw_air_bridges
 
 MIN_FIT_R_SQUARED = 0.2
 """Fits explaining less of the S-parameter variation than this are rejected.
@@ -24,11 +25,9 @@ class ScatteringParametersStudy:
     """Driven-modal scattering parameter study, used to extract the kappa of a resonator.
 
     When the study is part of a MiniStudy, the sweep is centred on the eigenmode frequency of
-    ``component_of_interest`` and starts from the eigenmode mesh. The components, ports, open
-    pins and wire-bond options should therefore match those of the MiniStudy.
-
-    Air bridges which a component defines through ``get_air_bridge_coordinates`` are only drawn
-    in the eigenmode simulation. A warning is logged if they are left out here.
+    ``component_of_interest`` and starts from the eigenmode mesh. HFSS only accepts this mesh if
+    both simulations have the same geometry. The components, ports, open pins, buffer widths and
+    wire-bond options must therefore match those of the MiniStudy.
 
     Args:
         qiskit_component_names (list): Names of Qiskit Metal components to include in the
@@ -42,9 +41,9 @@ class ScatteringParametersStudy:
         y_buffer_width_mm (float, optional): Width of simulation buffer space in y-direction
             in millimeters. Defaults to 0.5mm.
         render_qiskit_metal (Callable, optional): Function for rendering the design before
-            simulation. If None, the function from DesignAnalysisState will be used when this
-            study is part of a DesignAnalysis optimization. Takes the form
-            ``render_qiskit_metal(design, **kwargs)``.
+            simulation, of the form ``render_qiskit_metal(design, **kwargs)``. Only used when
+            the study is run on its own. Within a DesignAnalysis it is replaced by the function
+            from DesignAnalysisState.
         render_qiskit_metal_kwargs (dict, optional): Keyword arguments for the render_qiskit_metal
             function. Defaults to an empty dict.
         counts (int, optional): Number of frequency points in the sweep. Defaults to 25000.
@@ -92,7 +91,10 @@ class ScatteringParametersStudy:
         fine_mesh_names: Optional[List[str]] = None,
         max_mesh_length: str = "5um",
     ):
-
+        if len(port_list) not in (1, 2):
+            raise ValueError(
+                f"A scattering parameters study needs 1 or 2 ports, not {len(port_list)}."
+            )
         self.qiskit_component_names = qiskit_component_names
         self.open_pins = open_pins
         self.x_buffer_width_mm = x_buffer_width_mm
@@ -192,11 +194,6 @@ class ScatteringParametersStudy:
         scattering_analysis_renderer.options["wb_threshold"] = (
             self.hfss_wire_bond_threshold
         )
-        for name in self.qiskit_component_names:
-            if hasattr(design.components[name], "get_air_bridge_coordinates"):
-                log.warning(
-                    "The air bridges of %s are left out of the scattering study.", name
-                )
         scattering_analysis_renderer.clean_active_design()
         scattering_analysis_renderer.render_design(
             selection=self.qiskit_component_names,
@@ -205,6 +202,9 @@ class ScatteringParametersStudy:
             jj_to_port=[],
             ignored_jjs=[],
             box_plus_buffer=True,
+        )
+        draw_air_bridges(
+            scattering_analysis_renderer.modeler, design, self.qiskit_component_names
         )
         if self.fine_mesh_names:
             scattering_analysis_renderer.modeler.mesh_length(
@@ -227,16 +227,7 @@ class ScatteringParametersStudy:
             type="Fast",
         )
 
-        if len(self.port_list) == 1:
-            Sij = ["S11"]
-
-        elif len(self.port_list) == 2:
-            Sij = ["S11", "S21", "S12", "S22"]
-
-        else:
-            raise ValueError(
-                "Invalid number of ports. Only 1 or 2 ports are supported."
-            )
+        Sij = ["S11"] if len(self.port_list) == 1 else ["S11", "S21", "S12", "S22"]
         scattering_analysis_renderer.analyze_sweep("Sweep", setup.name)
         self.Sij = scattering_analysis_renderer.get_params(Sij)
         return self.Sij

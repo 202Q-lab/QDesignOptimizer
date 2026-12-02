@@ -10,7 +10,8 @@ import pandas as pd
 import pytest
 
 from qdesignoptimizer.design_analysis import DesignAnalysis
-from qdesignoptimizer.design_analysis_types import MiniStudy
+from qdesignoptimizer.design_analysis_types import MiniStudy, SurfaceProperties
+from qdesignoptimizer.sim_capacitance_matrix import ResonatorDecayIntoWaveguideStudy
 from qdesignoptimizer.sim_scattering_parameters import ScatteringParametersStudy
 from qdesignoptimizer.utils.names_parameters import FREQ, KAPPA, param
 
@@ -121,9 +122,12 @@ class TestFitResonator:
         freq = sweep()
         assert fitted_kappa(make_study(), freq, np.ones_like(freq) + 0j) is None
 
-    def test_unsupported_number_of_ports(self):
+    @pytest.mark.parametrize("port_list", [[], TWO_PORTS + ONE_PORT])
+    def test_unsupported_number_of_ports(self, port_list):
         with pytest.raises(ValueError, match="Invalid number of ports"):
-            make_study().fit_resonator(TWO_PORTS + ONE_PORT, RESONATOR_FREQ)
+            make_study().fit_resonator(port_list, RESONATOR_FREQ)
+        with pytest.raises(ValueError, match="1 or 2 ports"):
+            make_study(port_list=port_list)
 
 
 class TestPlot:
@@ -196,16 +200,28 @@ class TestSimulate:
             "fine_mesh", ["coupler"], MaxLength="2um", RefineInside=True
         )
 
-    def test_warns_about_air_bridges(self, renderer):
+    def test_draws_air_bridges_after_the_design(self, renderer):
+        """Without them, HFSS refuses the mesh of the eigenmode design."""
+        bridges = [([1, 2, 0], [1.05, 2, 0]), ([3, 4], [3, 4.1])]
         components = {
             "plain": SimpleNamespace(),
-            "bridged": SimpleNamespace(get_air_bridge_coordinates=list),
+            "bridged": SimpleNamespace(get_air_bridge_coordinates=lambda: bridges),
         }
         design = SimpleNamespace(variables={}, components=components)
         study = make_study(qiskit_component_names=list(components))
-        with patch("qdesignoptimizer.sim_scattering_parameters.log") as log:
-            study.simulate_scattering_parameters(design)
-        assert [call.args[1] for call in log.warning.call_args_list] == ["bridged"]
+        study.simulate_scattering_parameters(design)
+        calls = [name for name, _, _ in renderer.mock_calls]
+        assert calls.index("render_design") < calls.index("modeler.draw_wirebond")
+        first, second = (
+            call.kwargs for call in renderer.modeler.draw_wirebond.call_args_list
+        )
+        # In metres
+        np.testing.assert_allclose(first["pos"], [1.025e-3, 2e-3])
+        np.testing.assert_allclose(first["ori"], [1, 0])
+        assert first["width"] == pytest.approx(0.05e-3)
+        np.testing.assert_allclose(second["pos"], [3e-3, 4.05e-3])
+        np.testing.assert_allclose(second["ori"], [0, 1])
+        assert second["width"] == pytest.approx(0.1e-3)
 
     def test_no_fine_mesh_by_default(self, renderer):
         make_study().simulate_scattering_parameters(SimpleNamespace(variables={}))
@@ -310,6 +326,37 @@ class TestWorkflow:
             analysis.system_optimized_params[param(RESONATOR, KAPPA)]
             == EIGENMODE_KAPPAS[RESONATOR]
         )
+
+    def test_failed_fit_keeps_kappa_from_a_capacitance_study(self, study):
+        analysis = make_design_analysis(make_mini_study(study))
+        capacitance_study = MagicMock(spec=ResonatorDecayIntoWaveguideStudy)
+        capacitance_study.mode = RESONATOR
+        capacitance_study.get_decay_parameter_type.return_value = KAPPA
+        capacitance_study.get_decay_parameter_value.return_value = 2.0e6
+        analysis.mini_study.capacitance_matrix_studies = [capacitance_study]
+        analysis.opt_targets = []
+        for response, kappa in [
+            (notch, SCATTERING_KAPPA),
+            (lambda freq: 1 + noise(freq, seed=0), 2.0e6),
+        ]:
+            study.response = response
+            analysis.optimize_target({}, {})
+            result = analysis.optimization_results[-1]["scattering_parameters_kappa"]
+            assert result == [(param(RESONATOR, KAPPA), pytest.approx(kappa, rel=0.01))]
+
+    def test_failed_fit_does_not_keep_kappa_of_the_previous_iteration(self, study):
+        analysis = make_design_analysis(make_mini_study(study))
+        analysis.optimize_target({}, {})
+        study.response = lambda freq: 1 + noise(freq, seed=0)
+        analysis.optimize_target({}, {})
+        assert (
+            analysis.system_optimized_params[param(RESONATOR, KAPPA)]
+            == EIGENMODE_KAPPAS[RESONATOR]
+        )
+
+    def test_cannot_be_combined_with_surface_properties(self, study):
+        with pytest.raises(ValueError, match="surface_properties"):
+            make_mini_study(study, surface_properties=SurfaceProperties())
 
     def test_figure_stays_open_after_plotting_the_progress(self, study):
         analysis = make_design_analysis(make_mini_study(study))

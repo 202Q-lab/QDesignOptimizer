@@ -38,11 +38,13 @@ from qdesignoptimizer.utils.names_parameters import (
     FREQ,
     KAPPA,
     NONLIN,
+    Mode,
     param,
     param_capacitance,
     param_nonlin,
     param_participation_ratio,
 )
+from qdesignoptimizer.utils.utils import draw_air_bridges
 
 
 class _ComGeometryModeler:
@@ -180,49 +182,6 @@ class _ComGeometryModeler:
             ]
         )
         return objects
-
-    def create_bondwire(
-        self,
-        start,
-        end,
-        h1=0.005,
-        h2=0.0,
-        alpha=90,
-        beta=45,
-        diameter=0.005,
-        bond_type=0,
-        name=None,
-        matname=None,
-    ):
-        """Create a bondwire on the COM session (custom air-bridge path).
-
-        The surface-participation-ratio and capacitance flows remove all wire
-        bonds, and no bundled tutorial component exposes
-        ``get_air_bridge_coordinates``, so this path is not exercised by the
-        tutorials. It is ported onto pyEPR's COM ``draw_wirebond`` (centre
-        position + orientation + width); ``h2``/``alpha``/``beta``/``bond_type``
-        have no direct equivalent there. Validate against Ansys before relying
-        on it for a design that uses custom air bridges.
-        """
-        log.warning(
-            "create_bondwire is a COM port mapped onto pyEPR draw_wirebond; "
-            "validate geometry against Ansys before relying on it."
-        )
-        start = np.asarray(start[:2], dtype=float)
-        end = np.asarray(end[:2], dtype=float)
-        span = end - start
-        width = float(np.linalg.norm(span))
-        ori = list(span / width) if width else [1.0, 0.0]
-        centre = list(start + span / 2.0)
-        return self._modeler.draw_wirebond(
-            pos=centre,
-            ori=ori,
-            width=width,
-            height=h1,
-            wire_diameter=diameter,
-            name=name,
-            material=matname,
-        )
 
 
 class DesignAnalysis:
@@ -546,25 +505,11 @@ class DesignAnalysis:
 
         # set custom air bridges (only if no interfaces are defined in mini_study)
         if not self.mini_study.surface_properties:
-            for component_name in self.mini_study.qiskit_component_names:
-                if hasattr(
-                    self.design.components[component_name], "get_air_bridge_coordinates"
-                ):
-                    for coord in self.design.components[
-                        component_name
-                    ].get_air_bridge_coordinates():
-                        self._geom.create_bondwire(
-                            coord[0],
-                            coord[1],
-                            h1=0.005,
-                            h2=0.000,
-                            alpha=90,
-                            beta=45,
-                            diameter=0.005,
-                            bond_type=0,
-                            name="mybox1",
-                            matname="aluminum",
-                        )
+            draw_air_bridges(
+                self.renderer.modeler,
+                self.design,
+                self.mini_study.qiskit_component_names,
+            )
 
         # interfaces will be rendered if interfaces are defined in mini_study
         if self.mini_study.surface_properties:
@@ -816,17 +761,22 @@ class DesignAnalysis:
                 param_value
             )
 
-    def _run_scattering_study(self, scattering_study: ScatteringParametersStudy):
-        """Run a scattering study around the eigenmode frequency of its component of interest.
+    def _get_eigenmode_result(self, mode: Mode) -> pd.Series:
+        """Get the eigenmode result of a mode."""
+        # Eigenmode results are ordered by frequency, not as in mini_study.modes
+        return self.eig_result.iloc[self._get_mode_idx_map()[mode]]
+
+    def _run_scattering_study(
+        self, mode: Mode, scattering_study: ScatteringParametersStudy
+    ):
+        """Run a scattering study around the eigenmode frequency of the mode.
 
         Returns:
-            tuple: Kappa in Hz and the simulated S-parameters. Kappa is taken from the eigenmode
-            simulation if no resonance could be fitted in the S-parameters.
+            tuple: Kappa in Hz and the simulated S-parameters. If no resonance could be fitted in
+            the S-parameters, kappa is the value which is already known from the eigenmode
+            simulation or a capacitance study.
         """
-        mode = scattering_study.component_of_interest
-        # Eigenmode results are ordered by frequency, not as in mini_study.modes
-        eig_result = self.eig_result.iloc[self._get_mode_idx_map()[mode]]
-        eig_freq = eig_result["Freq. (GHz)"]
+        eig_freq = self._get_eigenmode_result(mode)["Freq. (GHz)"]
 
         # Render as for the eigenmode simulation whose mesh is linked, unless the study overrides
         # it, since a capacitance study may have rendered the design differently in between.
@@ -846,11 +796,11 @@ class DesignAnalysis:
             scattering_study.port_list, eig_freq
         )
         if fit_result is None:
-            kappa = eig_result["Kappas (Hz)"]
+            kappa = self.system_optimized_params[param(mode, KAPPA)]
             log.warning(
                 "No resonance could be fitted in the scattering study for %s. "
-                "Using kappa = %s Hz from the eigenmode simulation instead. If the resonance "
-                "is outside the sweep, use more eigenmode passes or a larger bandwidth.",
+                "Keeping kappa = %s Hz from the previous simulations of this iteration. If the "
+                "resonance is outside the sweep, use more eigenmode passes or a larger bandwidth.",
                 mode,
                 kappa,
             )
@@ -922,6 +872,13 @@ class DesignAnalysis:
             self.eig_result = self.run_eigenmodes()
             iteration_result["eig_results"] = deepcopy(self.eig_result)
             log.info("Eigenmode simulation results\n%s", self.eig_result.to_string())
+            # Kept if neither a capacitance nor a scattering study gives a kappa
+            for scattering_study in self.mini_study.scattering_parameters_studies:
+                mode = scattering_study.component_of_interest
+                assert mode is not None  # ensured by MiniStudy
+                self.system_optimized_params[param(mode, KAPPA)] = (
+                    self._get_eigenmode_result(mode)["Kappas (Hz)"]
+                )
 
             # EPR analysis for nonlinearities
             self.cross_kerrs = self.run_epr()
@@ -961,7 +918,7 @@ class DesignAnalysis:
             for scattering_study in self.mini_study.scattering_parameters_studies:
                 mode = scattering_study.component_of_interest
                 assert mode is not None  # ensured by MiniStudy
-                kappa, Sij = self._run_scattering_study(scattering_study)
+                kappa, Sij = self._run_scattering_study(mode, scattering_study)
                 self.system_optimized_params[param(mode, KAPPA)] = kappa
                 iteration_result["scattering_parameters_kappa"].append(
                     (param(mode, KAPPA), kappa)

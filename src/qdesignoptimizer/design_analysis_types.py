@@ -360,7 +360,7 @@ class MiniStudy:
         scattering_parameters_studies (List[ScatteringParametersStudy]): List of scattering
             parameters studies to run after the eigenmode simulation, which they depend on. They
             are skipped if run_capacitance_studies_only is True. The component_of_interest of
-            each study must be one of the modes.
+            each study must be one of the modes. Cannot be combined with surface_properties.
         surface_properties (SurfaceProperties): Surface properties for the design, including
             interfaces, sheet material, and thickness. When specified, the MiniStudy does not allow
             for the definition of a fine mesh or the use of (custom) wire bonds/air bridges.
@@ -439,6 +439,12 @@ class MiniStudy:
         self.scattering_parameters_studies: List[ScatteringParametersStudy] = (
             scattering_parameters_studies or []
         )
+        if self.scattering_parameters_studies and surface_properties:
+            raise ValueError(
+                "scattering_parameters_studies cannot be combined with surface_properties. The "
+                "surfaces are only drawn in the eigenmode simulation, and HFSS cannot reuse its "
+                "mesh for a different geometry. Use separate MiniStudies."
+            )
         for study in self.scattering_parameters_studies:
             if study.component_of_interest not in self.modes:
                 raise ValueError(
