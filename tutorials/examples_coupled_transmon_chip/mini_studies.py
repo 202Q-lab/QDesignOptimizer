@@ -213,7 +213,7 @@ def get_mini_study_qb_res_with_scattering_parameters_study(group: int):
             (n.name_tee(group), "prime_end", 50),
             (n.name_tee(group), "prime_start", 50),
         ],
-        component_of_interest=n.RESONATOR_1,
+        component_of_interest=resonator,
         passes=10,
         bandwidth=0.1,
     )

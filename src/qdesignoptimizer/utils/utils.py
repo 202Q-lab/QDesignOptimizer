@@ -8,7 +8,6 @@ for string parsing of values with units and process management.
 """
 
 import glob
-import io
 import os
 import re
 import time
@@ -33,12 +32,16 @@ def _aedt_project_directories() -> List[str]:
     """
     found: List[str] = []
     pattern = os.path.join(
-        os.path.expanduser("~"), "Documents", "Ansoft",
-        "ElectronicsDesktop*", "config", "*_user.XML",
+        os.path.expanduser("~"),
+        "Documents",
+        "Ansoft",
+        "ElectronicsDesktop*",
+        "config",
+        "*_user.XML",
     )
     for cfg in sorted(glob.glob(pattern), key=os.path.getmtime, reverse=True):
         try:
-            text = io.open(cfg, encoding="utf-8", errors="replace").read()
+            text = open(cfg, encoding="utf-8", errors="replace").read()
         except OSError:
             continue
         for match in re.finditer(
@@ -82,10 +85,10 @@ def close_ansys(sweep_recovery_files: bool = False) -> None:
     Releases any session pyaedt is holding first, which shuts AEDT down
     cleanly and leaves no recovery files, then force-kills whatever is still
     running (a GUI left open by hand, or an orphan from an earlier run).
-    Recovery files from those killed sessions are swept afterwards, because
-    AEDT blocks on a modal "found a recovery file" dialog on its next launch
-    -- invisible to a headless caller, and surfacing minutes later as an
-    opaque COM error from ``Analyze()``.
+    With ``sweep_recovery_files=True``, recovery files from those killed sessions
+    are deleted afterwards, because AEDT blocks on a modal "found a recovery
+    file" dialog on its next launch -- invisible to a headless caller, and
+    surfacing minutes later as an opaque COM error from ``Analyze()``.
 
     Args:
         sweep_recovery_files: Delete stale ``.aedt.auto``/``.aedt.lock`` from

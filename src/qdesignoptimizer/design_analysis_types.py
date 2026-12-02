@@ -357,9 +357,10 @@ class MiniStudy:
             run the capacitance matrix studies.
         capacitance_matrix_studies (List[CapacitanceMatrixStudy]): List of capacitance matrix
             studies to run.
-        scattering_parameters_studies (List[CapacitanceMatrixStudy]): List of scattering parameters
-            studies to run.
-            These studies are run after the eigenmode simulations.
+        scattering_parameters_studies (List[ScatteringParametersStudy]): List of scattering
+            parameters studies to run after the eigenmode simulation, which they depend on. They
+            are skipped if run_capacitance_studies_only is True. The component_of_interest of
+            each study must be one of the modes.
         surface_properties (SurfaceProperties): Surface properties for the design, including
             interfaces, sheet material, and thickness. When specified, the MiniStudy does not allow
             for the definition of a fine mesh or the use of (custom) wire bonds/air bridges.
@@ -438,6 +439,12 @@ class MiniStudy:
         self.scattering_parameters_studies: List[ScatteringParametersStudy] = (
             scattering_parameters_studies or []
         )
+        for study in self.scattering_parameters_studies:
+            if study.component_of_interest not in self.modes:
+                raise ValueError(
+                    f"component_of_interest={study.component_of_interest!r} of a scattering "
+                    f"parameters study must be one of the modes of the MiniStudy: {self.modes}"
+                )
         self.surface_properties = surface_properties
         self.interfaces = surface_properties.interfaces if surface_properties else None
         self.sheet_thickness = (

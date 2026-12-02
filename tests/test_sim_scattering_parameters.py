@@ -1,0 +1,309 @@
+"""Tests for the scattering parameter studies. All Ansys calls are stubbed."""
+
+import warnings
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import pytest
+
+from qdesignoptimizer.design_analysis import DesignAnalysis
+from qdesignoptimizer.design_analysis_types import MiniStudy
+from qdesignoptimizer.sim_scattering_parameters import ScatteringParametersStudy
+from qdesignoptimizer.utils.names_parameters import FREQ, KAPPA, param
+
+QUBIT = "qubit_1"
+RESONATOR = "resonator_1"
+ONE_PORT = [("tee", "prime_start", 50)]
+TWO_PORTS = [("tee", "prime_start", 50), ("tee", "prime_end", 50)]
+
+BANDWIDTH = 0.1  # GHz
+QUBIT_FREQ, RESONATOR_FREQ = 4.0, 7.0  # GHz
+SCATTERING_KAPPA = 1.4e6  # Hz
+EIGENMODE_KAPPAS = {QUBIT: 400.0, RESONATOR: 1.0e6}  # Hz
+
+
+def make_study(**kwargs):
+    defaults = {
+        "qiskit_component_names": [],
+        "open_pins": [],
+        "port_list": TWO_PORTS,
+        "component_of_interest": RESONATOR,
+        "bandwidth": BANDWIDTH,
+    }
+    return ScatteringParametersStudy(**{**defaults, **kwargs})
+
+
+def sweep(center=RESONATOR_FREQ):
+    return np.linspace(center - BANDWIDTH / 2, center + BANDWIDTH / 2, 5001)
+
+
+def notch(freq, fr=RESONATOR_FREQ, kappa=SCATTERING_KAPPA):
+    Ql = fr * 1e9 / kappa
+    return 1 - 0.99 / (1 + 2j * Ql * (freq / fr - 1))
+
+
+def reflection(freq, fr=RESONATOR_FREQ, kappa=SCATTERING_KAPPA):
+    Ql = fr * 1e9 / kappa
+    return 2 * 0.999 / (1 + 2j * Ql * (freq / fr - 1)) - 1
+
+
+def delay(freq, tau_ns=0.03):
+    return np.exp(-2j * np.pi * freq * tau_ns)
+
+
+def noise(freq, seed, amplitude=1e-4):
+    rng = np.random.default_rng(seed)
+    return amplitude * (rng.normal(size=freq.size) + 1j * rng.normal(size=freq.size))
+
+
+def s_parameters(freq, values):
+    """S-parameters in the format returned by the HFSS renderer."""
+    names = ["S11", "S21", "S12", "S22"]
+    return (
+        freq * 1e9,
+        [values] * len(names),
+        pd.DataFrame({name: values for name in names}, index=freq),
+    )
+
+
+def fitted_kappa(study, freq, values):
+    study.Sij = s_parameters(freq, values)
+    fit = study.fit_resonator(study.port_list, RESONATOR_FREQ)
+    return None if fit is None else fit["fr"] * 1e9 / fit["Ql"]
+
+
+class TestFitResonator:
+    @pytest.mark.parametrize("kappa", [1e4, 1e5, 1.4e6, 1e7, 5e7])
+    @pytest.mark.parametrize("detuning", [0, 0.03])
+    def test_transmission(self, kappa, detuning):
+        freq = sweep()
+        values = notch(freq, RESONATOR_FREQ + detuning, kappa) * delay(freq)
+        assert fitted_kappa(make_study(), freq, values) == pytest.approx(
+            kappa, rel=0.01
+        )
+
+    @pytest.mark.parametrize("kappa", [1.4e6, 1e7])
+    def test_reflection(self, kappa):
+        freq = sweep()
+        values = reflection(freq, kappa=kappa) * delay(freq)
+        assert fitted_kappa(
+            make_study(port_list=ONE_PORT), freq, values
+        ) == pytest.approx(kappa, rel=0.01)
+
+    def test_noisy_resonance_is_accepted(self):
+        freq = sweep()
+        values = notch(freq) + noise(freq, seed=0, amplitude=1e-2)
+        assert fitted_kappa(make_study(), freq, values) == pytest.approx(
+            SCATTERING_KAPPA, rel=0.1
+        )
+
+    @pytest.mark.parametrize("seed", range(5))
+    def test_noise_without_resonance_is_rejected(self, seed):
+        freq = sweep()
+        assert fitted_kappa(make_study(), freq, 1 + noise(freq, seed)) is None
+
+    def test_wrong_fit_is_rejected(self):
+        """This resonance is present, but the fit returns a kappa which is 90 times too small."""
+        freq = sweep()
+        values = reflection(freq, kappa=1e5) * delay(freq)
+        assert fitted_kappa(make_study(port_list=ONE_PORT), freq, values) is None
+
+    def test_resonance_outside_sweep_is_rejected(self):
+        freq = sweep()
+        values = notch(freq, fr=RESONATOR_FREQ + 0.08)
+        assert fitted_kappa(make_study(), freq, values) is None
+
+    def test_exception_in_fit_is_rejected(self):
+        """A flat response makes resonator_tools raise LinAlgError."""
+        freq = sweep()
+        assert fitted_kappa(make_study(), freq, np.ones_like(freq) + 0j) is None
+
+    def test_unsupported_number_of_ports(self):
+        with pytest.raises(ValueError, match="Invalid number of ports"):
+            make_study().fit_resonator(TWO_PORTS + ONE_PORT, RESONATOR_FREQ)
+
+
+class TestPlot:
+    @pytest.mark.parametrize(
+        "port_list, Sij, expected",
+        [
+            (TWO_PORTS, None, ["S21"]),
+            (TWO_PORTS, [], ["S21"]),
+            (ONE_PORT, None, ["S11"]),
+            (TWO_PORTS, ["S11", "S21"], ["S11", "S21"]),
+        ],
+    )
+    def test_draws_each_parameter_once(self, port_list, Sij, expected):
+        study = make_study(port_list=port_list)
+        freq = sweep()
+        study.Sij = s_parameters(freq, notch(freq))
+        with patch.object(plt, "show"):
+            study.plot(Sij=Sij)
+        axes = plt.gcf().axes
+        labels = [[line.get_label() for line in ax.lines] for ax in axes]
+        plt.close("all")
+        assert labels == [expected, expected]
+
+
+class TestSimulate:
+    @pytest.fixture
+    def renderer(self):
+        with patch(
+            "qdesignoptimizer.sim_scattering_parameters.ScatteringImpedanceSim"
+        ) as sim:
+            sim.return_value.renderer.options = {}
+            yield sim.return_value.renderer
+
+    def test_renders_the_design_first(self, renderer):
+        calls = []
+        renderer.render_design.side_effect = lambda **_: calls.append("hfss")
+        study = make_study(
+            render_qiskit_metal=lambda design, **kwargs: calls.append(kwargs),
+            render_qiskit_metal_kwargs={"a": 1},
+        )
+        study.simulate_scattering_parameters(SimpleNamespace(variables={}))
+        assert calls == [{"a": 1}, "hfss"]
+
+    def test_fine_mesh_is_set_by_the_study(self, renderer):
+        study = make_study(fine_mesh_names=["coupler"], max_mesh_length="2um")
+        study.simulate_scattering_parameters(SimpleNamespace(variables={}))
+        renderer.modeler.mesh_length.assert_called_once_with(
+            "fine_mesh", ["coupler"], MaxLength="2um", RefineInside=True
+        )
+
+    def test_no_fine_mesh_by_default(self, renderer):
+        make_study().simulate_scattering_parameters(SimpleNamespace(variables={}))
+        renderer.modeler.mesh_length.assert_not_called()
+
+
+def make_mini_study(study, modes=(QUBIT, RESONATOR), **kwargs):
+    return MiniStudy(
+        qiskit_component_names=[],
+        port_list=TWO_PORTS,
+        open_pins=[],
+        modes=list(modes),
+        scattering_parameters_studies=[study],
+        **kwargs,
+    )
+
+
+def eigenmode_results():
+    """Eigenmode results in the format of pyEPR, ordered by frequency."""
+    return pd.DataFrame(
+        {
+            "Freq. (GHz)": [QUBIT_FREQ, RESONATOR_FREQ],
+            "Freq. (Hz)": [QUBIT_FREQ * 1e9, RESONATOR_FREQ * 1e9],
+            "Kappas (Hz)": [EIGENMODE_KAPPAS[QUBIT], EIGENMODE_KAPPAS[RESONATOR]],
+        },
+        index=pd.MultiIndex.from_tuples([("0", 0), ("0", 1)]),
+    )
+
+
+def make_design_analysis(mini_study):
+    """Create a DesignAnalysis without connecting to Ansys."""
+    analysis = object.__new__(DesignAnalysis)
+    analysis.mini_study = mini_study
+    analysis.system_target_params = {
+        param(QUBIT, FREQ): QUBIT_FREQ * 1e9,
+        param(RESONATOR, FREQ): RESONATOR_FREQ * 1e9,
+        param(RESONATOR, KAPPA): 1e6,
+    }
+    analysis.system_optimized_params = {}
+    analysis.is_system_optimized_params_initialized = False
+    analysis.anmod_optimizer = MagicMock()
+    analysis.anmod_optimizer.calculate_target_design_var.return_value = ({}, [])
+    analysis.design = SimpleNamespace(variables={})
+    analysis.render_qiskit_metal = MagicMock()
+    analysis.setup = MagicMock()
+    analysis.optimization_results = []
+    analysis.plot_settings = None
+    analysis.design_analysis_version = "test"
+    analysis.save_path = None
+    analysis.update_design_variables = False
+    analysis.update_var = MagicMock()
+    analysis.run_eigenmodes = MagicMock(side_effect=eigenmode_results)
+    analysis.run_epr = MagicMock(return_value=None)
+    return analysis
+
+
+class TestWorkflow:
+    @pytest.fixture(autouse=True)
+    def no_figures(self):
+        with patch.object(plt, "show"):
+            yield
+        plt.close("all")
+
+    @pytest.fixture
+    def study(self):
+        """Study which simulates the notch resonator around the requested frequency."""
+        study = make_study()
+        study.response = notch
+
+        def simulate(center_frequency, **_):
+            freq = sweep(center_frequency)
+            study.Sij = s_parameters(freq, study.response(freq))
+            return study.Sij
+
+        study.simulate_scattering_parameters = MagicMock(side_effect=simulate)
+        return study
+
+    @pytest.mark.parametrize("modes", [(QUBIT, RESONATOR), (RESONATOR, QUBIT)])
+    def test_kappa_is_independent_of_the_order_of_modes(self, study, modes):
+        analysis = make_design_analysis(make_mini_study(study, modes))
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", FutureWarning)
+            analysis.optimize_target({}, {})
+
+        call = study.simulate_scattering_parameters.call_args
+        assert call.kwargs["center_frequency"] == RESONATOR_FREQ
+        kappa = analysis.system_optimized_params[param(RESONATOR, KAPPA)]
+        assert kappa == pytest.approx(SCATTERING_KAPPA, rel=0.01)
+        result = analysis.optimization_results[-1]
+        assert result["scattering_parameters_kappa"] == [
+            (param(RESONATOR, KAPPA), kappa)
+        ]
+        assert result["scattering_parameters_Sij"][0][0] == RESONATOR
+
+    @pytest.mark.parametrize("modes", [(QUBIT, RESONATOR), (RESONATOR, QUBIT)])
+    def test_failed_fit_falls_back_to_eigenmode_kappa(self, study, modes):
+        study.response = lambda freq: 1 + noise(freq, seed=0)
+        analysis = make_design_analysis(make_mini_study(study, modes))
+        analysis.optimize_target({}, {})
+        assert (
+            analysis.system_optimized_params[param(RESONATOR, KAPPA)]
+            == EIGENMODE_KAPPAS[RESONATOR]
+        )
+
+    def test_skipped_without_new_eigenmode_results(self, study):
+        mini_study = make_mini_study(study)
+        analysis = make_design_analysis(mini_study)
+        analysis.optimize_target({}, {})
+        mini_study.run_capacitance_studies_only = True
+        analysis.optimize_target({}, {})
+        assert study.simulate_scattering_parameters.call_count == 1
+        assert analysis.optimization_results[-1]["scattering_parameters_kappa"] == []
+
+    def test_capacitance_studies_only(self, study):
+        analysis = make_design_analysis(
+            make_mini_study(study, run_capacitance_studies_only=True)
+        )
+        analysis.optimize_target({}, {})
+        study.simulate_scattering_parameters.assert_not_called()
+
+    def test_design_is_rendered_as_for_the_eigenmode_simulation(self, study):
+        analysis = make_design_analysis(
+            make_mini_study(
+                study, render_qiskit_metal_eigenmode_kw_args={"a": 1, "b": 1}
+            )
+        )
+        analysis.optimize_target({}, {})
+        study.render_qiskit_metal(analysis.design, b=2)
+        analysis.render_qiskit_metal.assert_called_once_with(analysis.design, a=1, b=2)
+
+    @pytest.mark.parametrize("component", [None, "resonator_2"])
+    def test_component_of_interest_must_be_a_mode(self, component):
+        with pytest.raises(ValueError, match="component_of_interest"):
+            make_mini_study(make_study(component_of_interest=component))

@@ -6,6 +6,7 @@ import os
 from contextlib import redirect_stdout
 from copy import deepcopy
 from dataclasses import asdict
+from functools import partial
 from typing import Dict, List, Optional
 
 import numpy as np
@@ -30,6 +31,7 @@ from qdesignoptimizer.sim_capacitance_matrix import (
     ResonatorDecayIntoWaveguideStudy,
 )
 from qdesignoptimizer.sim_plot_progress import plot_progress  # type: ignore
+from qdesignoptimizer.sim_scattering_parameters import ScatteringParametersStudy
 from qdesignoptimizer.utils.names_parameters import (
     CAPACITANCE,
     CHARGE_LINE_LIMITED_T1,
@@ -170,7 +172,10 @@ class _ComGeometryModeler:
                 [
                     "NAME:Geometry3DAttributeTab",
                     ["NAME:PropServers", *servers],
-                    ["NAME:ChangedProps", ["NAME:Material", "Value:=", f'"{material}"']],
+                    [
+                        "NAME:ChangedProps",
+                        ["NAME:Material", "Value:=", f'"{material}"'],
+                    ],
                 ],
             ]
         )
@@ -649,9 +654,7 @@ class DesignAnalysis:
             self._geom.clone(obj)
             cloned_polygon_name.append(obj + "2")
         self._geom.unite(cloned_polygon_name, False)
-        self._geom.create_group(
-            cloned_polygon_name, group_name="metal_substrate"
-        )
+        self._geom.create_group(cloned_polygon_name, group_name="metal_substrate")
 
         # metal-air
         cloned_polygon_name = []
@@ -687,7 +690,7 @@ class DesignAnalysis:
                 interface_props = getattr(
                     self.mini_study.surface_properties.interfaces, interface_name
                 )
-                for obj_name in (self._geom.get_objects_in_group(interface_name) or []):
+                for obj_name in self._geom.get_objects_in_group(interface_name) or []:
                     self.pinfo.dissipative["dielectric_surfaces"][obj_name] = asdict(
                         interface_props
                     )
@@ -755,9 +758,9 @@ class DesignAnalysis:
 
         for mode in self.mini_study.modes:
             for jj_idx, junction in enumerate(self.jj_setups_to_include_in_epr):
-                self.system_optimized_params[param_participation_ratio(mode, junction)] = (
-                    participation_ratio.iloc[mode_idx[mode], jj_idx]
-                )
+                self.system_optimized_params[
+                    param_participation_ratio(mode, junction)
+                ] = participation_ratio.iloc[mode_idx[mode], jj_idx]
 
     def _update_optimized_params_capacitance_simulation(
         self,
@@ -796,6 +799,50 @@ class DesignAnalysis:
                 param_value
             )
 
+    def _run_scattering_study(self, scattering_study: ScatteringParametersStudy):
+        """Run a scattering study around the eigenmode frequency of its component of interest.
+
+        Returns:
+            tuple: Kappa in Hz and the simulated S-parameters. Kappa is taken from the eigenmode
+            simulation if no resonance could be fitted in the S-parameters.
+        """
+        mode = scattering_study.component_of_interest
+        # Eigenmode results are ordered by frequency, not as in mini_study.modes
+        eig_result = self.eig_result.iloc[self._get_mode_idx_map()[mode]]
+        eig_freq = eig_result["Freq. (GHz)"]
+
+        # Render as for the eigenmode simulation whose mesh is linked, unless the study overrides
+        # it, since a capacitance study may have rendered the design differently in between.
+        scattering_study.set_render_qiskit_metal(
+            partial(
+                self.render_qiskit_metal,
+                **self.mini_study.render_qiskit_metal_eigenmode_kw_args,
+            )
+        )
+        Sij = scattering_study.simulate_scattering_parameters(
+            design=self.design,
+            eigenmode_setup=self.setup,
+            hfss_design_name=self.mini_study.design_name + "_scattering",
+            center_frequency=eig_freq,
+        )
+        fit_result = scattering_study.fit_resonator(
+            scattering_study.port_list, eig_freq
+        )
+        if fit_result is None:
+            kappa = eig_result["Kappas (Hz)"]
+            log.warning(
+                "No resonance could be fitted in the scattering study for %s. "
+                "Using kappa = %s Hz from the eigenmode simulation instead.",
+                mode,
+                kappa,
+            )
+        else:
+            kappa = fit_result["fr"] * 1e9 / fit_result["Ql"]
+            log.info("Scattering study for %s yields kappa = %s Hz", mode, kappa)
+
+        scattering_study.plot(title=f"Scattering study for {mode}")
+        return kappa, Sij
+
     def optimize_target(
         self,
         updated_design_vars_input: dict,
@@ -810,7 +857,8 @@ class DesignAnalysis:
         2. Runs eigenmode simulation to extract frequencies and decay rates
         3. Performs energy participation ratio (EPR) analysis for nonlinearities
         4. Executes capacitance matrix studies if configured
-        5. Saves results and generates visualization plots
+        5. Executes scattering parameter studies if configured
+        6. Saves results and generates visualization plots
 
         Args:
             updated_design_vars_input (dict): Manual design variable overrides
@@ -847,15 +895,16 @@ class DesignAnalysis:
         self.update_var(updated_design_vars, {})
 
         iteration_result = {}
-        if (
+        simulate_eigenmodes = (
             self.mini_study is not None
             and len(self.mini_study.modes) > 0
             and not self.mini_study.run_capacitance_studies_only
-        ):
+        )
+        if simulate_eigenmodes:
             # Eigenmode analysis for frequencies
             self.eig_result = self.run_eigenmodes()
             iteration_result["eig_results"] = deepcopy(self.eig_result)
-            print("Eigenmode simulation results : " + str(self.eig_result))
+            log.info("Eigenmode simulation results\n%s", self.eig_result.to_string())
 
             # EPR analysis for nonlinearities
             self.cross_kerrs = self.run_epr()
@@ -867,6 +916,7 @@ class DesignAnalysis:
                 self.surface_p_ratio = self.get_surface_p_ratio()
             else:
                 self.surface_p_ratio = None
+
         if self.mini_study.capacitance_matrix_studies is not None:
             iteration_result["capacitance_matrix"] = []
             for capacitance_study in self.mini_study.capacitance_matrix_studies:
@@ -884,61 +934,22 @@ class DesignAnalysis:
                     deepcopy(capacitance_matrix)
                 )
 
-        ######################  scattering studies
-        if self.mini_study.scattering_parameters_studies is not None:
-            iteration_result["scattering_parameters_kappa"] = []
-            iteration_result["scattering_parameters_Sij"] = []
+        iteration_result["scattering_parameters_kappa"] = []
+        iteration_result["scattering_parameters_Sij"] = []
+        if self.mini_study.scattering_parameters_studies and not simulate_eigenmodes:
+            log.warning(
+                "Scattering studies are skipped, since they need the eigenmode simulation."
+            )
+        elif self.mini_study.scattering_parameters_studies:
             for scattering_study in self.mini_study.scattering_parameters_studies:
-                scattering_study.set_render_qiskit_metal(self.render_qiskit_metal)
-                mode_index = self.mini_study.modes.index(
-                    scattering_study.component_of_interest
+                mode = scattering_study.component_of_interest
+                assert mode is not None  # ensured by MiniStudy
+                kappa, Sij = self._run_scattering_study(scattering_study)
+                self.system_optimized_params[param(mode, KAPPA)] = kappa
+                iteration_result["scattering_parameters_kappa"].append(
+                    (param(mode, KAPPA), kappa)
                 )
-                Sij = scattering_study.simulate_scattering_parameters(
-                    design=self.design,
-                    eigenmode_setup=self.setup,
-                    hfss_design_name=self.mini_study.design_name + "_scattering",
-                    center_frequency=self.eig_result["Freq. (GHz)"][mode_index],
-                )
-                fit_result = scattering_study.fit_resonator(
-                    scattering_study.port_list,
-                    self.eig_result["Freq. (GHz)"][mode_index],
-                )
-
-                # Failsafe for scattering analysis failcase
-                if fit_result == None:
-                    log.warning(
-                        "Scattering analysis did not find resonant frequency. Kappa optimization will be based on eigenmode simulation this round"
-                    )
-                    kappa = self.eig_result["Kappas (Hz)"][mode_index]
-                    iteration_result["scattering_parameters_kappa"].append(
-                        (param(scattering_study.component_of_interest, KAPPA), kappa)
-                    )
-                    self.system_optimized_params[
-                        param(scattering_study.component_of_interest, KAPPA)
-                    ] = kappa
-                    print(
-                        f"Eigenmode study for {scattering_study.component_of_interest} yields kappa =  {kappa} Hz"
-                    )
-                else:
-                    kappa = fit_result["fr"] * 1e9 / fit_result["Ql"]
-                    iteration_result["scattering_parameters_kappa"].append(
-                        (param(scattering_study.component_of_interest, KAPPA), kappa)
-                    )
-                    self.system_optimized_params[
-                        param(scattering_study.component_of_interest, KAPPA)
-                    ] = kappa
-                    print(
-                        f"Scattering study for {scattering_study.component_of_interest} yields kappa =  {kappa} Hz"
-                    )
-
-                iteration_result["scattering_parameters_Sij"].append(
-                    (scattering_study.component_of_interest, Sij)
-                )
-                scattering_study.plot(
-                    title=f"Scattering study for {scattering_study.component_of_interest}",
-                    Sij=[],
-                )
-        #######################  scattering studies
+                iteration_result["scattering_parameters_Sij"].append((mode, Sij))
 
         iteration_result["design_variables"] = dict(deepcopy(self.design.variables))
         iteration_result["system_optimized_params"] = deepcopy(
@@ -1058,7 +1069,7 @@ class DesignAnalysis:
         try:
             gui.autoscale()
             gui.screenshot(name=name, display=False)
-        except Exception as error:  
+        except Exception as error:
             log.warning("Failed to save screenshot to %s: %s", name, error)
 
     def _get_dielectric_p_ratio(self):

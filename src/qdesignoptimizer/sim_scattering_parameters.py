@@ -1,27 +1,43 @@
-"""Study classes for capacitance matrix based simulations."""
+"""Study class for driven-modal scattering parameter simulations."""
 
 from typing import Callable, List, Optional
 
+import matplotlib.pyplot as plt
 import numpy as np
 from pyEPR.ansys import HfssSetup
 from qiskit_metal.analyses.simulation.scattering_impedance import ScatteringImpedanceSim
 from qiskit_metal.designs.design_base import QDesign
 from resonator_tools import circuit
 
+from qdesignoptimizer.logger import log
+from qdesignoptimizer.utils.names_parameters import Mode
+
+MIN_FIT_R_SQUARED = 0.2
+"""Fits explaining less of the S-parameter variation than this are rejected.
+
+A correct fit gives about 1, or about 0.5 when the sweep also contains a second,
+equally wide resonance. A fit to a band without a resonance gives 0 or less.
+"""
+
 
 class ScatteringParametersStudy:
-    """Base class for scattering parameters studies.
-    This class is used to define the basic structure and methods for scattering parameters studies.
-    It is not intended to be instantiated directly.
-    Args :
+    """Driven-modal scattering parameter study, used to extract the kappa of a resonator.
+
+    When the study is part of a MiniStudy, the sweep is centred on the eigenmode frequency of
+    ``component_of_interest`` and starts from the eigenmode mesh. The components, ports, open
+    pins and wire-bond options should therefore match those of the MiniStudy.
+
+    Args:
         qiskit_component_names (list): Names of Qiskit Metal components to include in the
-            capacitance simulation.
-        open_pins (list, optional): Pin connections to leave open (not grounded or connected),
-            specified as tuples of (component_name, pin_name). Defaults to an empty list.
+            scattering simulation.
+        open_pins (list): Pin connections to leave open (not grounded or connected),
+            specified as tuples of (component_name, pin_name).
+        port_list (list): One port (reflection) or two ports (transmission), specified as
+            tuples of (component_name, pin_name, impedance_ohm).
         x_buffer_width_mm (float, optional): Width of simulation buffer space in x-direction
-            in millimeters. Defaults to 2mm.
+            in millimeters. Defaults to 0.5mm.
         y_buffer_width_mm (float, optional): Width of simulation buffer space in y-direction
-            in millimeters. Defaults to 2mm.
+            in millimeters. Defaults to 0.5mm.
         render_qiskit_metal (Callable, optional): Function for rendering the design before
             simulation. If None, the function from DesignAnalysisState will be used when this
             study is part of a DesignAnalysis optimization. Takes the form
@@ -29,12 +45,16 @@ class ScatteringParametersStudy:
         render_qiskit_metal_kwargs (dict, optional): Keyword arguments for the render_qiskit_metal
             function. Defaults to an empty dict.
         counts (int, optional): Number of frequency points in the sweep. Defaults to 25000.
-            Was previously accepted but ignored (add_sweep hardcoded 25000). Lowering it is
-            the main lever on scratch-disk usage: every adaptive pass stores field solutions
-            for the swept points, and a 20-pass fine-meshed run at 25000 points grew
-            C:\\Temp to 35GB and filled the system disk.
-        bandwidth (float, optional): Total bandwidth of the sweep in GHz. Default to 1GHz.
-        passes (int, optional): Number of passes for the mesh optimization of the Driven Modal setup. Default to 35.
+            Lowering it is the main lever on scratch-disk usage: every adaptive pass stores
+            field solutions for the swept points, and a 20-pass fine-meshed run at 25000
+            points grew C:\\Temp to 35GB and filled the system disk.
+        component_of_interest (Mode, optional): Mode whose kappa is extracted. Required when the
+            study is part of a MiniStudy, and must then be one of its modes.
+        bandwidth (float, optional): Total bandwidth of the sweep in GHz. Defaults to 1GHz.
+            Keep other resonances out of the sweep, since only one resonance is fitted and it
+            may be the wrong one.
+        passes (int, optional): Number of passes for the mesh optimization of the Driven Modal
+            setup. Defaults to 10.
         hfss_wire_bond_size (int, optional): Size parameter for wire bonds. The span is
             hfss_wire_bond_size * (trace_width + 2 * trace_gap) -- the SUBTRACT path's
             width, not the metal trace's. Defaults to 2, matching MiniStudy; see
@@ -43,24 +63,31 @@ class ScatteringParametersStudy:
             Defaults to "0um".
         hfss_wire_bond_threshold (str, optional): Minimum path-segment length for a wire
             bond to be placed (with unit). Defaults to "300um".
+        fine_mesh_names (list, optional): Names of rendered geometry objects to apply a manual
+            fine-mesh operation to (e.g. coupling capacitor polys), in addition to any mesh
+            linked from the eigenmode simulation. Defaults to None (no manual mesh operation).
+        max_mesh_length (str, optional): Maximum mesh element size (with unit) for
+            fine_mesh_names. Defaults to "5um".
     """
 
     def __init__(
         self,
         qiskit_component_names: List[str],
-        open_pins: List[str],
-        port_list: List[str],
+        open_pins: List[tuple],
+        port_list: List[tuple],
         x_buffer_width_mm: float = 0.5,
         y_buffer_width_mm: float = 0.5,
         render_qiskit_metal: Optional[Callable] = None,
         render_qiskit_metal_kwargs: Optional[dict] = None,
-        counts: Optional[int] = 25000,
-        component_of_interest: str = None,
+        counts: int = 25000,
+        component_of_interest: Optional[Mode] = None,
         bandwidth: float = 1,
         passes: int = 10,
         hfss_wire_bond_size: int = 2,
         hfss_wire_bond_offset: str = "0um",
         hfss_wire_bond_threshold: str = "300um",
+        fine_mesh_names: Optional[List[str]] = None,
+        max_mesh_length: str = "5um",
     ):
 
         self.qiskit_component_names = qiskit_component_names
@@ -81,15 +108,19 @@ class ScatteringParametersStudy:
         # arm-to-arm pitch, the bonds intersect each other and HFSS refuses to
         # solve ("Parts g_wb_N and g_wb_M intersect" -> com_error from
         # Analyze()). The eigenmode path already propagates these, see
-        # design_analysis.py's setup_eigenmode.
+        # design_analysis.py's run_eigenmodes.
         self.hfss_wire_bond_size = hfss_wire_bond_size
         self.hfss_wire_bond_offset = hfss_wire_bond_offset
         self.hfss_wire_bond_threshold = hfss_wire_bond_threshold
+        self.fine_mesh_names = fine_mesh_names
+        self.max_mesh_length = max_mesh_length
 
     def set_render_qiskit_metal(self, render_qiskit_metal: Callable) -> None:
-        """Set the rendering function to use before capacitance simulation.
+        """Set the rendering function to use before the scattering simulation.
+
         This method allows updating the rendering function after initialization,
         particularly useful when a DesignAnalysisState is used for within a DesignAnalysis context.
+
         Args:
             render_qiskit_metal (Callable): Function for rendering the design before simulation.
                 Takes the form ``render_qiskit_metal(design, **kwargs)``.
@@ -99,30 +130,27 @@ class ScatteringParametersStudy:
     def simulate_scattering_parameters(
         self,
         design: QDesign,
-        eigenmode_setup: HfssSetup = None,
+        eigenmode_setup: Optional[HfssSetup] = None,
         hfss_design_name: str = "Scattering_Study",
         center_frequency: float = 5,
-        fine_mesh_names: List[str] = None,
-        max_mesh_length: str = "5um",
     ):
-        """
-        Simulate scattering parameters using HFSS.
+        """Simulate scattering parameters using HFSS.
+
         Runs the HFSS simulation for the specified design and returns the results.
+
         Args:
             design (QDesign): The Qiskit Metal design object to simulate.
-            eigenmode_setup (HfssSetup) : eigenmode solution setup pointer to link mesh to
-            hfss_design_name (str): Name of the HFSS design. Defaults to "Scattering_Study". If None, an entirely new mesh is generated
+            eigenmode_setup (HfssSetup, optional): Eigenmode setup to link the mesh from. If None,
+                an entirely new mesh is generated.
+            hfss_design_name (str): Name of the HFSS design. Defaults to "Scattering_Study".
             center_frequency (float): Center frequency for the simulation in GHz. Defaults to 5 GHz.
-            fine_mesh_names (List[str], optional): Names of rendered geometry objects to apply a
-                manual fine-mesh operation to (e.g. coupling capacitor polys), independent of any
-                eigenmode_setup link. Applied directly to this DrivenModal design after rendering
-                and before the sweep analysis -- unlike DesignAnalysis.run_eigenmodes()'s own
-                MeshingMap refinement (which only ever applies to the eigenmode design), this lets
-                a scattering-only run (no eigenmode step at all) still get fine mesh on named
-                coupling geometry. Defaults to None (no manual mesh operation added here).
-            max_mesh_length (str): Max element size (with unit) for fine_mesh_names, mirrors
-                MiniStudy.max_mesh_length_lines_to_ports's own default. Defaults to "5um".
+
+        Returns:
+            tuple: Frequencies in Hz, list of S-parameter arrays, and a DataFrame of the
+            S-parameters indexed by frequency in GHz.
         """
+        if self.render_qiskit_metal is not None:
+            self.render_qiskit_metal(design, **self.render_qiskit_metal_kwargs)
 
         scatteringanalysis = ScatteringImpedanceSim(design, "hfss")
 
@@ -159,9 +187,6 @@ class ScatteringParametersStudy:
         scattering_analysis_renderer.options["wb_threshold"] = (
             self.hfss_wire_bond_threshold
         )
-        # scatteringanalysis.setup_update(max_delta_s = 0.001,
-        #                                 freq_ghz=center_frequency,
-        #                                 max_passes=20)
         scattering_analysis_renderer.clean_active_design()
         scattering_analysis_renderer.render_design(
             selection=self.qiskit_component_names,
@@ -171,11 +196,11 @@ class ScatteringParametersStudy:
             ignored_jjs=[],
             box_plus_buffer=True,
         )
-        if fine_mesh_names:
+        if self.fine_mesh_names:
             scattering_analysis_renderer.modeler.mesh_length(
                 "fine_mesh",
-                fine_mesh_names,
-                MaxLength=max_mesh_length,
+                self.fine_mesh_names,
+                MaxLength=self.max_mesh_length,
                 RefineInside=True,
             )
         start_freq = center_frequency - self.bandwidth / 2
@@ -183,8 +208,8 @@ class ScatteringParametersStudy:
         setup = scattering_analysis_renderer.pinfo.get_setup(name="Setup_QDO")
         try:
             setup.delete_sweep("Sweep")
-        except:
-            pass
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass  # there is no sweep to delete the first time
         if eigenmode_setup is not None:
             setup.setup_link(eigenmode_setup)
         scattering_analysis_renderer.add_sweep(
@@ -210,14 +235,17 @@ class ScatteringParametersStudy:
         self.Sij = scattering_analysis_renderer.get_params(Sij)
         return self.Sij
 
-    def fit_resonator(self, ports, r_freq):
-        """Fit the resonator kappa using the scattering parameters.
-        This method fits the resonator kappa using the scattering parameters obtained from the simulation.
+    def fit_resonator(self, ports: list, r_freq: float) -> Optional[dict]:
+        """Fit the resonance in the simulated scattering parameters.
+
         Args:
-            ports (list): List of ports to use for fitting.
-            r_freq (float) : resonant frequency to look for in GHz. Is used to assess is the fit succeeded or failed
+            ports (list): List of ports used in the simulation. One port is fitted in reflection
+                (S11) and two ports in transmission (S21).
+            r_freq (float): Expected resonance frequency in GHz.
+
         Returns:
-            float: The fitted kappa value.
+            dict | None: Fit results from resonator_tools, where kappa = fr / Ql with fr in GHz.
+            None if the fit failed or does not describe a resonance within the sweep.
         """
         if len(ports) == 1:
             Sij = "S11"
@@ -230,50 +258,63 @@ class ScatteringParametersStudy:
                 "Invalid number of ports. Only 1 or 2 ports are supported."
             )
 
-        frequency = self.Sij[-1].index
-        data = self.Sij[-1][Sij].values
+        frequency = self.Sij[-1].index.to_numpy()
+        data = self.Sij[-1][Sij].to_numpy()
 
         port.add_data(frequency, data)
-        port.autofit()
+        try:
+            port.autofit()
+        # A sweep without a resonance can make the fit raise several exception types
+        except Exception as e:  # pylint: disable=broad-exception-caught
+            log.warning("Resonator fit failed: %s", e)
+            return None
         fit_result = port.fitresults
 
-        # Implementing a failsafe to prevent fitting when no resonant frequency was found
-
-        if np.abs(fit_result["fr"] - r_freq) > self.bandwidth / 2:
+        fr, Ql = fit_result["fr"], fit_result["Ql"]
+        if not (np.isfinite(fr) and np.isfinite(Ql) and Ql > 0):
+            log.warning("Resonator fit is unphysical: fr=%s GHz, Ql=%s", fr, Ql)
             return None
 
-        print("Scattering analysis" + str(fit_result))
+        if np.abs(fr - r_freq) > self.bandwidth / 2:
+            log.warning("Fitted resonance at %s GHz is outside the sweep", fr)
+            return None
 
+        # Compare the fit with the data after the line delay and background are removed
+        residual = np.sum(np.abs(port.z_data - port.z_data_sim_norm) ** 2)
+        variation = np.sum(np.abs(port.z_data - np.mean(port.z_data)) ** 2)
+        r_squared = 1 - residual / variation
+        if not r_squared >= MIN_FIT_R_SQUARED:  # also rejects nan
+            log.warning("Resonator fit does not describe the data: R^2=%.3g", r_squared)
+            return None
+
+        log.info("Scattering analysis %s", fit_result)
         return fit_result
 
-    def plot(self, title="", Sij=[]):
-        """Plot the scattering parameters.
-        This method generates a plot of the scattering parameters using matplotlib.
+    def plot(self, title: str = "", Sij: Optional[List[str]] = None):
+        """Plot magnitude and phase of the simulated scattering parameters.
+
+        Args:
+            title (str): Title of the figure.
+            Sij (List[str], optional): Scattering parameters to plot, e.g. ["S11", "S21"].
+                Defaults to S11 for one port and S21 for two ports.
         """
-        import matplotlib.pyplot as plt
+        if not Sij:
+            Sij = ["S11"] if len(self.port_list) == 1 else ["S21"]
 
         frequencies = self.Sij[-1].index
         fig, ax = plt.subplots(1, 2, figsize=(12, 6))
-        if Sij == []:
-            if len(self.port_list) == 1:
-                Sij = "S11"
-            elif len(self.port_list) == 2:
-                Sij = "S21"
-        else:
-            for i in Sij:
-                Sij_values = self.Sij[-1][Sij]
-                magnitude = 20 * np.log10(np.abs(Sij_values))
-                phase = np.angle(Sij_values, deg=True)
-                ax[0].plot(frequencies, magnitude)
-                ax[0].set_title(f"Magnitude of {Sij}")
-                ax[0].set_xlabel("Frequency (GHz)")
-                ax[0].set_ylabel("Magnitude (dB)")
-                ax[0].grid()
-                ax[1].plot(frequencies, phase)
-                ax[1].set_title(f"Phase of {Sij}")
-                ax[1].set_xlabel("Frequency (GHz)")
-                ax[1].set_ylabel("Phase (degrees)")
-                ax[1].grid()
+        for name in Sij:
+            values = self.Sij[-1][name]
+            ax[0].plot(frequencies, 20 * np.log10(np.abs(values)), label=name)
+            ax[1].plot(frequencies, np.angle(values, deg=True), label=name)
+        ax[0].set_title("Magnitude")
+        ax[0].set_ylabel("Magnitude (dB)")
+        ax[1].set_title("Phase")
+        ax[1].set_ylabel("Phase (degrees)")
+        for axis in ax:
+            axis.set_xlabel("Frequency (GHz)")
+            axis.grid()
+            axis.legend()
         fig.suptitle(title, fontsize=16)
         plt.tight_layout()
         plt.show()
