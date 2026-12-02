@@ -849,7 +849,8 @@ class DesignAnalysis:
             kappa = eig_result["Kappas (Hz)"]
             log.warning(
                 "No resonance could be fitted in the scattering study for %s. "
-                "Using kappa = %s Hz from the eigenmode simulation instead.",
+                "Using kappa = %s Hz from the eigenmode simulation instead. If the resonance "
+                "is outside the sweep, use more eigenmode passes or a larger bandwidth.",
                 mode,
                 kappa,
             )
