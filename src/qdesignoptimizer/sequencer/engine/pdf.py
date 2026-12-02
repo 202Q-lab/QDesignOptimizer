@@ -14,12 +14,18 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from html import escape
 from pathlib import Path
 
 BROWSER_ENV = "QDO_PDF_BROWSER"
 TIMEOUT_SECONDS = 120
+#: How long a PDF may come after the browser's command ended: Edge hands
+#: the printing to another process and ends at once.
+LATE_SECONDS = 30
+#: How long that process may take to let go of its profile's files.
+CLOSE_SECONDS = 5
 # The printable part of an A4 page (12 mm margins) is this much taller than wide.
 PAGE_ASPECT = 273 / 186
 
@@ -114,13 +120,13 @@ def write(reports: list[Path]) -> list[Path]:
     command = browser()
     if command is None or not reports:
         return []
-    with tempfile.TemporaryDirectory(prefix="qdo_pdf_") as scratch:
-        jobs = [
-            (command, report, Path(scratch) / str(n))
-            for n, report in enumerate(reports)
-        ]
+    scratch = Path(tempfile.mkdtemp(prefix="qdo_pdf_"))
+    try:
+        jobs = [(command, report, scratch / str(n)) for n, report in enumerate(reports)]
         with ThreadPoolExecutor(len(jobs)) as pool:
             made = list(pool.map(lambda job: _print(*job), jobs))
+    finally:
+        _remove(scratch)
     return [pdf for pdf in made if pdf is not None]
 
 
@@ -152,7 +158,7 @@ def _print(command: str, report: Path, scratch: Path) -> Path | None:
     pdf = report.with_suffix(".pdf")
     pdf.unlink(missing_ok=True)
     try:
-        subprocess.run(
+        ended = subprocess.run(
             [
                 command,
                 "--headless",
@@ -170,7 +176,30 @@ def _print(command: str, report: Path, scratch: Path) -> Path | None:
         )
     except (OSError, subprocess.SubprocessError):
         return None
-    return pdf if pdf.is_file() and pdf.stat().st_size > 0 else None
+    until = time.monotonic() + (LATE_SECONDS if ended.returncode == 0 else 0)
+    while not _whole(pdf):
+        if time.monotonic() >= until:
+            return None
+        time.sleep(0.1)
+    return pdf
+
+
+def _whole(pdf: Path) -> bool:
+    """Whether the PDF is there to its end, not still being written."""
+    try:
+        return b"%%EOF" in pdf.read_bytes()[-1024:]
+    except OSError:
+        return False
+
+
+def _remove(folder: Path) -> None:
+    """The folder, once the browser has let go of its files; what it never
+    does is left to the system's temporary folder."""
+    until = time.monotonic() + CLOSE_SECONDS
+    shutil.rmtree(folder, ignore_errors=True)
+    while folder.exists() and time.monotonic() < until:
+        time.sleep(0.2)
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def _page_parts(picture: Path, scratch: Path) -> list[Path]:

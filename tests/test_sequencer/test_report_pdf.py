@@ -4,6 +4,12 @@ and a report that stands without one."""
 from __future__ import annotations
 
 import io
+import subprocess
+import threading
+import time
+from pathlib import Path
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 import pytest
 from PIL import Image
@@ -84,6 +90,57 @@ def test_a_browser_that_does_not_print_leaves_no_pdf(tmp_path, monkeypatch):
     report.write_text(REPORT, "utf-8")
     assert pdf.write([report]) == []
     assert not report.with_suffix(".pdf").exists()
+
+
+def _browser_that_ends_first(monkeypatch, code=0, prints=True):
+    """A browser whose command ends before its PDF is written, as Edge's
+    does; the pages it read when it printed."""
+    read = []
+
+    def run(command, **_):
+        target = next(a for a in command if a.startswith("--print-to-pdf="))
+        page = Path(url2pathname(urlparse(command[-1]).path))
+
+        def late():
+            time.sleep(0.3)
+            read.append(page.read_text("utf-8"))
+            with open(target.split("=", 1)[1], "wb") as out:
+                out.write(b"%PDF-1.4 half")
+                out.flush()
+                time.sleep(0.3)
+                out.write(b" and the rest %%EOF\n")
+
+        if prints:
+            threading.Thread(target=late).start()
+        return subprocess.CompletedProcess(command, code)
+
+    monkeypatch.setenv(pdf.BROWSER_ENV, "a-browser")
+    monkeypatch.setattr(pdf.subprocess, "run", run)
+    return read
+
+
+def test_a_pdf_that_comes_after_the_browser_ended_is_waited_for(tmp_path, monkeypatch):
+    read = _browser_that_ends_first(monkeypatch)
+    report = tmp_path / "report.md"
+    report.write_text(REPORT, "utf-8")
+    assert pdf.write([report]) == [report.with_suffix(".pdf")]
+    assert report.with_suffix(".pdf").read_bytes().endswith(b"the rest %%EOF\n")
+    # The page it prints was still there.
+    (page,) = read
+    assert "Simulation report" in page
+
+
+def test_a_browser_that_failed_is_not_waited_for(tmp_path, monkeypatch):
+    _browser_that_ends_first(monkeypatch, code=1, prints=False)
+    report = tmp_path / "report.md"
+    report.write_text(REPORT, "utf-8")
+    start = time.monotonic()
+    assert pdf.write([report]) == []
+    assert time.monotonic() - start < 5
+    # One that says it printed and did not: until the time is up.
+    _browser_that_ends_first(monkeypatch, prints=False)
+    monkeypatch.setattr(pdf, "LATE_SECONDS", 0.3)
+    assert pdf.write([report]) == []
 
 
 def test_a_written_report_comes_as_pdf_where_a_browser_prints(tmp_path, monkeypatch):
