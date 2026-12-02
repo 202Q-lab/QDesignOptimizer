@@ -9,6 +9,8 @@ Ids, for the callbacks:
   "set"|"value"}`` -- an override row of an optional file;
 * ``{"type": "leff", ...}`` / ``{"type": "lefop", ...}`` -- the same
   for a file of a loop's study in Edit for next rounds (``entry_form``);
+* ``{"type": "ffpick", "file": <name>, "path": <forms.key>}`` -- a
+  field's picker of the values the project knows (a MiniStudy's modes);
 * ``{"type": "file-save", "name": <name>}`` -- the file's Save button;
 * ``{"type": "fadd", "file": <name>, "path": <forms.key>}`` and its
   ``{"type": "fadd-choice", ...}`` -- add a new item (a capacitance
@@ -31,6 +33,24 @@ _ON = "on"
 _IDS = ("ff", "fop")
 #: The same in Edit for next rounds (its own callbacks).
 ENTRY_IDS = ("leff", "lefop")
+
+
+def pick_into(text: str, picked: str, multi: bool) -> str:
+    """A field's text with a picked value added to its list (once) or,
+    for a single value, put in its place."""
+    if not multi:
+        return picked
+    import yaml  # pylint: disable=import-outside-toplevel
+
+    try:
+        current = yaml.safe_load(text) if (text or "").strip() else []
+    except yaml.YAMLError:
+        current = None
+    if not isinstance(current, list):
+        current = [current] if current not in (None, "") else []
+    if picked not in [str(c) for c in current]:
+        current.append(picked)
+    return forms.show(current)
 
 
 def file_form(spec: dict, editable: bool) -> list:
@@ -71,12 +91,22 @@ def file_form(spec: dict, editable: bool) -> list:
             spec.get("label", ""),
             lists=[forms.unkey(k) for k in (addable or {})],
         )
+        choices = spec.get("choices") if editable else {}
         if editable and spec.get("studies"):
             out += _studies(
-                root, spec["studies"], name, addable or {}, spec.get("picked") or 0
+                root,
+                spec["studies"],
+                name,
+                addable or {},
+                spec.get("picked") or 0,
+                choices=choices or {},
             )
         else:
-            out.append(_section(root, name, editable, addable=addable or {}))
+            out.append(
+                _section(
+                    root, name, editable, addable=addable or {}, picks=choices or {}
+                )
+            )
         if editable and spec.get("target_templates") is not None:
             out.append(_target_templates(name, spec["target_templates"]))
     if editable:
@@ -152,7 +182,12 @@ def _find(section: forms.Section, path: tuple) -> forms.Section | None:
 
 
 def _studies(
-    root: forms.Section, studies: list, name: str, addable: dict, picked_index=0
+    root: forms.Section,
+    studies: list,
+    name: str,
+    addable: dict,
+    picked_index=0,
+    choices=None,
 ) -> list:
     """A file of several studies (a MiniStudy and its capacitance
     studies), one at a time: which one at the top, then that study's own
@@ -183,6 +218,7 @@ def _studies(
             addable=addable,
             skip=own - {here},
             picked=picked,
+            picks=choices,
         )
         boxes.append(
             html.Div(
@@ -279,7 +315,30 @@ def _hover(item: forms.Field) -> str:
     return f"{known} ({item.kind})" if known else item.kind
 
 
-def _field(item: forms.Field, name: str, editable: bool, ids=_IDS) -> Any:
+def _picker(name: str, path: str, choice: dict) -> Any:
+    """Beside a field whose values the project knows (a MiniStudy's
+    modes): pick one to add to its list, or to set it; the field stays
+    typed, for a name the project does not list."""
+    multi = bool(choice.get("multi"))
+    return html.Div(
+        dcc.Dropdown(
+            id={"type": "ffpick", "file": name, "path": path},
+            options=choice.get("options") or [],
+            value=None,
+            placeholder="add a mode ..." if multi else "pick a mode ...",
+            clearable=False,
+        ),
+        title=(
+            "the project's modes, read off its parameter targets, lowest "
+            "target frequency first: "
+            + ("picked, one is added to the list" if multi else "picked, it is set")
+            + "; a mode the project does not list (a spare) can be typed"
+        ),
+        style={"minWidth": "230px"},
+    )
+
+
+def _field(item: forms.Field, name: str, editable: bool, ids=_IDS, choice=None) -> Any:
     ident = {"type": ids[0], "file": name, "path": forms.key(item.path)}
     if item.kind == "bool":
         control: dcc.Checklist | dcc.Input = dcc.Checklist(
@@ -297,6 +356,14 @@ def _field(item: forms.Field, name: str, editable: bool, ids=_IDS) -> Any:
             placeholder="none" if item.kind == "none" else "",
             className="qs-input" + (" qs-mono" if item.kind == "list" else ""),
         )
+    if choice and editable and item.kind != "bool":
+        control = html.Div(
+            [
+                html.Div(control, style={"flex": "1"}),
+                _picker(name, forms.key(item.path), choice),
+            ],
+            style={"display": "flex", "gap": "6px", "alignItems": "center"},
+        )
     return html.Div(
         className="qs-frow",
         title=_hover(item),
@@ -313,12 +380,14 @@ def _section(
     skip=frozenset(),
     picked=frozenset(),
     ids=_IDS,
+    picks=None,
 ):
     """A form's section, drawn. ``skip``: paths of sections not drawn
     (another study's); ``picked``: keys of fields set by clicking, put
     in a closed "as text" fold; ``ids``: the id types of its fields and
     its items' buttons."""
     addable = addable or {}
+    picks = picks or {}
     body: list[Any] = []
     if section.item and editable:
         path = forms.key(section.path)
@@ -360,14 +429,21 @@ def _section(
                     ),
                     html.Div(
                         className="qs-sec-body",
-                        children=[_field(f, name, editable, ids) for f in clicked],
+                        children=[
+                            _field(f, name, editable, ids, picks.get(forms.key(f.path)))
+                            for f in clicked
+                        ],
                     ),
                 ],
             )
         )
-    body += [_field(f, name, editable, ids) for f in section.fields if f not in clicked]
     body += [
-        _section(c, name, editable, depth + 1, addable, skip, picked, ids)
+        _field(f, name, editable, ids, picks.get(forms.key(f.path)))
+        for f in section.fields
+        if f not in clicked
+    ]
+    body += [
+        _section(c, name, editable, depth + 1, addable, skip, picked, ids, picks)
         for c in section.children
         if c.path not in skip
     ]

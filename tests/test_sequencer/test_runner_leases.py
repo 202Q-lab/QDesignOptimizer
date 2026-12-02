@@ -1,6 +1,7 @@
 """Which queued study the runner starts (2026-11-16): the first that may
-start. One being edited, or one whose ``needs`` have not all run
-successfully, is passed over and the studies after it move up."""
+start. At one being edited the queue pauses until the edit is done; one
+whose ``needs`` have not all run successfully is passed over and the
+studies after it move up."""
 
 from __future__ import annotations
 
@@ -75,19 +76,20 @@ def _wait_for(condition, seconds=10.0):
 # -- being edited ---------------------------------------------------------------
 
 
-def test_a_study_being_edited_is_passed_over_then_run(project):
+def test_the_queue_pauses_at_a_study_being_edited(project):
+    """a runs; b is being edited: the queue waits there (c does not
+    overtake it), then b and c run in order once the edit is done."""
     a, b, c = _queue(project)
-    take_lease(project.queue.folder(a), "you (GUI)", seconds=60)
+    take_lease(project.queue.folder(b), "you (GUI)", seconds=60)
     thread, done = _run_in_background(project)
-    _wait_for(lambda: len(_ran(project)) == 2)  # b and c, not a
-    assert _ran(project) == [b, c]
-    assert project.queue.ids() == [a]
-    # Written once the runner has looked again, a moment after c.
     _wait_for(lambda: "waiting for edits" in st.RunnerState.load(project.out).message)
-    release_lease(project.queue.folder(a), "you (GUI)")
+    time.sleep(0.1)
+    assert _ran(project) == [a]
+    assert project.queue.ids() == [b, c]
+    release_lease(project.queue.folder(b), "you (GUI)")
     thread.join(60)  # a loaded machine (the full suite) is slower
     assert done and done[0].status == st.FINISHED
-    assert _ran(project) == [b, c, a]
+    assert _ran(project) == [a, b, c]
 
 
 def test_stop_ends_a_wait(project):

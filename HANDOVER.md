@@ -90,7 +90,11 @@ For a session that continues this work. Written 2026-12-01.
    inside the GUI's report view (`assets/report_links.js`); queued studies
    and a loop's chain say their study type (`engine/job.py` `study_type`:
    ANMod optimization -- `Words.optimization` -- parameter sweep, single
-   iteration; completed rows do not, `result.json` has no settings). Not there: adding
+   iteration; completed rows do not, `result.json` has no settings); the
+   study editor picks the study type, and a study being edited pauses the
+   queue at it (`runner._next`); a MiniStudy's `modes` / a chained study's
+   `mode` get a picker of the project's modes (backend hook
+   `field_choices`, QDO: read off the parameter targets). Not there: adding
    a new item to a file's list in Edit for next rounds (the study editor's
    Add).
 5. **Not yet seen by the person in the browser**: the review fixes of `89b17d4`.

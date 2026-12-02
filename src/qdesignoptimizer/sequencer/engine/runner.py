@@ -25,12 +25,14 @@ The queue is re-read before every study, so an edit, a reorder or a new
 study made in the GUI while the runner works takes effect for every
 study not yet started. ``STOP`` ends it between studies.
 
-The first study that may start runs; the others move up past one that
-may not yet:
+The queue runs in order. At a study someone is editing (a live lease,
+``lease.py``: open in the GUI's editor, or being written from the
+command line; or a loop's study open in Edit for next rounds) the queue
+pauses: neither it nor the studies after it start until the edit is
+done, so a study is never overtaken while it is being changed.
 
-* one someone is editing (a live lease, ``lease.py``: open in Edit mode
-  in the GUI, or being written from the command line) -- it runs once
-  the edit is done;
+The others move up past one that may not start yet:
+
 * one whose ``needs`` (studies it uses the results of) have not all run
   successfully -- it runs once they have.
 
@@ -41,8 +43,8 @@ may not yet:
 Before each study the runner reloads the project's code if it changed
 (``code_files()``), and records the version it ran with.
 
-With nothing that may start but something being edited, the runner
-waits for the edit. With nothing that may start and nothing being
+Paused at an edit (or with nothing else that may start but something
+being edited), the runner waits for the edit. With nothing that may start and nothing being
 edited -- every study left needs one that is on hold, failed or gone --
 it finishes and says which wait for what.
 
@@ -423,7 +425,8 @@ class Runner:
     def _next(self, keys: list[str]) -> tuple[str | None, bool]:
         """The first queued study that may start now (None if none), and
         whether to wait for one (something is being edited); with None,
-        ``self.state.message`` says what holds them back."""
+        ``self.state.message`` says what holds them back. The queue
+        pauses at a study being edited: nothing after it is looked at."""
         edited, waiting, undecided, broken = [], [], {}, []
         versions: dict[str, str] = {}
         for key in keys:
@@ -438,8 +441,12 @@ class Runner:
             lease = read_lease(folder)
             if lease is not None:
                 edited.append(f"{key} (being edited by {describe(lease)})")
-                self._say_once(key, f"{key} is being edited by {describe(lease)}")
-                continue
+                self._say_once(
+                    key,
+                    f"{key} is being edited by {describe(lease)}: the queue "
+                    "waits here until the edit is done",
+                )
+                break
             try:
                 job = load_job(folder, project.words)
             except JobError:
@@ -457,9 +464,11 @@ class Runner:
                         f"{describe(lease)})"
                     )
                     self._say_once(
-                        key, f"{key} waits: {what} is being edited for the next rounds"
+                        key,
+                        f"{key} waits: {what} is being edited for the next "
+                        "rounds; the queue waits here until it is done",
                     )
-                    continue
+                    break
             unmet = project.unmet_needs(job)
             if unmet:
                 why = ", ".join(f"{n} ({w})" for n, w in unmet.items())

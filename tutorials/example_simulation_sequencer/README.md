@@ -458,11 +458,15 @@ qdesignoptimizer.sequencer guide` prints them. A chip project's own
   passed over. A need that is queued again, or on hold, is waited for
   even if an earlier run of it succeeded: the study runs on its new
   result, not the old one. A study passed over stays where it is, and
-  the studies after it move up. So is one being edited;
-  it runs once the edit is done. With nothing left that may start but
-  something being edited, the runner waits for it; with nothing at all,
-  it finishes and says which study waits for what (a need on hold, or
-  failed). The queue tags such a study "waits for ...".
+  the studies after it move up. With nothing at all left that may
+  start, the runner finishes and says which study waits for what (a
+  need on hold, or failed). The queue tags such a study "waits for ...".
+- **A study being edited pauses the queue.** When the runner reaches a
+  study someone is editing (open in the GUI's editor, being written
+  from the command line, or a loop's study open in Edit for next
+  rounds), it waits there: neither that study nor the ones after it
+  start until the edit is done (Done editing, or the write ends). The
+  studies before it run as usual.
 - A study sequence fills `needs` in itself: each study needs the
   earlier ones of its sequence that write back. An entry can say
   otherwise by number: `needs: [1]`, or `needs: []` for none.

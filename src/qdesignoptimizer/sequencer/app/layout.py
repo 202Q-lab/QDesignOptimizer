@@ -10,6 +10,8 @@ from typing import Any
 import yaml
 from dash import dash_table, dcc, html
 
+from ..engine.backend import Words
+from ..engine.job import study_type
 from ..engine.report import FLOW_TEXT
 from . import form_layout, forms, loop_forms, theme
 
@@ -1141,14 +1143,20 @@ def _waits_tag(row: dict) -> list:
     ]
 
 
+#: Hover of a study being edited: the queue pauses at it.
+EDIT_HOVER = (
+    "The runner does not start this study while it is being edited, and the "
+    "studies after it in the queue wait too; the studies before it run as usual."
+)
+
 #: Hover of a loop study held while it is edited for the next rounds.
 HOLD_HOVER = "The runner does not start this study while it is open in Edit for next rounds, and the studies after it in the queue wait too. Save there (it is then remade with the edits and runs) or leave that view (it runs as it is)."
 
 
 def _editing_tag(row: dict) -> list:
-    """Who else is editing a study, as a tag ([] for no one); a study
-    this GUI edits is skipped by the runner meanwhile, which it says;
-    a loop study open in Edit for next rounds is held, which it says."""
+    """Who is editing a study, as a tag ([] for no one): the queue waits
+    at it (it and the studies after it), which it says; so for a loop
+    study open in Edit for next rounds."""
     if row.get("loop_held"):
         return [
             html.Br(),
@@ -1163,8 +1171,9 @@ def _editing_tag(row: dict) -> list:
         return [
             html.Br(),
             html.Span(
-                "\u270e you are editing it: the runner skips it until Done editing",
+                "\u270e you are editing it: the queue waits here until Done editing",
                 className="qs-tag qs-tag-editing",
+                title=EDIT_HOVER,
             ),
         ]
     if not row.get("editing"):
@@ -1172,9 +1181,9 @@ def _editing_tag(row: dict) -> list:
     return [
         html.Br(),
         html.Span(
-            f"\u270e being edited by {row['editing']}",
+            f"\u270e being edited by {row['editing']}: the queue waits here",
             className="qs-tag qs-tag-editing",
-            title="Edit is blocked here until they are done",
+            title="Edit is blocked here until they are done. " + EDIT_HOVER,
         ),
     ]
 
@@ -1302,6 +1311,8 @@ def details(data: dict | None, words: dict, editing: bool = False) -> Any:
                 data.get("campaigns"),
                 disabled=not editable,
                 variables=data.get("sweep_variables") or {},
+                optimization=data.get("optimization") or "Optimization",
+                check_names=data.get("check_names") or (),
             )
         )
     else:
@@ -1378,13 +1389,23 @@ def details(data: dict | None, words: dict, editing: bool = False) -> Any:
     )
     task = str(job.get(words.get("task", "task"), job.get("task", "")))
     suggestion = "_".join(reversed(task.split(".", 1))).lower()
-    # One control: the new template's name in the button's left part,
-    # Save on its right (an input cannot sit inside a real button: a
-    # click into it would press it).
+    # One control: Save on its left, the new template's name in its right
+    # part (an input cannot sit inside a real button: a click into it
+    # would press it).
     edge = "1px solid #90a4ae"
     buttons.append(
         html.Span(
             [
+                html.Button(
+                    "Save as template",
+                    id="btn-save-template",
+                    className="qs-btn",
+                    style={
+                        "borderRadius": "6px 0 0 6px",
+                        "border": edge,
+                        "margin": "0",
+                    },
+                ),
                 dcc.Input(
                     id="tpl-name",
                     value=f"{suggestion}_tpl" if suggestion else "",
@@ -1392,19 +1413,9 @@ def details(data: dict | None, words: dict, editing: bool = False) -> Any:
                     style={
                         "width": "170px",
                         "border": edge,
-                        "borderRight": "none",
-                        "borderRadius": "6px 0 0 6px",
-                        "padding": "4px 8px",
-                        "margin": "0",
-                    },
-                ),
-                html.Button(
-                    "Save as template",
-                    id="btn-save-template",
-                    className="qs-btn",
-                    style={
+                        "borderLeft": "none",
                         "borderRadius": "0 6px 6px 0",
-                        "border": edge,
+                        "padding": "4px 8px",
                         "margin": "0",
                     },
                 ),
@@ -1508,12 +1519,20 @@ FIELD_HELP = {
         "closer to the targets but take longer. Empty: the project's default."
     ),
     "sweep": (
-        "Solve this study once per value instead of tuning it: "
-        "variable: [value, value, ...] (several variables are stepped "
-        "together; a value may be an =expression or =linspace(...)). Each value "
-        "is a point with one iteration; nothing is written back; an analysis "
-        "can fit the points (the Purcell filter's g from the anticrossing). "
-        "Empty: an ordinary study that tunes."
+        "A parameter sweep: the study is solved once per point instead of "
+        "being tuned. Pick a design variable and give its values (or from / "
+        "to / points); several variables are stepped together, point i taking "
+        "entry i of each, so their lists need one length. A value may be an "
+        "=expression or =linspace(...). Each point is one iteration and "
+        "nothing is written back; an analysis can fit the points (the Purcell "
+        "filter's g from the anticrossing)."
+    ),
+    "study_type": (
+        "What the study does. Optimization: it simulates, then steps its "
+        "design variables towards the targets, an iteration a solve, for its "
+        "iterations. Parameter sweep: one solve per value of the swept design "
+        "variables, nothing stepped or written back. Single iteration: one "
+        "solve, nothing stepped (iterations: 1)."
     ),
     "timeout_hours": (
         "The most hours this study may take. Past it the study is cut off "
@@ -1530,23 +1549,31 @@ FIELD_HELP = {
         "frequency between passes). Empty: the MiniStudy's own."
     ),
     "checks": (
-        "Checks the study must pass to count as done, comma-separated. "
-        "converged: every target within its tolerance. A study that fails a "
-        "check writes nothing back."
+        "Checks the study must pass to count as done, comma-separated, e.g. "
+        "converged, mode_identity. A study that fails a check counts as "
+        "failed and writes nothing back (then on failure decides what the "
+        "runner does). Empty: no checks."
     ),
     "on_failure": (
-        "If this study fails: abort stops the runner here (nothing after it "
-        "runs until you start again); continue goes on with the next study."
+        "What the runner does when this study fails (an error, a failed "
+        "check, a time limit). abort: the runner stops right there -- this "
+        "study is marked failed and nothing after it starts; the rest stays "
+        "queued until you press Start again. continue: this study is marked "
+        "failed and the runner goes on with the next one (a study that needs "
+        "this one keeps waiting until it is queued again and succeeds)."
     ),
     "save": (
-        "Write the tuned design variables back to the design (the project's "
-        "or the campaign's store) when the study succeeds. Off: it only "
-        "reports what it found."
+        "Write back on success: when the study succeeds (its checks pass), "
+        "the design variables it tuned are written into the design -- the "
+        "project's design variables, or its campaign's -- so the studies "
+        "after it start from them. Off: it only reports what it found and "
+        "the design is left as it was. A sweep never writes back."
     ),
     "needs": (
         "Ids of studies that must have run successfully before this one may "
-        "start (it uses what they wrote back, or their results). Until then "
-        "the runner passes it over and runs the ones after it."
+        "start (it uses what they wrote back, or their results), "
+        "comma-separated: L01-sweep-r1a1, x-2454-r1_frequency. Until then the "
+        "runner passes it over and runs the ones after it."
     ),
     "notes": "Your notes on this study: shown in the queue and in the report.",
     "campaign": (
@@ -1562,6 +1589,35 @@ FIELD_HELP = {
 }
 
 
+#: What each named check means (a project names its own:
+#: ``backend.check_names()``).
+CHECK_HELP = {
+    "converged": "every target within its tolerance at the end",
+    "mode_identity": "each solved mode is the one intended (no swapped or "
+    "spurious mode), checked on every iteration",
+}
+
+#: on failure's choices, said in the dropdown itself.
+ON_FAILURE_OPTIONS = [
+    {"label": "abort: stop the runner here", "value": "abort"},
+    {"label": "continue: go on with the next study", "value": "continue"},
+]
+
+
+def checks_help(names) -> str:
+    """The checks field's hover, with this project's checks."""
+    names = sorted(names or [])
+    if not names:
+        return _help("checks")
+    listed = "; ".join(f"{n}: {CHECK_HELP[n]}" if n in CHECK_HELP else n for n in names)
+    return (
+        "Checks the study must pass to count as done, comma-separated, e.g. "
+        f"{', '.join(names)}. This project's: {listed}. A study that fails a "
+        "check counts as failed and writes nothing back (then on failure "
+        "decides what the runner does). Empty: no checks."
+    )
+
+
 def _help(name: str) -> str:
     return FIELD_HELP.get(
         name,
@@ -1570,8 +1626,27 @@ def _help(name: str) -> str:
     )
 
 
+#: The study types besides the project's optimization (``study_type``).
+SWEEP_TYPE, SINGLE_TYPE = "Parameter sweep", "Single iteration"
+
+
+def study_type_options(optimization: str, keys) -> list[str]:
+    """The study types the editor offers: Single iteration only where
+    the project has an ``iterations`` setting."""
+    out = [optimization, SWEEP_TYPE]
+    if "iterations" in (keys or ()):
+        out.append(SINGLE_TYPE)
+    return out
+
+
 def _job_form(
-    job: dict, keys=(), campaigns=None, disabled: bool = False, variables=None
+    job: dict,
+    keys=(),
+    campaigns=None,
+    disabled: bool = False,
+    variables=None,
+    optimization: str = "Optimization",
+    check_names=(),
 ) -> Any:
     def field(label, child, name=""):
         return html.Div(
@@ -1581,11 +1656,44 @@ def _job_form(
         )
 
     settings = job.get("settings") or {}
+    kinds = study_type_options(optimization, keys)
+    kind = study_type(
+        settings, bool(job.get("simulation_only")), Words(optimization=optimization)
+    )
+    if kind not in kinds:
+        kind = optimization
+    picker = html.Div(
+        className="qs-frow",
+        title=_help("study_type"),
+        children=[
+            html.Label("study type", style={"cursor": "help"}),
+            dcc.RadioItems(
+                id="solve-type",
+                options=[
+                    {"label": f" {k}", "value": k, "disabled": disabled} for k in kinds
+                ],
+                value=kind,
+                inline=True,
+                inputStyle={"marginLeft": "10px"},
+            ),
+        ],
+    )
+    hidden = {"display": "none"}
     rows = [
         (
-            sweep_editor(settings.get("sweep"), variables or {}, disabled)
+            html.Div(
+                sweep_editor(settings.get("sweep"), variables or {}, disabled),
+                id={"type": "solve-part", "name": "sweep"},
+                style={} if kind == SWEEP_TYPE else hidden,
+            )
             if name == "sweep"
             else html.Div(
+                **(
+                    {"id": {"type": "solve-part", "name": "iterations"}}
+                    if name == "iterations"
+                    else {}
+                ),
+                style=(hidden if name == "iterations" and kind != optimization else {}),
                 className="qs-frow",
                 title=_help(name),
                 children=[
@@ -1611,13 +1719,6 @@ def _job_form(
         for name in _setting_names(job, keys)
     ]
     extra = []
-    if settings.get("sweep"):
-        extra.append(
-            html.Div(
-                "a sweep solves each point once: its iterations setting is not " "used",
-                className="qs-small qs-muted",
-            )
-        )
     if job.get("analysis"):
         analysis = job["analysis"]
         declared = job.get("declared_outputs") or {}
@@ -1644,60 +1745,69 @@ def _job_form(
         )
     return html.Div(
         [
-            html.Div([html.B("How it is solved"), *rows], className="qs-form"),
+            html.Div([html.B("How it is solved"), picker, *rows], className="qs-form"),
             *extra,
             html.Div(
                 className="qs-bar",
                 children=[
                     html.Label(
-                        "checks", title=_help("checks"), style={"cursor": "help"}
+                        "checks",
+                        title=checks_help(check_names),
+                        style={"cursor": "help"},
                     ),
-                    dcc.Input(
-                        id={"type": "jf", "name": "checks"},
-                        value=", ".join(job.get("checks") or []),
-                        style={"width": "180px"},
-                        disabled=disabled,
+                    html.Span(
+                        dcc.Input(
+                            id={"type": "jf", "name": "checks"},
+                            value=", ".join(job.get("checks") or []),
+                            placeholder=", ".join(sorted(check_names or [])) or "none",
+                            style={"width": "200px"},
+                            disabled=disabled,
+                        ),
+                        title=checks_help(check_names),
                     ),
                     html.Label(
                         "on failure",
                         title=_help("on_failure"),
                         style={"cursor": "help"},
                     ),
-                    dcc.Dropdown(
-                        id={"type": "jf", "name": "on_failure"},
-                        options=["abort", "continue"],
-                        value=job.get("on_failure", "abort"),
-                        clearable=False,
-                        style={"minWidth": "120px"},
-                        disabled=disabled,
+                    html.Div(
+                        dcc.Dropdown(
+                            id={"type": "jf", "name": "on_failure"},
+                            options=ON_FAILURE_OPTIONS,
+                            value=job.get("on_failure", "abort"),
+                            clearable=False,
+                            searchable=False,
+                            disabled=disabled,
+                        ),
+                        title=_help("on_failure"),
+                        style={"minWidth": "270px"},
                     ),
                     html.Span(
-                        "?",
+                        dcc.Checklist(
+                            id={"type": "jf", "name": "save"},
+                            options=[
+                                {
+                                    "label": " write back on success",
+                                    "value": "save",
+                                    "disabled": disabled,
+                                }
+                            ],
+                            value=["save"] if job.get("save") else [],
+                            inline=True,
+                        ),
                         title=_help("save"),
-                        className="qs-muted",
-                        style={"cursor": "help", "padding": "0 4px"},
-                    ),
-                    dcc.Checklist(
-                        id={"type": "jf", "name": "save"},
-                        options=[
-                            {
-                                "label": " write back on success",
-                                "value": "save",
-                                "disabled": disabled,
-                            }
-                        ],
-                        value=["save"] if job.get("save") else [],
-                        inline=True,
+                        style={"cursor": "help"},
                     ),
                 ],
             ),
             field(
-                "needs (ids of studies that must have run first)",
+                "needs (ids of studies that must have run first, comma-separated)",
                 name="needs",
                 child=dcc.Input(
                     id={"type": "jf", "name": "needs"},
                     value=", ".join(job.get("needs") or []),
-                    placeholder="none: it can run whenever its turn comes",
+                    placeholder="none: it can run whenever its turn comes "
+                    "(several: id1, id2)",
                     style={"width": "100%"},
                     disabled=disabled,
                 ),
@@ -1910,9 +2020,10 @@ def details_problems(snap: dict, selected: dict | None) -> Any:
                 [
                     html.B("Being edited by "),
                     row["editing"],
-                    ": Edit is blocked until they are done. What you see is "
-                    "as it was when you opened it: open the study again "
-                    "to see their changes.",
+                    ": Edit is blocked until they are done, and the queue "
+                    "waits at this study meanwhile. What you see is as it was "
+                    "when you opened it: open the study again to see their "
+                    "changes.",
                 ],
                 className="qs-warning",
             )
@@ -2775,8 +2886,15 @@ def sequence_editor(view: dict) -> Any:
     study, and the studies in order. Saved as study_sequences/<file>.yaml."""
     d = view.get("defaults") or {}
 
-    def row(label, child):
-        return html.Div(className="qs-frow", children=[html.Label(label), child])
+    def row(label, child, hint=""):
+        return html.Div(
+            className="qs-frow",
+            title=hint or None,
+            children=[
+                html.Label(label, style={"cursor": "help"} if hint else None),
+                child,
+            ],
+        )
 
     title = "New study sequence" if view.get("new") else f"Study sequence {view['key']}"
     return html.Div(
@@ -2850,6 +2968,9 @@ def sequence_editor(view: dict) -> Any:
                     className="qs-input",
                     placeholder="iterations: 3",
                 ),
+                "settings every study of the sequence starts with, as name: "
+                "value pairs, e.g. iterations: 3, timeout_hours: 2; a study's "
+                "own settings win",
             ),
             row(
                 "checks",
@@ -2859,23 +2980,38 @@ def sequence_editor(view: dict) -> Any:
                     className="qs-input",
                     placeholder=", ".join(view.get("check_names") or []),
                 ),
+                checks_help(view.get("check_names")),
             ),
             html.Div(
                 className="qs-bar",
                 children=[
-                    dcc.Checklist(
-                        id={"type": "seq", "name": "d_save"},
-                        options=[{"label": " write back on success", "value": "save"}],
-                        value=["save"] if d.get("save") else [],
-                        inline=True,
+                    html.Span(
+                        dcc.Checklist(
+                            id={"type": "seq", "name": "d_save"},
+                            options=[
+                                {"label": " write back on success", "value": "save"}
+                            ],
+                            value=["save"] if d.get("save") else [],
+                            inline=True,
+                        ),
+                        title=_help("save"),
+                        style={"cursor": "help"},
                     ),
-                    html.Label("on failure"),
-                    dcc.Dropdown(
-                        id={"type": "seq", "name": "d_on_failure"},
-                        options=["abort", "continue"],
-                        value=d.get("on_failure", "abort"),
-                        clearable=False,
-                        style={"minWidth": "120px"},
+                    html.Label(
+                        "on failure",
+                        title=_help("on_failure"),
+                        style={"cursor": "help"},
+                    ),
+                    html.Div(
+                        dcc.Dropdown(
+                            id={"type": "seq", "name": "d_on_failure"},
+                            options=ON_FAILURE_OPTIONS,
+                            value=d.get("on_failure", "abort"),
+                            clearable=False,
+                            searchable=False,
+                        ),
+                        title=_help("on_failure"),
+                        style={"minWidth": "270px"},
                     ),
                 ],
             ),
@@ -4651,7 +4787,11 @@ def sweep_compose(rows: list[dict], variables: dict) -> tuple[dict, list[str], s
             + ", ".join(f"{k} {c}" for k, c in counts.items() if c is not None)
         )
     if not sweep:
-        summary = "none: an ordinary study that tunes"
+        summary = (
+            "no points yet: pick a design variable and give its values"
+            if rows
+            else "no points yet: add a variable to sweep"
+        )
     elif known:
         summary = f"{known.pop()} points" + (
             f", {len(sweep)} variables stepped together" if len(sweep) > 1 else ""
@@ -4764,7 +4904,7 @@ def sweep_editor(value: Any, variables: dict, disabled: bool) -> Any:
         className="qs-field",
         title=_help("sweep"),
         children=[
-            html.Label("sweep", style={"cursor": "help"}),
+            html.Label("sweep", title=_help("sweep"), style={"cursor": "help"}),
             dcc.Store(id="sw-vars", data=variables or {}),
             html.Div(id="sw-rows", children=sweep_rows(rows, variables, disabled)),
             *(

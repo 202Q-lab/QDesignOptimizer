@@ -1326,6 +1326,11 @@ class Bridge:
                         if kind in ("queue", "hold")
                         else {}
                     ),
+                    "choices": (
+                        _field_choices(project, spec.name, data)
+                        if kind in ("queue", "hold")
+                        else {}
+                    ),
                     "studies": (
                         _studies(project, spec.name, data)
                         if kind in ("queue", "hold")
@@ -1366,6 +1371,8 @@ class Bridge:
             "has_inputs": (folder / INPUTS).is_dir(),
             "has_resolved": (folder / RESOLVED).is_dir(),
             "settings_keys": sorted(project.backend.settings_keys()),
+            "optimization": project.words.optimization,
+            "check_names": sorted(project.backend.check_names()),
             "sweep_variables": (
                 _sweep_variables(project, folder, campaign)
                 if kind in ("queue", "hold")
@@ -2739,6 +2746,19 @@ def _addable(project, name: str) -> dict:
     try:
         return {forms.key(p): c for p, c in (hook(name) or {}).items()}
     except Exception:  # noqa: BLE001 -- nothing can be added then
+        return {}
+
+
+def _field_choices(project, name: str, data) -> dict:
+    """``{forms.key(field path): {"options", "multi"}}``: what a file's
+    fields can be picked from (``backend.field_choices``: a MiniStudy's
+    modes, say)."""
+    hook = getattr(project.backend, "field_choices", None)
+    if hook is None:
+        return {}
+    try:
+        return {forms.key(p): c for p, c in (hook(name, data) or {}).items()}
+    except Exception:  # noqa: BLE001 -- the fields are then typed only
         return {}
 
 

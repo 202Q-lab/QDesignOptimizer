@@ -6,7 +6,7 @@ import json
 from typing import Any
 
 import yaml
-from dash import ALL, Dash, Input, Output, State, ctx, dcc, html, no_update
+from dash import ALL, MATCH, Dash, Input, Output, State, ctx, dcc, html, no_update
 from dash.exceptions import PreventUpdate
 
 from ..engine.job import numbers
@@ -61,6 +61,34 @@ def _entry_texts(texts, text_ids, ff, ff_ids, raws, raw_ids) -> dict[str, str]:
             else Bridge.loop_entry_file(name, text or "", edits.get(name))
         )
     return out
+
+
+def _solve_type_parts(
+    kind: str, parts: list[str], fields: dict, rows: list[dict], variables: dict
+) -> tuple[list[dict], dict]:
+    """For a study type picked in the editor: the style of each of its
+    parts (``iterations``, ``sweep``), and the fields to change
+    (``{"setting:sweep": ..., "setting:iterations": ...}``)."""
+    hidden = {"display": "none"}
+    out: dict[str, str] = {}
+    iterations = "setting:iterations"
+    if kind == layout.SWEEP_TYPE:
+        sweep, _, _ = layout.sweep_compose(rows, variables)
+        out["setting:sweep"] = layout._setting_text(  # pylint: disable=protected-access
+            sweep or None
+        )
+        shown = {"sweep"}
+    elif kind == layout.SINGLE_TYPE:
+        out["setting:sweep"] = ""
+        out[iterations] = "1"
+        shown = set()
+    else:  # the project's optimization
+        out["setting:sweep"] = ""
+        if str(fields.get(iterations) or "").strip() == "1":
+            out[iterations] = ""  # the project's default
+        shown = {"iterations"}
+    out = {k: v for k, v in out.items() if k in fields and fields[k] != v}
+    return [{} if p in shown else hidden for p in parts], out
 
 
 def trig_type(trig) -> str:
@@ -1905,6 +1933,50 @@ def register_editor_callbacks(app, bridge) -> None:
             layout._setting_text(sweep) if sweep else ""
         )  # pylint: disable=protected-access
         return text, layout.sweep_check_view(problems, summary)
+
+    @app.callback(
+        Output(
+            {"type": "ff", "file": MATCH, "path": MATCH}, "value", allow_duplicate=True
+        ),
+        Output({"type": "ffpick", "file": MATCH, "path": MATCH}, "value"),
+        Input({"type": "ffpick", "file": MATCH, "path": MATCH}, "value"),
+        State({"type": "ff", "file": MATCH, "path": MATCH}, "value"),
+        prevent_initial_call=True,
+    )
+    def _field_pick(picked, text):
+        """A value picked beside a field (a mode): added to the field's
+        list, or put in its place; the picker cleared."""
+        if not picked:
+            raise PreventUpdate
+        multi = str(text or "").strip().startswith("[")
+        return form_layout.pick_into(text or "", picked, multi), None
+
+    @app.callback(
+        Output({"type": "solve-part", "name": ALL}, "style"),
+        Output({"type": "jf", "name": ALL}, "value", allow_duplicate=True),
+        Input("solve-type", "value"),
+        State({"type": "solve-part", "name": ALL}, "id"),
+        State({"type": "jf", "name": ALL}, "value"),
+        State({"type": "jf", "name": ALL}, "id"),
+        State({"type": "sw", "field": ALL, "index": ALL}, "value"),
+        State({"type": "sw", "field": ALL, "index": ALL}, "id"),
+        State("sw-vars", "data"),
+        prevent_initial_call=True,
+    )
+    def _solve_type(kind, part_ids, values, ids, sw_values, sw_ids, variables):
+        """The study type picked: what it shows (iterations for an
+        optimization, the sweep's rows for a sweep) and the settings it
+        sets (a sweep's points from its rows, or none; iterations 1 for a
+        single iteration, the project's default for an optimization that
+        had 1)."""
+        styles, out = _solve_type_parts(
+            kind,
+            [i["name"] for i in part_ids or []],
+            {i["name"]: v for i, v in zip(ids or [], values or [])},
+            _sweep_rows_from(sw_values, sw_ids),
+            variables or {},
+        )
+        return styles, [out.get(i["name"], no_update) for i in ids or []]
 
     @app.callback(
         Output("loop-check", "children"),

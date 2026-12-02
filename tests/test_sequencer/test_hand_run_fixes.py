@@ -271,7 +271,9 @@ def test_the_gui_adds_with_why_and_sets_a_campaign_value(project):
         (project.root / "campaigns" / "tuneup" / "store.meta.json").read_text("utf-8")
     )
     assert meta["A_value"]["latest"]["set_by"] == "you (GUI)"
-    assert "the runner skips it" in str(_editing_tag({"self_edit": True}))
+    assert "the queue waits here until Done editing" in str(
+        _editing_tag({"self_edit": True})
+    )
 
 
 # -- stop now, remove, prune, export, notify ------------------------------------

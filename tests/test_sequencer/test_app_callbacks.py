@@ -388,7 +388,7 @@ def test_every_study_field_explains_itself_on_hover():
         "timeout_hours",
     ):
         assert layout.FIELD_HELP[name][:40] in form, name
-    assert "none: an ordinary study that tunes" in form
+    assert "no points yet: add a variable to sweep" in form
     assert "a setting of this project's studies" in layout._help(
         "odd"
     )  # pylint: disable=protected-access
@@ -440,7 +440,7 @@ def test_the_sweep_editor_checks_as_typed():
     def problems_of(rows):
         return layout.sweep_compose(rows, VARS)[1]
 
-    assert layout.sweep_compose([], VARS)[2] == "none: an ordinary study that tunes"
+    assert layout.sweep_compose([], VARS)[2] == "no points yet: add a variable to sweep"
     assert any(
         "not in the unit" in p
         for p in problems_of(
@@ -681,3 +681,83 @@ def test_a_study_says_its_type(loop_bridge):
     )
     assert snap["rows"][0]["study_type"] == "Parameter sweep"
     assert "qs-tag-type" in str(layout.queue_table(snap, None))
+
+
+def test_the_study_type_picks_what_is_shown_and_set():
+    from qdesignoptimizer.sequencer.app.callbacks import _solve_type_parts
+
+    parts = ["iterations", "sweep"]
+    fields = {"setting:iterations": "3", "setting:sweep": ""}
+    rows = [{"var": "A_value", "mode": "list", "values": "1um, 2um"}]
+    styles, out = _solve_type_parts(
+        "Parameter sweep", parts, fields, rows, {"A_value": "1um"}
+    )
+    assert styles == [{"display": "none"}, {}]
+    assert out == {"setting:sweep": "{A_value: [1um, 2um]}"}
+    styles, out = _solve_type_parts("Single iteration", parts, fields, rows, {})
+    assert styles == [{"display": "none"}, {"display": "none"}]
+    assert out == {"setting:iterations": "1"}
+    one = {"setting:iterations": "1", "setting:sweep": "{A_value: [1um]}"}
+    styles, out = _solve_type_parts("ANMod optimization", parts, one, rows, {})
+    assert styles == [{}, {"display": "none"}]
+    assert out == {"setting:iterations": "", "setting:sweep": ""}
+
+
+def test_the_editor_explains_its_fields(bridge):
+    bridge.add("task", "A.calibrate")
+    (job_id,) = bridge.project.queue.ids()
+    data = bridge.details("queue", job_id)
+    form = str(
+        layout._job_form(  # pylint: disable=protected-access
+            data["job"],
+            data["settings_keys"],
+            optimization=data["optimization"],
+            check_names=data["check_names"],
+        )
+    )
+    assert "solve-type" in form and "'label': ' Parameter sweep'" in form
+    # The fake has no iterations setting: no Single iteration to pick.
+    assert "'label': ' Single iteration'" not in form
+    assert layout.study_type_options("ANMod optimization", ["iterations"]) == [
+        "ANMod optimization",
+        "Parameter sweep",
+        "Single iteration",
+    ]
+    assert "abort: stop the runner here" in form
+    assert "e.g. converged" in form and "comma-separated" in form
+    assert "Write back on success: when the study succeeds" in form
+
+
+def test_a_ministudys_modes_are_picked_from_the_projects():
+    from qdesignoptimizer.sequencer.app import form_layout
+    from qdesignoptimizer.sequencer.backends.qdo import mode_options
+
+    targets = {
+        "resonator_R1_freq": 5.2e9,
+        "resonator_R1_kappa": 0.6e6,
+        "resonator_R2_freq": 4.9e9,
+        "qubit_a_to_resonator_R1_nonlin": 1e6,
+    }
+    assert mode_options(targets) == [
+        {"value": "resonator_R2", "label": "resonator_R2 (4.9 GHz)"},
+        {"value": "resonator_R1", "label": "resonator_R1 (5.2 GHz)"},
+        {"value": "qubit_a", "label": "qubit_a"},
+    ]
+    assert form_layout.pick_into("[resonator_R1]", "resonator_R2", True) == (
+        "[resonator_R1, resonator_R2]"
+    )
+    assert form_layout.pick_into("[resonator_R1]", "resonator_R1", True) == (
+        "[resonator_R1]"
+    )
+    assert form_layout.pick_into("[]", "qubit_a", True) == "[qubit_a]"
+    assert form_layout.pick_into("resonator_R1", "qubit_a", False) == "qubit_a"
+    spec = {
+        "name": "mini_study.yaml",
+        "data": {"class": "a:MiniStudy", "args": {"modes": ["resonator_R1"]}},
+        "choices": {
+            '["args", "modes"]': {"options": mode_options(targets), "multi": True}
+        },
+    }
+    drawn = str(form_layout.file_form(spec, True))
+    assert "ffpick" in drawn and "add a mode ..." in drawn
+    assert "ffpick" not in str(form_layout.file_form(spec, False))

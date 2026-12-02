@@ -1447,6 +1447,33 @@ class QDOBackend(SwitchableStore):
             }
         return {}
 
+    def field_choices(self, name: str, data: Any) -> dict[tuple, dict]:
+        """What a study file's fields can be picked from:
+        ``{field path: {"options": [{"value", "label"}], "multi": bool}}``.
+        The MiniStudy's ``modes`` and each chained study's ``mode``: the
+        project's modes, read off its parameter targets as the mode check
+        reads them (``_param_modes``), lowest target frequency first."""
+        if name != MINISTUDY or not isinstance(data, dict):
+            return {}
+        try:
+            targets = dict(self.project.parameter_targets())
+        except Exception:  # noqa: BLE001 -- nothing to pick from then
+            return {}
+        options = mode_options(targets)
+        if not options:
+            return {}
+        args = data.get("args") or {}
+        out: dict[tuple, dict] = {}
+        if "modes" in args:
+            out[("args", "modes")] = {"options": options, "multi": True}
+        for n, chained in enumerate(args.get("capacitance_matrix_studies") or []):
+            if isinstance(chained, dict) and "mode" in (chained.get("args") or {}):
+                out[("args", "capacitance_matrix_studies", n, "args", "mode")] = {
+                    "options": options,
+                    "multi": False,
+                }
+        return out
+
     def make_item(self, name: str, choice: str) -> dict:
         """A new, blank list item for ``item_choices``' ``choice``."""
         from . import qdo_files as qf
@@ -2955,6 +2982,28 @@ def _param_modes(names) -> set:
                 if name.endswith(suffix):
                     out.add(name[: -len(suffix)])
                     break
+    return out
+
+
+def mode_options(targets: dict) -> list[dict]:
+    """The modes of a project's parameter targets as picker options,
+    lowest target frequency first (``resonator_R2 (4.9 GHz)``); a mode
+    with no frequency target last, by name."""
+
+    def freq(mode: str):
+        value = targets.get(f"{mode}_freq")
+        number = isinstance(value, (int, float)) and not isinstance(value, bool)
+        return float(value) if number else None
+
+    def order(mode: str):
+        f = freq(mode)
+        return (f is None, f or 0.0, mode)
+
+    out = []
+    for mode in sorted(_param_modes(targets), key=order):
+        f = freq(mode)
+        label = f"{mode} ({f / 1e9:.4g} GHz)" if f is not None else mode
+        out.append({"value": mode, "label": label})
     return out
 
 
