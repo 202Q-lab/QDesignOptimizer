@@ -247,10 +247,6 @@ def test_each_design_value_links_to_the_study_that_decided_it(project):
     html = pdf._html(full)  # pylint: disable=protected-access
     assert f'id="{target}"' in html
     assert f'href="#{target}"' in html
-    # Not adding the writers keeps exactly what was picked.
-    assert [
-        r["id"] for r in rp.collect(workspace, [later_run["key"]], writers=False)
-    ] == [later]
 
 
 def test_a_value_a_loop_set_links_to_the_loops_section():

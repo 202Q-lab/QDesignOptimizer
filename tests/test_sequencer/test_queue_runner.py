@@ -331,7 +331,7 @@ def test_cli(tmp_path, capsys):
     assert "queue (0)" in out and "done" in out
 
 
-# -- review fixes (2026-11-10) -----------------------------------------
+# -- regressions ------------------------------------------------------------
 
 
 def test_a_single_check_name_in_a_sequence_is_not_split(tmp_path):
@@ -469,7 +469,7 @@ def test_requeue_keeps_a_task_slug_that_ends_in_r2(project):
 
 
 def test_a_check_that_crashes_releases_the_study(project):
-    """Review 2026-11-10: an exception between claim and release left
+    """An exception between claim and release left
     the study hidden as .claimed-<id> for good."""
     job_id = project.add("A.calibrate")
     original = project.backend.check_folder
@@ -555,7 +555,8 @@ def test_the_store_write_retries_while_the_file_is_held(tmp_path, monkeypatch):
         real(src, dst)
 
     monkeypatch.setattr(_store.os, "replace", flaky)
-    monkeypatch.setattr(_store.time, "sleep", lambda s: None)
+    monkeypatch.setattr(st.time, "sleep", lambda s: None)
+    monkeypatch.setattr(_store, "_TRIES", 1)
     assert _store.update_json(path, {"L": "2um"}) == {"L": "2um"}
     assert json.loads(path.read_text()) == {"L": "2um"}
 
@@ -570,7 +571,7 @@ def test_the_store_write_retries_while_the_file_is_held(tmp_path, monkeypatch):
     assert [p.name for p in tmp_path.iterdir()] == ["dv.json"]
 
 
-# -- review round 3 (2026-11-10) -----------------------------------------
+# -- regressions ------------------------------------------------------------
 
 
 def test_yaml_number_strings_become_numbers_in_settings(tmp_path):
@@ -590,12 +591,6 @@ def test_yaml_number_strings_become_numbers_in_settings(tmp_path):
 
 
 def test_any_malformed_study_yaml_is_a_job_error():
-    from qdesignoptimizer.sequencer.engine.job import (
-        JobError,
-        parse_completed,
-        parse_job,
-    )
-
     for bad in (
         {"task": "A", "checks": 5},
         {"task": "A", "notes": [1]},
@@ -678,7 +673,7 @@ def test_the_lock_waits_out_a_brief_check(project):
     st.release_lock(st.acquire_lock(project.out, wait=2.0))
 
 
-# -- on hold: out/hold/, which the runner never reads (2026-11-15) -----------
+# -- on hold: out/hold/, which the runner never reads ------------------------
 
 
 def test_a_study_on_hold_is_skipped_until_it_is_queued(project):
@@ -735,7 +730,7 @@ def test_cli_park_and_unpark(tmp_path, capsys):
     assert "on hold:" in capsys.readouterr().out
 
 
-def test_completed_names_are_read(project):
+def test_completed_names_are_read():
     stamp = "2026-11-12T09-00-02"
     assert parse_completed(f"s001-tune_ATS1-ats1_kappa_{stamp}") == (
         "s001-tune_ATS1-ats1_kappa",
@@ -766,9 +761,8 @@ def test_a_name_sort_groups_a_sequence(project):
     assert ids[2].startswith("x-") and ids[2].endswith("-b_measure")
 
 
-def test_sequence_ids_go_on_past_older_and_wider_numbers(project, tmp_path):
-    """Two-digit ids of older queues and numbers past 999 are read as
-    numbers: the next id is one past the highest."""
+def test_sequence_ids_are_compared_as_numbers(project):
+    """Whatever their width: the next id is one past the highest."""
     for old in ("s07-x-a", "s99-x-b"):
         (project.queue.out / "queue" / old).mkdir(parents=True)
     assert project.queue.next_sequence_id() == "s100"

@@ -1,4 +1,5 @@
-"""A desktop notification when a run ends (``run --notify``).
+"""Desktop notifications of the runner (``run --notify``): for each failed
+study and when it ends.
 
 Windows only, through PowerShell and the system's own toast API: no
 package, no service, nothing leaves the machine. Elsewhere, or when it

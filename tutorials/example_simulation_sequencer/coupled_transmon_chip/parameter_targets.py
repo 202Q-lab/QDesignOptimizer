@@ -3,7 +3,8 @@
 The tutorial chip's targets (``examples_coupled_transmon_chip``), plus a
 charge-line T1 limit for qubit 2, so that ``Q2.qubit_charge_line`` has a
 target too, and without the tee's coupling-capacitance target, which no
-study here tunes. Edit a value and the next queued study uses it.
+study here tunes. Edit a value and every study that has not started yet
+uses it.
 """
 
 import names as n

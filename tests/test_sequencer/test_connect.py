@@ -1,4 +1,4 @@
-"""The left side of the GUI (2026-11-15): connected project folders,
+"""The left side of the GUI: connected project folders,
 one project worked on at a time, campaigns picked to work in."""
 
 from __future__ import annotations

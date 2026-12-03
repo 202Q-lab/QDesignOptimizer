@@ -1,7 +1,7 @@
 """Study sequence files: a named sequence of studies, enqueued in one go.
 
 A study sequence does not run. Enqueueing it writes one study folder per
-entry, tagged ``s<NN>-<entry>``; from then on each folder is an ordinary
+entry, its id ``s<NNN>-<sequence>-<study>``; from then on each folder is an ordinary
 queued study. Study sequences come from a project's adapter (``sequencer.py``) or
 from a YAML file like this::
 
@@ -42,7 +42,7 @@ _TOP = {
     "why_ordered",
     "defaults",
     "studies",
-    "notes",
+    "notes",  # for the reader of the file
     "campaign",
     "repeat",
 }
@@ -58,7 +58,7 @@ _ENTRY = {
     "parameter_targets",
 }
 #: An entry's own keys, which ``defaults`` cannot set.
-_OWN = {"name"}
+_OWN = {"name", "needs"}
 
 
 class SequenceError(ValueError):
@@ -105,7 +105,7 @@ def parse_sequence(
     elif not isinstance(defaults.get("settings") or {}, dict):
         problems.append("defaults: settings must be a mapping")
         defaults = {k: v for k, v in defaults.items() if k != "settings"}
-    bad = sorted(set(defaults) - _ENTRY)
+    bad = sorted(set(defaults) - _ENTRY | set(defaults) & _OWN)
     names: dict[str, int] = {}  # an entry's name: its number
     if bad:
         problems.append(f"defaults cannot set {bad}")

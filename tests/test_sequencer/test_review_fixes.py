@@ -1,5 +1,4 @@
-"""Regressions for the findings of the review of write records
-and studies made from scratch."""
+"""Write records, damaged files and paths that are too long."""
 
 from __future__ import annotations
 
@@ -25,20 +24,7 @@ def project(tmp_path):
     return make_project(tmp_path)
 
 
-# -- 1. a launch never strands a study -----------------------------------
-
-
-def _quick(project):
-    """``_launch_lock`` without the wait, so a refusal is immediate."""
-    real = project._launch_lock
-
-    def lock(wait):
-        return real(wait=min(wait, 0.2))
-
-    return lock
-
-
-# -- 3. the write record -------------------------------------------------
+# -- the write record ----------------------------------------------------
 
 
 def test_a_recovered_write_back_is_not_recorded_twice(project):
@@ -175,7 +161,7 @@ def test_a_value_edited_by_hand_says_so(project):
     assert sources_text(store)["A_value"].startswith("edited since")
 
 
-# -- 5. a "~" in a project's folder name ---------------------------------
+# -- an "@" in a project's folder name ------------------------------------
 
 
 def test_an_at_sign_in_a_project_name_is_not_a_study_on_hold(tmp_path):
@@ -204,7 +190,7 @@ def test_a_target_file_that_is_a_list_says_what_is_wrong(project):
     assert _targets_of(["a"]) is None and _targets_of({"targets": []}) == []
 
 
-# -- third review --------------------------------------------------------
+# -- long paths ----------------------------------------------------------
 
 
 def test_a_study_whose_folder_would_be_too_long_is_warned_not_refused(
@@ -225,7 +211,6 @@ def test_a_study_whose_folder_would_be_too_long_is_warned_not_refused(
     assert project.problems(job_id) == []  # a warning, not a problem
     bridge = Bridge(project=project)
     assert "warning" in bridge.add("task", "A.measure")
-    assert bridge.details("queue", job_id)["warnings"] == [warning]
     row = next(r for r in bridge.snapshot()["rows"] if r["id"] == job_id)
     assert row["warnings"] == [warning]
     backend.path_limit = 10_000

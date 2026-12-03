@@ -232,6 +232,45 @@ def test_a_study_cut_off_with_its_runner_is_run_again(project):
     assert state["status"] == lp.MAX_ROUNDS
 
 
+def test_a_study_past_its_time_limit_fails_its_loop(project):
+    # Run again, it would only be cut off again, for ever.
+    loop_id = project.add_loop(_spec())
+    (job_id,) = project.queue.ids()
+    folder = project.queue.start(project.queue.claim(job_id), job_id)
+    record = {"id": job_id, "status": st.FAILED, "interrupted": True}
+    record.update(outcome=st.TIMED_OUT, message="timed out after 2 h")
+    st.write_json(folder / st.RESULT_FILE, record)
+    project.queue.finish(folder, False)
+    lp.advance(project)
+    state = lp.load(project, loop_id)
+    assert state["status"] == lp.FAILED and "timed out" in state["message"]
+    assert project.queue.ids() == []
+
+
+def test_resume_keeps_the_points_a_sweep_solved_before_its_time_limit(project):
+    from qdesignoptimizer.sequencer.engine import sweep as sw
+
+    loop_id = project.add_loop(_spec(max_rounds=1))
+    Runner(project).run()
+    (cut,) = project.queue.completed()
+    # As if it had been cut off after three points.
+    points = json.loads((cut / sw.POINTS_FILE).read_text("utf-8"))[:3]
+    (cut / sw.POINTS_FILE).write_text(json.dumps(points), "utf-8")
+    record = {**st.result_of(cut), "status": st.FAILED, "outcome": st.TIMED_OUT}
+    st.write_json(cut / st.RESULT_FILE, {**record, "interrupted": True})
+    state = lp.load(project, loop_id)
+    state.update(status=lp.FAILED, untaken=False, latest={})
+    lp.save(project, state)
+    lp.act(project, loop_id, "resume")
+    Runner(project).run()
+    (again,) = (
+        p for p in project.queue.completed() if p.name.startswith("L01-sweep-r1a1x1")
+    )
+    solved = json.loads((again / sw.POINTS_FILE).read_text("utf-8"))
+    assert len(solved) == 8
+    assert [bool(p.get("reused_from")) for p in solved] == [True] * 3 + [False] * 5
+
+
 def test_a_removed_study_stops_its_loop(project):
     loop_id = project.add_loop(_spec())
     (job_id,) = project.queue.ids()
@@ -252,6 +291,31 @@ def test_a_write_that_fails_stays_pending_until_resumed(project):
     assert lp.load(project, loop_id)["pending"] is None
     Runner(project).run()
     assert lp.load(project, loop_id)["status"] == lp.CONVERGED
+
+
+@pytest.mark.parametrize("max_rounds", [2, 1])
+def test_a_write_that_fails_once_is_not_made_behind_the_loops_back(
+    project, monkeypatch, max_rounds
+):
+    """It is the person's Resume that tries again, not the next pass."""
+    over = {} if max_rounds == 2 else {"step_after_last_round": True}
+    loop_id = project.add_loop(_spec(max_rounds=max_rounds, **over))
+    write, calls = project.set_values, []
+
+    def once(*args, **kwargs):
+        calls.append(args)
+        if len(calls) == 1:
+            raise OSError("the file is open elsewhere")
+        return write(*args, **kwargs)
+
+    monkeypatch.setattr(project, "set_values", once)
+    Runner(project).run()
+    state = lp.load(project, loop_id)
+    assert state["status"] == lp.FAILED and state["pending"] and len(calls) == 1
+    assert _store(project)["B_value"] == "120um"
+    lp.act(project, loop_id, "resume")
+    assert lp.load(project, loop_id)["pending"] is None
+    assert _store(project)["B_value"] != "120um"
 
 
 def test_a_second_loop_queues_behind_the_first(project):
@@ -315,12 +379,17 @@ def test_the_buttons_check_the_status(project):
 
 
 def test_a_code_change_restart_starts_the_round_again(project):
-    from qdesignoptimizer.sequencer.engine.code_change import decide, sequence_of
+    from qdesignoptimizer.sequencer.engine.code_change import (
+        decide,
+        sequence_of,
+        went_on,
+    )
 
     loop_id = project.add_loop(_spec())
     (held,) = project.queue.ids()
     assert sequence_of(project.job(held)) == loop_id
-    decide(project, loop_id, "restart")
+    assert decide(project, loop_id, "restart") == []
+    assert went_on(project, loop_id) == "L01: round 1 starts again on the new code"
     state = lp.load(project, loop_id)
     assert state["status"] == lp.RUNNING and state["restarts"] == 1
     (again,) = project.queue.ids()
@@ -423,7 +492,7 @@ def test_a_loop_on_target_but_with_a_large_error_is_unresolved(project):
     assert _store(project)["B_value"] == "97um"
 
 
-# -- fixes from the review ------------------------------------------------------
+# -- regressions ------------------------------------------------------------
 
 
 def test_an_output_that_was_not_judged_fails_the_loop_rather_than_stepping(project):
@@ -485,7 +554,7 @@ def test_stop_after_this_round_is_forgotten_once_a_round_is_judged(project):
 
 def _chain_spec(**over):
     """sweep (judged) -> measure (the step's study, reads the sweep) ->
-    set: the plan's Q3D-round shape on the fake backend."""
+    set: a Q3D round's shape, on the fake backend."""
     repeat = _repeat(**over)
     repeat["studies"] = [
         repeat["studies"][0],
@@ -637,6 +706,11 @@ def test_a_remade_study_keeps_its_place_in_the_queue(project):
     lp.set_entry_files(project, loop_id, "sweep", {"task.yaml": "value: 2.0\n"})
     lp.remake_queued(project, loop_id, "sweep")
     assert project.queue.ids() == [before, "L01-sweep-r1a1", after]
+    # ... and once the loop runs, when its next study goes to the top.
+    state = lp.load(project, loop_id)
+    lp.save(project, {**state, "at_top": True})
+    lp.remake_queued(project, loop_id, "sweep")
+    assert project.queue.ids() == [before, "L01-sweep-r1a1", after]
 
 
 def test_the_report_shows_what_a_loop_set_and_where_from(project):
@@ -656,13 +730,13 @@ def test_the_report_shows_what_a_loop_set_and_where_from(project):
     (row,) = (line for line in full.splitlines() if line.startswith("| B_value"))
     assert "| RO1_RF1_g | 11.795 MHz ± 5% | 11.795 MHz (-0.00 %) |" in row
     assert "step after round 1, from [L01-sweep-r1a1](#study-l01-sweep-r1a1)" in row
-    assert "confirmed by [L01-sweep-r2a1](#study-l01-sweep-r2a1) (converged)" in row
+    assert "confirmed by [L01-sweep-r2a1](#study-l01-sweep-r2a1) (on target)" in row
     assert "[loop L01](#l01-tune-g)" in row
     (final,) = (line for line in full.splitlines() if line.startswith("| A_value"))
-    assert "when converged, from [L01-sweep-r2a1]" in final
+    assert "once on target, from [L01-sweep-r2a1]" in final
 
 
-def test_a_sequence_or_loop_can_wait_for_studies_queued_before(project, capsys):
+def test_a_sequence_or_loop_can_wait_for_studies_queued_before(project):
     from qdesignoptimizer.sequencer.engine.sequence import parse_sequence as _parse
 
     first = project.add("B.measure")

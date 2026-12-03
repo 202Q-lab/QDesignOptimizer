@@ -26,6 +26,10 @@ tutorial optimizations by hand. They need no Ansys installation:
   variables (also in a campaign, and for a study that fails its check). It works
   on a copy in a temporary folder, so nothing is left in the repository.
 
+The sequencer's own tests are in ``tests/test_sequencer`` and need no Ansys
+either. Those marked ``ansys`` solve small Q3D studies in Ansys (minutes) and
+run only with ``QDO_ANSYS=1``.
+
 If your change intentionally alters what is sent to the simulators or how the
 optimizer updates the design, regenerate the snapshots and review the diff before
 committing:

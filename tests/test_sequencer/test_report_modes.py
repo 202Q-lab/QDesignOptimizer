@@ -37,6 +37,11 @@ def test_modes_file_gives_kinds_and_ranges(tmp_path):
     assert modes["linc_1"] == {"kind": "linc", "range": (5.0e9, 6.5e9)}
     assert qdo_modes.band(modes, "linc_1", None, None) == (5.0e9, 6.5e9)
     assert qdo_modes.band(modes, "qubit_1", 4e9, 0.2e9) is None
+    # No kind given: what its targets say it is, not a transmon.
+    (tmp_path / "modes.yaml").write_text("res_1: {role: filter}\n", "utf-8")
+    assert qdo_modes.load(tmp_path) == {"res_1": {"role": "filter"}}
+    (row,) = qdo_modes.editor(tmp_path, {"res_1": "resonator"})["rows"]
+    assert row["kind"] == "resonator"
     for bad in ("q: {kind: fluxonium}\n", "q: {range: [5]}\n", "q: [\n"):
         (tmp_path / "modes.yaml").write_text(bad, "utf-8")
         with pytest.raises(ValueError, match="modes.yaml"):

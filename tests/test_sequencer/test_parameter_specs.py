@@ -23,7 +23,7 @@ def _no_nonlin(targets):
 
 def test_a_spec_judges_a_target_with_no_tolerance_of_its_own(tiny):
     qdo_project, project = tiny
-    qdo_project.converged = None
+    qdo_project.on_target = None
     qdo_project.parameter_specs = lambda: {
         "resonator_x_freq": {"tolerance": {"abs": 2.0e7}}  # solved 10 MHz off
     }
@@ -43,7 +43,7 @@ def test_what_is_written_back_needs_a_tolerance(tiny):
     """Nothing says how close is on target: said by Validate, not after the
     solve. ``save: always`` and a study that writes nothing need none."""
     qdo_project, project = tiny
-    qdo_project.converged = None
+    qdo_project.on_target = None
     qdo_project.parameter_specs = lambda: {}
 
     def without(targets):
@@ -59,7 +59,7 @@ def test_what_is_written_back_needs_a_tolerance(tiny):
 
 def test_a_targets_own_tolerance_wins_over_the_spec(tiny):
     qdo_project, project = tiny
-    qdo_project.converged = None
+    qdo_project.on_target = None
     qdo_project.parameter_specs = lambda: {
         "resonator_x_freq": {"tolerance": {"abs": 2.0e7}}
     }

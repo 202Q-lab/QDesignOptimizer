@@ -105,7 +105,7 @@ def test_a_study_and_a_sequence_move_through_the_queue_into_the_store(chip):
     single = project.add(
         "Q1.resonator_kappa",
         settings={"iterations": 3},
-        checks=["converged"],
+        checks=["on_target"],
         save=True,
     )
     spec = project.backend.catalog().sequence("tune_Q1")
@@ -137,8 +137,8 @@ def test_a_study_and_a_sequence_move_through_the_queue_into_the_store(chip):
         folder = _completed(project, job_id)
         result = _result(folder)
         assert result["status"] == st.DONE, result["message"]
-        assert result["outputs"]["converged"] is True
-        assert result["committed"], "a converged study with save writes back"
+        assert result["outputs"]["on_target"] is True
+        assert result["committed"], "a study on target with save writes back"
         assert (folder / INPUTS / "job.yaml").is_file()
         assert (folder / "job.yaml").is_file()  # kept after the run
         assert (folder / RESOLVED / "design_variables.json").is_file()
@@ -177,7 +177,7 @@ def test_a_campaign_study_writes_the_campaigns_store_only(chip):
     folder = project.new_campaign("tuneup_chip", "Can Q1's readout reach its kappa?")
     job_id = project.add(
         "Q1.resonator_kappa",
-        checks=["converged"],
+        checks=["on_target"],
         save=True,
         campaign="tuneup_chip",
     )
@@ -194,21 +194,21 @@ def test_a_campaign_study_writes_the_campaigns_store_only(chip):
 def test_a_study_off_target_writes_nothing_and_stops_the_rest(chip):
     project, _, root = chip
     start = _store(root)
-    # One iteration starts off target and cannot converge in it.
+    # One iteration starts off target and cannot reach it.
     failing = project.add(
         "Q1.resonator_kappa",
         settings={"iterations": 1},
-        checks=["converged"],
+        checks=["on_target"],
         save=True,
     )
-    after = project.add("Q1.qubit_charge_line", checks=["converged"], save=True)
+    after = project.add("Q1.qubit_charge_line", checks=["on_target"], save=True)
     final = Runner(project).run()
     assert final.status == st.ABORTED
     folder = _completed(project, failing)
     assert folder.name.endswith("_failed")
     result = _result(folder)
     assert result["status"] == st.FAILED
-    assert result["checks"]["converged"]["ok"] is False
+    assert result["checks"]["on_target"]["ok"] is False
     assert result["committed"] == {}
     assert _store(root) == start
     assert project.queue.ids() == [after]  # on_failure: abort

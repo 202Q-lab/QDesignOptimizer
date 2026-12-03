@@ -9,8 +9,9 @@
 # only C.coupler takes the coupler's. Without them Q1.readout, which has
 # the coupler in its model, would tune the coupler too.
 #
-# tolerance: how close the last iteration must come for the "on_target"
-# check -- relative, or {abs: ...} in the parameter's unit.
+# tolerance: how close the last iteration must come to pass the
+# "on_target" check and for "save: true" to write back -- relative, or
+# {abs: ...} in the parameter's unit.
 targets:
 # -- Q1.readout and Q2.readout: a qubit and its readout resonator --------
 - name: "Q{n}_freq"

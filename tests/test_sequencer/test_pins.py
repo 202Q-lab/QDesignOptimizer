@@ -335,6 +335,9 @@ def test_the_picker_spares_a_deliberate_cut_and_sees_every_partner():
     }
     page = str(layout.pins_summary(three, sel, {"solver": "hfss", "fields": {}}))
     assert "open cut(s): line_in/end" in page
+    # joined inside the model, whichever of its partners is included
+    sel["components"] = ["line_in", "tap"]
+    assert layout.pins_live(three, sel) == {}
 
 
 def test_a_deliberate_cut_is_name_checked_and_shown_to_the_picker(tiny):

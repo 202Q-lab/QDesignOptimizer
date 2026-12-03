@@ -29,13 +29,13 @@ are importable; this module is what every backend calls.
 from __future__ import annotations
 
 import importlib
-import importlib.util
+import inspect
 import json
 import math
 import sys
 from numbers import Real
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 from . import units as u
 
@@ -100,21 +100,64 @@ def load(function: str):
     return fn
 
 
-def module_file(analysis: dict | None) -> str | None:
-    """The file of the module an analysis lives in, for the code files
-    whose change holds a study; None when it cannot be found."""
-    if not isinstance(analysis, dict):
-        return None
-    module_name = str(analysis.get("function") or "").partition(":")[0]
-    module = sys.modules.get(module_name)
-    path = getattr(module, "__file__", None)
-    if path is None:
+def available(modules) -> list[dict[str, Any]]:
+    """The analyses in ``modules``, for a form to pick from: ``{"function",
+    "name", "about", "args": [{"name", "required", "default", "about",
+    "kind", "example"}]}``. An analysis is a function that declares its
+    outputs. What an argument is may be said beside it, in ``fn.ARGS``:
+    ``{name: {"about", "kind", "example"}}`` -- kind ``variable`` (a design
+    variable), ``parameter`` (a parameter target) or ``mapping``. A module
+    that cannot be imported has none."""
+    out = []
+    for module_name in dict.fromkeys(str(m) for m in modules):
         try:
-            spec = importlib.util.find_spec(module_name)
-        except Exception:  # noqa: BLE001
-            return None
-        path = getattr(spec, "origin", None)
-    return str(Path(path).resolve()) if path else None
+            module = importlib.import_module(module_name)
+        except Exception:  # noqa: BLE001 -- said when a study names it
+            continue
+        for name, fn in sorted(vars(module).items()):
+            if (
+                name.startswith("_")
+                or not inspect.isfunction(fn)
+                or fn.__module__ != module_name
+                or not (
+                    callable(getattr(module, f"{name}_outputs", None))
+                    or isinstance(getattr(fn, "OUTPUTS", None), dict)
+                )
+            ):
+                continue
+            said = getattr(fn, "ARGS", None) or {}
+            args = []
+            for arg in list(inspect.signature(fn).parameters.values())[1:]:
+                if arg.kind in (arg.VAR_POSITIONAL, arg.VAR_KEYWORD):
+                    continue
+                required = arg.default is arg.empty
+                args.append(
+                    {
+                        "name": arg.name,
+                        "required": required,
+                        "default": None if required else _plain(arg.default),
+                        "about": "",
+                        "kind": "",
+                        "example": "",
+                        **dict(said.get(arg.name) or {}),
+                    }
+                )
+            about = " ".join((inspect.getdoc(fn) or "").split("\n\n")[0].split())
+            about = about.replace("``", "")
+            out.append(
+                {
+                    "function": f"{module_name}:{name}",
+                    "name": name,
+                    "about": about,
+                    "args": args,
+                }
+            )
+    return out
+
+
+def _plain(value):
+    """A default as plain data (a backend may be in another process)."""
+    return value if isinstance(value, (str, int, float, bool, list, dict)) else None
 
 
 def declare(analysis: dict, store_units: dict[str, str]) -> dict[str, dict]:
@@ -201,7 +244,7 @@ def parse_tolerance(raw) -> tuple[str, float] | None:
     return kind, float(value)
 
 
-def _number(x) -> bool:
+def _number(x) -> TypeGuard[float]:
     return isinstance(x, Real) and not isinstance(x, bool)
 
 

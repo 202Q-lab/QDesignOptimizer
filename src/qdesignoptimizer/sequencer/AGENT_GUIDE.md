@@ -67,8 +67,9 @@ is the example to copy; `demo/chip_qdo` a small one.
    - `code_files` (the chip's code: a change holds a sequence);
    - `before_step`: never close or kill Ansys there (other work may use
      it); leave it empty unless the chip needs a reset;
-   - set `design.gds_path` to a folder under `out/`: qiskit-metal routes
-     otherwise write `main_xyline.txt` wherever the command runs;
+   - if the chip's components write files while the design is built (to
+     `design.gds_path`, say), point that at a folder under `out/`:
+     otherwise they land wherever the command runs;
    - `parameter_targets()` and `parameter_specs()` from
      `parameter_targets.py`.
    Template + input = study (`Q1.resonator_kappa`). The templates list
@@ -82,8 +83,9 @@ is the example to copy; `demo/chip_qdo` a small one.
    `write_ministudy(<project>/"ministudies", name, data, overwrite=True)`,
    a `{placeholder}` called after what it is on the chip, and the values
    it takes in the file's `inputs: {branch: [1, 2]}`. A function that no longer
-   runs on this QDO (a removed keyword: `hfss_wire_bond_size`,
-   `mode_type`) is copied by hand without it. Junction entries
+   runs on this QDO (a keyword it does not know, such as
+   `hfss_wire_bond_*` on a capacitance study; a MiniStudy takes them) is
+   copied by hand without it. Junction entries
    (`jj_setup` keys) are not filled from placeholders: one file per
    input there.
 5. **Opt targets**: QDO's helpers, or written out; `target_param_type`
@@ -96,7 +98,8 @@ is the example to copy; `demo/chip_qdo` a small one.
    differently goes in that template's file, as `opt_targets:`: used in
    place of the project's target of the same name.
 6. **Tolerances**: every target the person cares about gets one in
-   `PARAM_SPECS` (a loop needs it on its `until` output). If the chip
+   `PARAM_SPECS`, or on an opt target itself, which wins for the studies
+   that take it (a loop needs one on its `until` output). If the chip
    does not say, ask; a guess is marked as one in the file.
 7. **Check**: `check-templates` fills in every template and builds the
    chip (no solve) and lists, per study, the targets it gets and why any
@@ -139,10 +142,12 @@ is the example to copy; `demo/chip_qdo` a small one.
 | Run a completed study again | `requeue <completed folder name>` |
 | Wait for results | `wait <id> [<id> ...] [--timeout S]` |
 | Sequences waiting because the code changed | `decide` (lists them) |
-| A report of completed studies (brief, full, Notion table) | `report [<id> ...] [--show brief\|full\|table\|tsv]` |
+| A report of completed studies (brief, full, Notion table) | `report [<id> ...] [--all] [--show brief\|full\|table\|tsv]` |
 
 `write` says afterwards whether the study can still run (exit 2 and the
-problems if not). Fix them before moving on.
+problems if not). Fix them before moving on. `add` queues without
+checking: run `check` after it, as a study that cannot run stops the
+runner.
 
 **What `add` makes**: `checks: []`, `save: false`, `on_failure: abort` --
 a study that never writes back. For one that does, `write <id>
@@ -177,8 +182,8 @@ like `sweep`): past it the study is cut off as with `stop --now`, its
 abort` (the default) the runner stops there.
 
 Every `result.json` has an `outcome`: `done`, `failed`, `stopped` (a
-sweep stopped between points) or `interrupted` (cut off: the runner was
-killed, or `stop --now`), or `timed_out` (past its `timeout_hours`). An interrupted study is not
+sweep stopped between points), `interrupted` (cut off: the runner was
+killed, or `stop --now`) or `timed_out` (past its `timeout_hours`). An interrupted study is not
 a failure of its own: requeue it.
 
 ## Targets: values, tolerances, units
@@ -187,11 +192,12 @@ a failure of its own: requeue it.
   `PARAM_SPECS` (the adapter's `parameter_specs` hook) gives a
   parameter's **tolerance** (a fraction, or `{"abs": ...}` in its unit)
   and, for a name whose kind does not fix it (`RO1_RF1_g`), its **unit**.
-  A target's own `tolerance:` in `opt_targets.yaml` wins over the spec;
+  An opt target's own `tolerance:` wins over the spec;
   the spec wins over the project's `on_target` hook.
 - A study's `parameter_targets.yaml` may change the project's values,
   and may add its own **capacitances** (`<a>_to_<b>_capacitance`, fF,
-  Maxwell form: mutual entries negative) and the **frequency of a mode
+  Maxwell form: mutual entries negative; the two nets in alphabetical
+  order) and the **frequency of a mode
   its MiniStudy lists**. That frequency is how a dummy mode takes a
   slot: QDO names the solved modes by sorting their target frequencies,
   so to solve past an extra mode, list `spare_1` in the MiniStudy's
@@ -202,10 +208,10 @@ a failure of its own: requeue it.
 - A decay study's MiniStudy (kappa, charge-line T1) is given the mode's
   **target** frequency (`mode_freq_GHz: "=p['..._freq'] / 1e9"`), not the
   solved one: its kappa or T1 is at that frequency.
-- **What a study writes back** is QDO's proposal for the next
-  iteration (as QDO's own `overwrite_parameters` does), so it differs a
-  little from the values its last iteration simulated (those are in
-  `iterations.json`).
+- **What a study writes back** is the geometry its last iteration
+  simulated and was judged on (QDO moves the variables before it
+  simulates). With `iterations: 1` nothing has moved, so nothing is
+  written back.
 
 ## Analyses
 
@@ -214,7 +220,8 @@ named outputs with units (`analysis:` in `job.yaml`, a sequence entry,
 or `add --analysis <file>` with `function: module:name` and `args:`).
 QDesignOptimizer ships `qdesignoptimizer.sequencer.analyses`; a project
 adds its own in one of its `code_modules` (an edit there is a code
-change).
+change). Say what each argument is in `fn.ARGS` (`{name: {"about", "kind",
+"example"}}`, as the shipped ones do): the GUI's form shows it.
 
 - Its outputs are **declared** when the study is queued, with units from
   the store, and fixed in `job.yaml` (`declared_outputs`). The study's
@@ -226,8 +233,9 @@ change).
   `RO1_RF1_g -4.1% ± 3.0% (tol 5%)`); off target does not fail the study.
 - An analysis that does not hold (`ok: false`) fails the study and
   writes nothing back; `retry_with` in the result says how to try again.
-  Nothing applies it for you: `requeue` the study and `write` those
-  settings into the copy's `job.yaml` (once; ask before a second time).
+  Outside a loop nothing applies it for you: `requeue` the study, `park`
+  the copy at once, `write` those settings into its `job.yaml` and `unpark`
+  it (once; ask before a second time).
 - The study's records are `iterations.json` (one per iteration: design
   variables, measured parameters and their units, capacitance matrices),
   a sweep's `points.json`. `reanalyse` runs the analysis again on them,
@@ -299,7 +307,7 @@ may list names) or its id.
 ## Study sequences
 
 A study sequence file lists studies in order (`studies:`), with
-`defaults:` for all. Each entry takes `task:` (the study), and
+`defaults:` for all. Each entry takes `study:`, and
 optionally `name:` (for `r['<name>']` and `needs`), `needs:` (earlier
 entries by number or name; default: every earlier one that writes back),
 `settings:` (a sweep among them), `checks:`, `save:`, `on_failure:`,
@@ -341,8 +349,10 @@ repeat:
   lists names (or a study id from before the loop). `r['<name>']` reads
   the entry's latest study in the loop; round 1 cannot read a study
   that has not run yet: give it `first:` keys.
-- `until`'s output must have a tolerance (`PARAM_SPECS`). Verdicts:
-  **converged** (within tolerance, its error too), **unresolved**
+- `until`'s output must have a tolerance (its study's opt target, else
+  `PARAM_SPECS`). Verdicts:
+  **converged** (within tolerance, its error too; people read "on
+  target" for it, so say that to them), **unresolved**
   (within tolerance, its error larger: add points and One more round),
   or not met: then the step -- the entries after `until`'s, then
   `set:`, each value clamped to its `range`, written to the loop's store.
@@ -354,8 +364,10 @@ repeat:
   1): an unbracketed sweep is queued again with its window re-centred.
 - Its studies run with `on_failure: continue`: a failed one fails the
   loop, not the runner. One cut off (crash, `stop --now`) is requeued.
+  One past its `timeout_hours` fails the loop; Resume solves only the
+  sweep points it had not finished.
   Two loops run one after the other, in queue order.
-- After a loop: `add <study> --needs L01` waits until it has converged
+- After a loop: `add <study> --needs L01` waits until it is on target
   and reads its results as `r['L01.sweep'][...]`.
 - `check` (and adding it) refuses a loop whose expressions read an
   output its studies do not give, or give the wrong unit.
@@ -368,7 +380,7 @@ repeat:
   {name: {settings: ...}}`), and its files (MiniStudy, opt targets),
   which the loop then keeps as its own copy for every later study of it
   (in the GUI: the loop's view, Edit for next rounds; the project's
-  templates are not changed; the design values come from the store).
+  templates are not changed; the design variables come from the store).
   While it is open there, the runner holds that study if it is queued
   (and so the queue behind it); saving remakes the queued one with the
   edits, in its place.
@@ -390,9 +402,9 @@ If the chip's code changes (`design.py`, `names.py`, ...) the runner
 reloads it before its next study, and records the code version each study
 used (`code` in `result.json`). A study sequence that ran in part on the
 old code is held back ("code changed: continue or restart?" in the GUI)
-until it is decided: `decide <sNN> continue` (the rest runs on the new
-code) or `decide <sNN> restart` (the whole sequence is queued again as a
-new `sNN`, the rest of the old one goes on hold). A loop is decided the
+until it is decided: `decide s007 continue` (the rest runs on the new
+code) or `decide s007 restart` (the whole sequence is queued again as a
+new one, `s008`, the rest of the old one goes on hold). A loop is decided the
 same way (`decide L01 continue|restart`); restart starts its current
 round again, earlier rounds stand. That decision is the person's unless
 they told you otherwise: tell them what changed and ask.
@@ -405,7 +417,8 @@ outputs, the values it wrote back, its checks and its files. You are
 notified when it exits, so you can analyse as soon as the result lands
 instead of polling. Exit codes: 0 done, 1 failed, stopped or on hold, 2
 unknown id (1 when several projects are open), 3 `--timeout` reached. A
-requeued copy (`<id>_r2`) counts: `wait` follows the latest.
+requeued copy (`<id>_r2`) counts: `wait` follows the latest. It takes
+studies, not loops: for a loop, read `loop L01`.
 
 ## Reading results
 

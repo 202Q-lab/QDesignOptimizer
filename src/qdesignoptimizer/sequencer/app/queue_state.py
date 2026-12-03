@@ -42,6 +42,7 @@ from ..engine.code_change import (
     hold_reason,
     not_repointed,
     sequence_of,
+    went_on,
 )
 from ..engine.job import (
     JOB_FILE,
@@ -67,10 +68,11 @@ from ..engine.lease import (
     take_lease,
 )
 from ..engine.project import Project
-from ..engine.queue import INPUTS, RESOLVED, QueueError
+from ..engine.queue import QueueError
 from ..engine.runner import ACTIVE_FILE
 from ..engine.workspace import Workspace, find_adapters, open_workspace, user_home
 from . import forms, template_inputs
+from .study_fields import flow
 
 #: Where the GUI serves a report's pictures (``Bridge.report_file``).
 REPORT_URL = "/qdo-report"
@@ -80,6 +82,9 @@ THUMBNAIL_URL = "/qdo-prefigure"
 #: A thumbnail's largest width and height (shown at half: sharp on a
 #: high-resolution screen).
 THUMBNAIL_PX = 360
+#: The completed studies the page lists, and those a report offers, until
+#: more are asked for: each one's result is read.
+COMPLETED_SHOWN, REPORT_SHOWN = 25, 100
 #: How many of the latest reports' pictures the GUI serves; older ones,
 #: and those from before a restart, show again by making them again.
 REPORTS_SERVED = 50
@@ -87,7 +92,7 @@ REPORTS_SERVED = 50
 #: What the page says with no project connected.
 NO_PROJECT = (
     "no project folder is connected: pick + Connect or disconnect project "
-    "folders in the Project area"
+    "folders in the Projects area"
 )
 
 
@@ -601,8 +606,9 @@ class Bridge:
 
     # -- reading ---------------------------------------------------------
 
-    def snapshot(self) -> dict[str, Any]:
-        """Everything the page shows, as plain data."""
+    def snapshot(self, latest: int = COMPLETED_SHOWN) -> dict[str, Any]:
+        """Everything the page shows, as plain data; of the completed
+        studies the ``latest`` (each one's result is read, every poll)."""
         if self._workspace is None and not self.refs and not self._injected:
             return {
                 "empty": NO_PROJECT,
@@ -655,7 +661,6 @@ class Bridge:
                         "id": key,
                         "project": name,
                         "n": n,
-                        "task": "",
                         "label": "",
                         "subject": "",
                         "sequence": "",
@@ -672,16 +677,12 @@ class Bridge:
                     "id": key,
                     "project": name,
                     "n": n,
-                    "task": job.task,
                     "label": spec.label if spec else job.task,
                     "subject": job.subject,
                     "sequence": job.sequence.get("id", ""),
                     "sequence_name": job.sequence.get("name", ""),
                     "settings": _settings_short(job.settings),
                     "iterations": job.settings.get("iterations"),
-                    "settings_full": ", ".join(
-                        f"{k} {_settings_text(v)}" for k, v in job.settings.items()
-                    ),
                     "simulations": _simulations(
                         project, project.queue.folder(job_id), job
                     ),
@@ -690,7 +691,6 @@ class Bridge:
                     "pictures": self._prefigure(
                         key, project, project.queue.folder(job_id), job
                     ),
-                    "save": job.save,
                     "notes": job.notes,
                     "added_by": job.added_by,
                     "simulation_only": job.simulation_only,
@@ -705,7 +705,7 @@ class Bridge:
                     "problems": problems,
                     "warnings": warnings,
                     "editing": editing,
-                    # Edited here: the runner passes it over meanwhile.
+                    # Edited here: the queue waits at it meanwhile.
                     "self_edit": key in self._editing,
                     "waits_for": _waits_for(project, job),
                     # As row ids, for the dependency lines beside the queue.
@@ -743,14 +743,10 @@ class Bridge:
                     {
                         "id": key,
                         "project": name,
-                        "task": job.task,
                         "label": spec.label if spec else job.task,
                         "subject": job.subject,
                         "settings": _settings_short(job.settings),
                         "iterations": job.settings.get("iterations"),
-                        "settings_full": ", ".join(
-                            f"{k} {_settings_text(v)}" for k, v in job.settings.items()
-                        ),
                         "simulations": _simulations(
                             project, project.hold.folder(local), job
                         ),
@@ -795,8 +791,8 @@ class Bridge:
                 )
                 + "; this queue starts when it is done"
             )
-        completed = []
-        for project, path in workspace.completed(25):
+        completed: list[dict[str, Any]] = []
+        for project, path in workspace.completed(latest):
             res = st.result_of(path)
             status = res.get("status", "?")
             if (
@@ -816,11 +812,8 @@ class Bridge:
                     "project": workspace.name_of(project),
                     "id": parse_completed(path.name)[0],
                     "status": status,
-                    "task": res.get(words.task, ""),
                     "started": res.get("started", ""),
-                    "finished": res.get("finished", ""),
                     "message": res.get("message", ""),
-                    "committed": res.get("committed", {}),
                     "campaign": res.get("campaign", ""),
                     "added_by": res.get("added_by", ""),
                     "simulation_only": bool(res.get("simulation_only")),
@@ -847,11 +840,8 @@ class Bridge:
                     "project": "",
                     "id": runner.current.rsplit("/", 1)[-1],
                     "status": "starting",
-                    "task": "",
                     "started": "",
-                    "finished": "",
                     "message": "starting",
-                    "committed": {},
                     "campaign": "",
                     "added_by": "",
                 }
@@ -894,12 +884,8 @@ class Bridge:
                 }
                 for c in catalog.sequences
             ]
+        self._drawing_ahead()
         return {
-            "project": (
-                str(first.backend.out_dir.parent)
-                if workspace.single
-                else "; ".join(str(p.out.parent) for p in workspace.projects.values())
-            ),
             "multi": not workspace.single,
             # The project picker: the name keys use, the folder relative
             # to its repository, and the full path on hover.
@@ -930,7 +916,6 @@ class Bridge:
                 "alive": alive,
                 "current": runner.current,
                 "message": runner.message,
-                "started": runner.started,
                 "finished": runner.finished,
                 "stop_requested": alive and st.stop_requested(out),
                 "elsewhere": elsewhere,
@@ -941,7 +926,11 @@ class Bridge:
                 for name, catalog in catalogs.items()
             },
             "loops": self.loops(),
-            **self._drawing_ahead(),
+            # How many there are in all: the list shows the latest.
+            "completed_total": sum(
+                len(p.queue.completed()) for p in workspace.projects.values()
+            )
+            - sum(1 for r in running if r["status"] != "starting"),
             "campaigns": self.campaigns(),
             "code": {"rev": self._code_rev, "note": self._code_note},
         }
@@ -1044,17 +1033,15 @@ class Bridge:
             "key": key,
             "loop_key": loop_key,
             "loop_id": loop_id,
-            "label": state.get("label", ""),
             "name": name,
             "task": entry["task"],
-            "status": state.get("status", ""),
-            "settings": _settings_flow(entry.get("settings")),
-            "analysis": _settings_flow(entry.get("analysis")),
+            "settings": flow(entry.get("settings")),
+            "analysis": flow(entry.get("analysis")),
+            "analysis_choices": _analysis_choices(project, state.get("campaign") or ""),
             "files": files,
             "forms": {name: entry_data(name, text) for name, text in files.items()},
             "source": source,
             "queued": queued,
-            "edited": name in (state.get("edited") or {}),
         }
 
     def loop_entry_save(
@@ -1210,12 +1197,12 @@ class Bridge:
         if not sequence or choice not in (CONTINUE, RESTART):
             raise GuiError("nothing to decide for this study")
         try:
-            made = decide(project, sequence, choice)
+            made = decide(project, sequence, choice, self.workspace)
         except QueueError as exc:
             raise GuiError(str(exc)) from exc
         self._forget()
         if not made:
-            return f"{sequence} continues on the new code"
+            return went_on(project, sequence)
         self.workspace.added(project, made)
         new = project.job(made[0]).sequence.get("id")
         left = not_repointed(project, sequence)
@@ -1223,8 +1210,8 @@ class Bridge:
             f"{sequence} restarts as {new} ({len(made)} studies, at the end of "
             f"the queue); the rest of {sequence} is on hold"
             + (
-                f". Still needing {sequence}'s studies (being edited then): "
-                f"{', '.join(left)}; point their needs at {new}'s"
+                f". Still waiting for {sequence}'s studies (being edited then): "
+                f"{', '.join(left)}; change what they wait for to {new}'s"
                 if left
                 else ""
             )
@@ -1233,9 +1220,8 @@ class Bridge:
     # -- campaigns -------------------------------------------------------
 
     def campaigns(self) -> list[dict]:
-        """Every campaign of every open project, parents first: key,
-        title, depth and the store its studies use (relative to the
-        project). Read again only when a file under campaigns/ changes."""
+        """Every campaign of every open project, parents first. Read
+        again only when a file under campaigns/ changes."""
         sig = tuple(
             (name, _campaigns_signature(project.root))
             for name, project in self.workspace.projects.items()
@@ -1255,8 +1241,6 @@ class Bridge:
                         "key": item.key,
                         "title": item.title,
                         "depth": item.depth,
-                        "own_store": item.own_store,
-                        "store": _relative(project, project.campaign_store(item.key)),
                     }
                 )
         self._campaigns = (sig, out)
@@ -1269,7 +1253,7 @@ class Bridge:
                 raise GuiError(f"no project {project!r}")
             return workspace.projects[project]
         if not workspace.single:
-            raise GuiError("pick the project the campaign is in")
+            raise GuiError("pick the project")
         return next(iter(workspace.projects.values()))
 
     def new_campaign(
@@ -1325,7 +1309,7 @@ class Bridge:
         return (
             f"set {name} = {value} in campaign {key}"
             if key
-            else (f"set {name} = {value} in the project's store")
+            else f"set {name} = {value} in the project's design variables"
         )
 
     def convergence_png(self, kind: str, key: str) -> str | None:
@@ -1369,7 +1353,8 @@ class Bridge:
         """One study's files and record, for the details pane.
 
         Args:
-            kind: ``queue`` (a queued id) or ``completed`` (a folder).
+            kind: ``queue`` or ``hold`` (a study's id) or ``completed``
+                (a folder).
             key: The id or the folder name.
         """
         project, folder = self._study_folder(kind, key)
@@ -1447,12 +1432,9 @@ class Bridge:
             "key": key,
             "folder": str(folder),
             "job": raw,
-            "job_text": job_text,
             "files": files,
             "result": st.result_of(folder) if kind == "completed" else {},
             "points": _points_of(folder) if kind == "completed" else [],
-            "has_inputs": (folder / INPUTS).is_dir(),
-            "has_resolved": (folder / RESOLVED).is_dir(),
             "settings_keys": sorted(project.backend.settings_keys()),
             "optimization": project.words.optimization,
             "check_names": sorted(project.backend.check_names()),
@@ -1463,9 +1445,45 @@ class Bridge:
                 else {}
             ),
             "campaigns": _campaign_keys(project),
-            "problems": (self._problems(key) if kind in ("queue", "hold") else []),
-            "warnings": (project.warnings(local) if kind in ("queue", "hold") else []),
+            "analysis_choices": (
+                _analysis_choices(project, campaign)
+                if kind in ("queue", "hold")
+                else {}
+            ),
+            "waitable": (
+                self._waitable(project, local, job)
+                if job and kind in ("queue", "hold")
+                else []
+            ),
         }
+
+    def _waitable(self, project, local: str, job) -> list[dict[str, str]]:
+        """What a study can wait for, as options: the project's other
+        studies queued or on hold (not those that wait for it) and its
+        loops that have not ended, and what it waits for now."""
+        project = getattr(project, "_project", project)
+        others: dict[str, tuple[str, list]] = {}
+        for where, queue in (("queued", project.queue), ("on hold", project.hold)):
+            for one in queue.ids():
+                try:
+                    needs = load_job(queue.folder(one), project.words).needs
+                except (JobError, OSError):
+                    needs = []
+                others[one] = (where, needs)
+        after, grown = {local}, True
+        while grown:
+            more = {k for k, (_, n) in others.items() if set(n) & after} - after
+            after |= more
+            grown = bool(more)
+        said = {k: where for k, (where, _) in others.items() if k not in after}
+        for row in self.loops():
+            owner, loop_id = self.workspace.locate(row["key"])
+            own = str((job.loop or {}).get("id") or "")
+            if owner is project and row["active"] and loop_id != own:
+                said[loop_id] = f"loop {row['label']}"
+        for need in job.needs:
+            said.setdefault(need, project.need_state(need))
+        return [{"label": f"{k} ({v})", "value": k} for k, v in said.items()]
 
     def file_spec(self, job_id: str, name: str) -> dict[str, Any]:
         """One queued study file as the details pane draws it."""
@@ -1498,10 +1516,13 @@ class Bridge:
         campaign: str = "",
         why: str = "",
         simulation_only: bool = False,
+        needs: list[str] | None = None,
     ) -> str:
         """Queue one study, or every study of a study sequence (in
         ``campaign`` when given), with why it is queued; a study may be
-        simulation only (every target off)."""
+        simulation only (every target off). ``needs``: studies and loops
+        of the project that it, or all of the sequence, waits for."""
+        needs = [n for n in needs or [] if n]
         try:
             project, local = self.workspace.locate_task(key)
             if "::" in campaign:  # the Add bar's picker, several projects
@@ -1517,6 +1538,7 @@ class Bridge:
                     campaign=campaign,
                     why=why,
                     simulation_only=simulation_only,
+                    needs=needs,
                 )
                 keys = self.workspace.added(project, [job_id])
                 self._draw_ahead(project, [job_id])
@@ -1532,9 +1554,11 @@ class Bridge:
                     "say it themselves (simulation_only: true)"
                 )
             if spec.loop:
-                loop_id = project.add_loop(spec, why=why, workspace=self.workspace)
+                loop_id = project.add_loop(
+                    spec, why=why, workspace=self.workspace, needs=needs
+                )
                 return f"started loop {loop_id}: {spec.label}"
-            ids = project.add_sequence(spec, why=why)
+            ids = project.add_sequence(spec, why=why, needs=needs)
             self.workspace.added(project, ids)
             self._draw_ahead(project, ids)
             return (
@@ -1659,7 +1683,9 @@ class Bridge:
         except JobError as exc:
             raise GuiError("; ".join(exc.problems)) from exc
         raw = job.to_raw(project.words)
-        raw.update(fields)
+        raw.update({k: v for k, v in fields.items() if k != "analysis"})
+        if "analysis" in fields:
+            raw.update(self._analysis_saved(project, folder, raw, fields["analysis"]))
         if not raw.get("campaign"):
             raw.pop("campaign", None)
         elif raw["campaign"] != job.campaign:
@@ -1675,6 +1701,48 @@ class Bridge:
             return "saved; " + TAKEN
         problems = project.problems(local)
         return "saved" + (f"; it cannot run yet: {problems[0]}" if problems else "")
+
+    @staticmethod
+    def _analysis_saved(project, folder: Path, raw: dict, text) -> dict[str, Any]:
+        """A study's ``analysis`` as typed, with the outputs it then
+        declares; {} when it is what the study has.
+
+        Raises:
+            GuiError: For one that does not read or cannot be declared.
+        """
+        try:
+            analysis = _mapping(text, "analysis") if isinstance(text, str) else text
+        except ValueError as exc:
+            raise GuiError(f"not saved: {exc}") from exc
+        analysis = dict(analysis or {})
+        if analysis == numbers(dict(raw.get("analysis") or {})):
+            return {}
+        project = getattr(project, "_project", project)
+        missing = [
+            arg["name"]
+            for one in _analysis_choices(project)["analyses"]
+            if one["function"] == analysis.get("function")
+            for arg in one["args"]
+            if arg["required"] and arg["name"] not in (analysis.get("args") or {})
+        ]
+        if missing:
+            raise GuiError(f"not saved: the analysis needs {', '.join(missing)}")
+        files = {
+            f.name: (folder / f.name).read_text("utf-8")
+            for f in project.backend.files()
+            if (folder / f.name).is_file()
+        }
+        try:
+            declared = project._declared(  # pylint: disable=protected-access
+                raw.get(project.words.task) or raw.get("task") or "",
+                analysis or None,
+                raw.get("settings") or {},
+                raw.get("campaign") or "",
+                files,
+            )
+        except QueueError as exc:
+            raise GuiError(f"not saved: {exc}") from exc
+        return {"analysis": analysis, "declared_outputs": declared}
 
     def save_file(self, job_id: str, name: str, text: str) -> str:
         """Replace one of a queued study's files.
@@ -1817,7 +1885,7 @@ class Bridge:
         project, local = self._study(key)
         loader = getattr(project.backend, "template_targets", None)
         if loader is None:
-            raise GuiError("this backend has no target templates")
+            raise GuiError("this project keeps no opt targets of its own")
         if not template:
             raise GuiError("pick an opt target first")
         file = project.queue.folder(local) / name
@@ -1848,7 +1916,7 @@ class Bridge:
         project, local = self._study(key)
         saver = getattr(project.backend, "save_targets_template", None)
         if saver is None:
-            raise GuiError("this backend has no target templates")
+            raise GuiError("this project keeps no opt targets of its own")
         if edits:
             self.save_form(key, name, edits=edits)
         try:
@@ -1898,13 +1966,13 @@ class Bridge:
             raise GuiError(str(exc)) from exc
         return self._hold_key(project, new_id)
 
-    def requeue(self, folder_name: str, exact: bool = False) -> str:
-        """Queue a completed study again as a fresh copy: as it was
-        queued (project values pulled again), or ``exact``ly as it ran."""
+    def requeue(self, folder_name: str) -> str:
+        """Queue a completed study again as a fresh copy, as it was
+        queued (project values pulled again)."""
         project, local = self._study(folder_name)
         try:
             new_id = project.queue.requeue(
-                project.queue.completed_dir / local, project.words, exact
+                project.queue.completed_dir / local, project.words
             )
         except QueueError as exc:
             raise GuiError(str(exc)) from exc
@@ -1970,7 +2038,8 @@ class Bridge:
             raise GuiError("pick what to add first")
         project, _ = self.workspace.locate_task(key)
         try:
-            return project.backend.make_item(name, choice)
+            backend: Any = project.backend  # only some have these hooks
+            return backend.make_item(name, choice)
         except Exception as exc:  # noqa: BLE001 -- shown to the user
             raise GuiError(f"not added: {exc}") from exc
 
@@ -1980,7 +2049,8 @@ class Bridge:
         and the key of a study the template makes now."""
         try:
             project, local = self.workspace.locate_task(key)
-            files, made = project.backend.save_template_page(
+            backend: Any = project.backend  # only some have these hooks
+            files, made = backend.save_template_page(
                 local, edited, keep=_waiting(project)
             )
         except Exception as exc:  # noqa: BLE001 -- shown to the user
@@ -2065,12 +2135,12 @@ class Bridge:
         inputs = []
         for name in spec.blanks:
             known = dict.fromkeys(_input_of(s, name) for s in fit)
-            values = list(map(str, spec.inputs.get(name) or known))
+            listed = list(map(str, spec.inputs.get(name) or known))
             inputs.append(
                 {
                     "name": name,
                     "key": name,
-                    "options": [{"value": v, "label": v} for v in values],
+                    "options": [{"value": v, "label": v} for v in listed],
                     "value": next(iter(known)) if len(fit) == 1 else None,
                     "write": name not in spec.inputs,
                 }
@@ -2351,13 +2421,10 @@ class Bridge:
                     "settings": _flow(item.pop("settings", None)),
                     "notes": str(item.pop("notes", "") or ""),
                     "name": str(item.pop("name", "") or ""),
-                    "needs": (
-                        ", ".join(str(n) for n in needs)
-                        if isinstance(needs, list)
-                        else ""
-                    ),
-                    "analysis": _flow(item.pop("analysis", None)),
-                    # Per-study checks, save, on_failure: kept as written.
+                    "needs": _needs_text(needs),
+                    "analysis": flow(item.pop("analysis", None)),
+                    # Its own checks, write back, ... (``study_fields``),
+                    # and what has no field: kept as written.
                     "extra": item,
                 }
             )
@@ -2407,6 +2474,9 @@ class Bridge:
             "campaigns": _campaign_keys(target),
             "check_names": sorted(target.backend.check_names()),
             "checks_off": _checks_off(target, {}),
+            "analysis_choices": _analysis_choices(
+                target, str(raw.get("campaign") or "")
+            ),
         }
 
     def save_sequence(
@@ -2421,65 +2491,10 @@ class Bridge:
         (``sequence_view``'s shape), first renaming the file of
         ``rename_from`` to ``key``. Returns what was written."""
         target = self._project_for(project)
-        words = target.words
         try:
-            defaults: dict[str, Any] = {}
-            settings = _mapping(form["defaults"].get("settings"), "default settings")
-            if settings:
-                defaults["settings"] = settings
-            checks = [
-                c.strip()
-                for c in (form["defaults"].get("checks") or "").split(",")
-                if c.strip()
-            ]
-            if checks:
-                defaults["checks"] = checks
-            defaults["save"] = form["defaults"].get("save") or False
-            defaults["on_failure"] = form["defaults"].get("on_failure") or "abort"
-            studies = []
-            for n, row in enumerate(form.get("studies") or [], 1):
-                if not row.get("task"):
-                    raise GuiError(f"study {n}: pick which {words.task} it is")
-                item: dict[str, Any] = {words.task: row["task"]}
-                row_settings = _mapping(row.get("settings"), f"study {n}'s settings")
-                if row_settings:
-                    item["settings"] = row_settings
-                item.update(row.get("extra") or {})
-                if row.get("name"):
-                    item["name"] = row["name"].strip()
-                needs = [
-                    x.strip() for x in (row.get("needs") or "").split(",") if x.strip()
-                ]
-                if needs:
-                    # By name (or a study id): a plain sequence's numbers
-                    # stay numbers.
-                    item["needs"] = [int(x) if x.isdigit() else x for x in needs]
-                analysis = _mapping(row.get("analysis"), f"study {n}'s analysis")
-                if analysis:
-                    item["analysis"] = analysis
-                if row.get("notes"):
-                    item["notes"] = row["notes"]
-                studies.append(item)
+            raw = _sequence_raw(target.words, key, form)
         except ValueError as exc:
             raise GuiError(str(exc)) from exc
-        if not studies:
-            raise GuiError(f"add at least one {words.task} first")
-        keep = form.get("keep") or {}
-        raw: dict[str, Any] = {"name": form.get("name") or key}
-        if form.get("why_ordered"):
-            raw["why_ordered"] = form["why_ordered"]
-        if form.get("campaign"):
-            raw["campaign"] = form["campaign"]
-        raw.update(keep.get("top") or {})
-        raw["defaults"] = {**defaults, **(keep.get("defaults") or {})}
-        loop = form.get("loop") or {}
-        if loop.get("on"):
-            try:
-                raw["repeat"] = {"studies": studies, **_repeat_from(loop)}
-            except ValueError as exc:
-                raise GuiError(str(exc)) from exc
-        else:
-            raw["studies"] = studies
         renamed = ""
         try:
             if rename_from and rename_from != key:
@@ -2493,72 +2508,76 @@ class Bridge:
 
     def loop_check(self, form: dict, project: str = "") -> dict[str, Any]:
         """A loop being made in the editor, checked as ``check`` would:
-        ``{"problems", "notes", "insert", "yaml"}`` -- ``insert`` the
-        results its expressions can read (``r['sweep']['Lc']``, with
-        units), ``yaml`` the file it would save."""
+        ``{"problems", "notes", "insert", "yaml", "outputs"}`` --
+        ``insert`` the results its expressions can read
+        (``r['sweep']['Lc']``, with units), ``yaml`` the file it would
+        save, ``outputs`` what it can stop on (``_until_outputs``)."""
         from ..engine import loop as lp
         from ..engine.sequence import SequenceError, parse_sequence
 
         target = self._project_for(project)
         words = target.words
-        rows = []
+        form = {**form, "loop": {**(form.get("loop") or {}), "on": True}}
         try:
-            for n, row in enumerate(form.get("studies") or [], 1):
-                if not row.get("task"):
-                    continue
-                item: dict[str, Any] = {words.task: row["task"]}
-                for key, label in (("settings", "settings"), ("analysis", "analysis")):
-                    value = _mapping(row.get(key), f"study {n}'s {label}")
-                    if value:
-                        item[key] = value
-                if row.get("name"):
-                    item["name"] = row["name"].strip()
-                needs = [
-                    x.strip() for x in (row.get("needs") or "").split(",") if x.strip()
-                ]
-                if needs:
-                    item["needs"] = needs
-                rows.append(item)
-            repeat = {"studies": rows, **_repeat_from(form.get("loop") or {})}
+            raw = _sequence_raw(words, form.get("key") or "loop", form, typing=True)
         except ValueError as exc:
             return {"problems": [str(exc)], "notes": [], "insert": [], "yaml": ""}
-        raw = {"version": 1, "name": form.get("name") or "loop", "repeat": repeat}
-        text = yaml.safe_dump(raw, sort_keys=False, width=100)
+        text = dump_yaml(raw)
         try:
             spec = parse_sequence(raw, form.get("key") or "loop", words)
         except SequenceError as exc:
             return {"problems": exc.problems, "notes": [], "insert": [], "yaml": text}
-        problems, notes = lp.check(target, spec.loop, form.get("campaign") or "")
+        loop = spec.loop or {}  # never None: it has a repeat:
+        problems, notes = lp.check(target, loop, form.get("campaign") or "")
+        declared = lp.declared(target, loop, form.get("campaign") or "")
         insert = [
             {
                 "label": f"r['{entry}']['{name}']" + (f" ({unit})" if unit else ""),
                 "value": f"r['{entry}']['{name}']",
             }
-            for entry, outs in lp.declared(
-                target, spec.loop, form.get("campaign") or ""
-            ).items()
+            for entry, outs in declared.items()
             for name, unit in sorted(outs.items())
         ]
-        return {"problems": problems, "notes": notes, "insert": insert, "yaml": text}
+        return {
+            "problems": problems,
+            "notes": notes,
+            "insert": insert,
+            "yaml": text,
+            "outputs": _until_outputs(target, loop, declared, form),
+        }
 
     # -- reports --------------------------------------------------------
 
-    def report_view(self, project: str = "") -> dict[str, Any]:
-        """The report pane: every completed run to choose from (the
-        latest of each study chosen), and what fabrication gave."""
+    def report_view(
+        self, project: str = "", limit: int | None = REPORT_SHOWN
+    ) -> dict[str, Any]:
+        """The report pane: the latest ``limit`` completed studies to
+        choose from (None: all; the latest of each study chosen), and
+        what fabrication gave."""
         from ..engine import report as rp
 
-        runs = rp.completed_runs(self.workspace)
+        runs = rp.completed_runs(self.workspace, limit)
         target = self._project_for(project)
         fabrication = rp.load_fabrication(target)
         chosen = rp.default_selection(runs)
         return {
             "runs": runs,
             "chosen": chosen,
+            "total": sum(
+                len(p.queue.completed()) for p in self.workspace.projects.values()
+            ),
+            "limit": limit,
             "fabrication": "\n".join(f"{k}: {v}" for k, v in fabrication.items()),
             "fabrication_file": str(rp.fabrication_path(target)),
             "modes": self._report_modes(target, chosen),
         }
+
+    def report_runs(self) -> dict[str, Any]:
+        """Every completed study a report can be made of."""
+        from ..engine import report as rp
+
+        runs = rp.completed_runs(self.workspace)
+        return {"runs": runs, "chosen": rp.default_selection(runs)}
 
     def _report_modes(self, target, keys: list[str]) -> dict | None:
         """The project's modes to edit (its backend's ``report_modes``,
@@ -2671,7 +2690,6 @@ class Bridge:
                 rp.markdown_table(made["columns"], made["rows"]) if made else ""
             ),
             "table_tsv": rp.tsv_table(made["columns"], made["rows"]) if made else "",
-            "notes": (made or {}).get("notes") or [],
             "folder": str(folder),
             # the written PDFs, where a browser printed them
             "pdf": {
@@ -2714,13 +2732,12 @@ class Bridge:
                 except JobError:
                     pass
         for path in target.queue.completed():
-            if (st.result_of(path) or {}).get("campaign") == key:
+            if self._campaign_run(path) == key:
                 counts["completed"] += 1
         parent = key.rpartition("/")[0]
         return {
             "key": key,
             "project": self.workspace.name_of(target),
-            "title": info.title,
             "readme": readme.read_text(encoding="utf-8") if readme.is_file() else "",
             "folder": _relative(target, info.folder),
             "store": _relative(target, target.campaign_store(key)),
@@ -2728,6 +2745,30 @@ class Bridge:
             "promote_to": _relative(target, target.campaign_store(parent)),
             "counts": counts,
             "values": dict(target.store_values(key)),
+            "sources": _store_sources(target, key),
+        }
+
+    def _campaign_run(self, path: Path) -> str:
+        """The campaign of a completed study. Kept once it has finished:
+        it does not change, and there may be thousands."""
+        kept = self.__dict__.setdefault("_campaign_runs", {})
+        if path not in kept:
+            res = st.result_of(path) or {}
+            campaign = str(res.get("campaign") or "")
+            if res.get("status") in ("", None, st.RUNNING, st.COMMITTING):
+                return campaign
+            kept[path] = campaign
+        return kept[path]
+
+    def values_view(self, project: str = "") -> dict[str, Any]:
+        """A project's design variables: each value and what last wrote
+        it."""
+        target = self._project_for(project)
+        return {
+            "project": self.workspace.name_of(target),
+            "store": _relative(target, target.campaign_store("")),
+            "values": dict(target.store_values("")),
+            "sources": _store_sources(target),
         }
 
     def preview(self, kind: str, key: str) -> list[dict[str, Any]]:
@@ -2781,14 +2822,12 @@ class Bridge:
         asked.update((id(project), i) for i in ids)
         pf.start_background(str(Path(project.out).parent), list(ids))
 
-    def _drawing_ahead(self) -> dict:
-        """Start drawing ahead what needs it; nothing to show (a dict to
-        merge into the snapshot, empty)."""
+    def _drawing_ahead(self) -> None:
+        """Start drawing ahead what needs it."""
         try:
             self._draw_ahead_queued()
         except Exception:  # noqa: BLE001 -- a convenience, never the page
             pass
-        return {}
 
     def _draw_ahead_queued(self) -> None:
         """Every queued or held study without kept pictures (queued by an
@@ -3109,12 +3148,9 @@ def _locate_sequence(workspace, key: str):
 def _flow(value) -> str:
     """A mapping as one line of YAML (``iterations: 3, seconds: 4``) for a
     text field; "" for none."""
-    if not value:
-        return ""
-    if not isinstance(value, dict):
+    if value and not isinstance(value, dict):
         raise GuiError(f"{value!r} is not a mapping (key: value, ...)")
-    text = yaml.safe_dump(dict(value), default_flow_style=True, sort_keys=False).strip()
-    return text[1:-1] if text.startswith("{") else text
+    return flow(value)
 
 
 def _mapping(text, what: str) -> dict:
@@ -3167,7 +3203,7 @@ def _waiting(project) -> list[str]:
 
 def _named(catalog, spec) -> str:
     """``template_inputs.named`` of a template, by the study it is listed with."""
-    own = next((s.values for s in catalog.subjects if s.key == spec.subject), {})
+    own: dict = next((s.values for s in catalog.subjects if s.key == spec.subject), {})
     return template_inputs.named(spec.blanks, own)
 
 
@@ -3302,6 +3338,31 @@ def _value_sources(project, name: str, campaign: str = "") -> dict:
         return {}
 
 
+def _store_sources(target, campaign: str = "") -> dict:
+    """What last wrote each design variable of the project (or of a
+    campaign)."""
+    name = getattr(target.backend, "values_file", "")
+    return _value_sources(target, name, campaign) if name else {}
+
+
+def _analysis_choices(project, campaign: str = "") -> dict[str, list]:
+    """What an analysis form offers: the analyses a study of the project
+    can be given, its design variables and its parameter targets
+    (``study_fields``)."""
+    project = getattr(project, "_project", project)
+    found: dict[str, list] = {}
+    for name, ask in (
+        ("analyses", lambda: project.backend.analyses()),
+        ("variables", lambda: sorted(project.store_values(campaign or ""))),
+        ("parameters", lambda: sorted(project.backend.parameter_specs() or {})),
+    ):
+        try:
+            found[name] = list(ask())
+        except Exception:  # noqa: BLE001 -- a backend that does not say
+            found[name] = []
+    return found
+
+
 #: Marks a study on hold in a key: ``@hold/<id>``, or
 #: ``<project>/@hold/<id>`` with several projects open.
 HOLD_MARK = "@hold"
@@ -3344,15 +3405,12 @@ class _Scoped:
     def campaigns(self):
         return self._project.campaigns()
 
-    def campaign_store(self, key: str):
-        return self._project.campaign_store(key)
+    def store_values(self, campaign: str = "") -> dict:
+        return self._project.store_values(campaign)
 
-    def warnings(self, job_id: str) -> list[str]:
-        return self._project.warnings(job_id)
-
-    def problems(self, job_id: str, deep: bool = False, folder=None):
+    def problems(self, job_id: str, deep: bool = False):
         return self._project.problems(
-            job_id, deep=deep, folder=folder or self.queue.folder(job_id)
+            job_id, deep=deep, folder=self.queue.folder(job_id)
         )
 
 
@@ -3417,17 +3475,12 @@ def _loop_row(key: str, state: dict) -> dict[str, Any]:
         "key": key,
         "id": state["id"],
         "label": state.get("label", ""),
-        "summary": lp.summary(state),
         "status": state.get("status", ""),
         "message": state.get("message", ""),
-        "current": state.get("current", ""),
         "round": state.get("round", 1),
         "max_rounds": (state.get("spec") or {}).get("max_rounds", 1),
-        "untaken": bool(state.get("untaken")),
         "pending": state.get("pending"),
-        "campaign": state.get("campaign", ""),
         "why": state.get("why", ""),
-        "added_by": state.get("added_by", ""),
         "created": state.get("created", ""),
         "active": state.get("status") in lp.ACTIVE,
         "stop_after_round": bool((state.get("flags") or {}).get("stop_after_round")),
@@ -3456,8 +3509,6 @@ def _loop_rounds(state: dict) -> list[dict[str, Any]]:
                 "error": judged.get("error"),
                 "tolerance": judged.get("tolerance"),
                 "kind": judged.get("kind"),
-                "value": judged.get("value"),
-                "unit": judged.get("unit"),
                 "step": {
                     name: {
                         "value": value,
@@ -3466,13 +3517,87 @@ def _loop_rounds(state: dict) -> list[dict[str, Any]]:
                     }
                     for name, value in (step.get("values") or {}).items()
                 },
-                "writes": one.get("writes") or [],
                 "runs": one.get("runs") or {},
                 "retries": one.get("retries") or [],
-                "restarted": one.get("restarted", 0),
             }
         )
     return rows
+
+
+#: What a study of a sequence waits for when it waits for nothing
+#: (``needs: []``; with no ``needs`` it waits for the ones that write back).
+NOTHING = "nothing"
+
+
+def _needs_text(needs) -> str:
+    """What a sequence's study waits for, as its field has it."""
+    if not isinstance(needs, list):
+        return ""
+    return ", ".join(str(n) for n in needs) or NOTHING
+
+
+def _sequence_raw(words, key: str, form: dict, typing: bool = False) -> dict[str, Any]:
+    """The study sequence file the editor's ``form`` (``sequence_view``'s
+    shape) is. Being typed (``typing``), studies not picked yet are left
+    out.
+
+    Raises:
+        ValueError: For a field that does not read, or no studies.
+    """
+    given = form.get("defaults") or {}
+    defaults: dict[str, Any] = {}
+    settings = _mapping(given.get("settings"), "default settings")
+    if settings:
+        defaults["settings"] = settings
+    checks = [c.strip() for c in (given.get("checks") or "").split(",") if c.strip()]
+    if checks:
+        defaults["checks"] = checks
+    defaults["save"] = given.get("save") or False
+    defaults["on_failure"] = given.get("on_failure") or "abort"
+    loop = form.get("loop") or {}
+    studies = []
+    for n, row in enumerate(form.get("studies") or [], 1):
+        if not row.get("task"):
+            if typing:
+                continue
+            raise ValueError(f"study {n}: pick which {words.task} it is")
+        item: dict[str, Any] = {words.task: row["task"]}
+        own = _mapping(row.get("settings"), f"study {n}'s settings")
+        if own:
+            item["settings"] = own
+        item.update(row.get("extra") or {})
+        if row.get("name"):
+            item["name"] = row["name"].strip()
+        needs = [x.strip() for x in (row.get("needs") or "").split(",") if x.strip()]
+        if needs == [NOTHING]:
+            item["needs"] = []
+        elif needs:
+            # A loop's by name (or a study's id); a plain sequence's numbers
+            # are numbers.
+            item["needs"] = [
+                int(x) if x.isdigit() and not loop.get("on") else x for x in needs
+            ]
+        analysis = _mapping(row.get("analysis"), f"study {n}'s analysis")
+        if analysis:
+            item["analysis"] = analysis
+        if row.get("notes"):
+            item["notes"] = row["notes"]
+        studies.append(item)
+    if not studies and not typing:
+        raise ValueError(f"add at least one {words.task} first")
+    keep = form.get("keep") or {}
+    raw: dict[str, Any] = {"version": 1, "name": form.get("name") or key}
+    if form.get("why_ordered"):
+        raw["why_ordered"] = form["why_ordered"]
+    if form.get("campaign"):
+        raw["campaign"] = form["campaign"]
+    raw.update(keep.get("top") or {})
+    raw["defaults"] = {**defaults, **(keep.get("defaults") or {})}
+    if loop.get("on"):
+        raw["repeat"] = {"studies": studies, **_repeat_from(loop)}
+    else:
+        raw["studies"] = studies
+    return raw
 
 
 def _loop_fields(repeat: dict | None) -> dict[str, Any]:
@@ -3520,7 +3645,7 @@ def _repeat_from(loop: dict) -> dict[str, Any]:
 
     def number(name: str, default: int) -> int:
         value = loop.get(name)
-        if value in (None, ""):
+        if value is None or value == "":
             return default
         try:
             return int(value)
@@ -3553,9 +3678,33 @@ def _repeat_from(loop: dict) -> dict[str, Any]:
     return out
 
 
+def _until_outputs(target, loop: dict, declared: dict, form: dict) -> list[dict]:
+    """What a loop can stop on, as options: the outputs its judged study
+    gives that have a tolerance, each with the one it is judged with (its
+    own opt target's, else the project's); [] when it gives none yet."""
+    from ..engine import loop as lp
+
+    after = (loop.get("until") or {}).get("after", "")
+    task = next(
+        (e["task"] for e in loop.get("entries") or [] if e["name"] == after), ""
+    )
+    tolerances = lp.tolerances_of(target, task, form.get("campaign") or "")
+    return [
+        {
+            "label": f"{name} (within {lp.tolerance_text(tolerances[name])})",
+            "value": name,
+        }
+        for name in sorted(declared.get(after) or {})
+        if name in tolerances
+    ]
+
+
 def _loop_outputs(target) -> list[dict[str, str]]:
     """The parameter targets a loop can stop on (they have a tolerance),
-    each with its tolerance shown."""
+    each with the project's tolerance: until a study is picked
+    (``_until_outputs``)."""
+    from ..engine import loop as lp
+
     hook = getattr(target.backend, "parameter_specs", None)
     specs = dict(hook() or {}) if hook else {}
     out = []
@@ -3563,8 +3712,9 @@ def _loop_outputs(target) -> list[dict[str, str]]:
         tol = (spec or {}).get("tolerance")
         if tol is None:
             continue
-        shown = f"{tol * 100:g}%" if isinstance(tol, (int, float)) else str(tol)
-        out.append({"label": f"{name} (tolerance {shown})", "value": name})
+        out.append(
+            {"label": f"{name} (within {lp.tolerance_text(tol)})", "value": name}
+        )
     return out
 
 
@@ -3647,7 +3797,6 @@ def _loop_chain(project, state: dict) -> dict[str, Any]:
                 "in_step": k > at,
                 "state": where,
                 "verdict": verdict if entry["name"] == until and ran else "",
-                "runs": list(ran),
                 "settings": _entry_settings(shown),
                 "first": rnd == 1 and entry["name"] in first,
                 "edited": entry["name"] in (state.get("edited") or {}),
@@ -3685,15 +3834,6 @@ def _loop_chain(project, state: dict) -> dict[str, Any]:
             for name, item in ((spec.get("finally") or {}).get("set") or {}).items()
         },
     }
-
-
-def _settings_flow(value) -> str:
-    """A mapping as one line for a text field ("" for none)."""
-    if not value:
-        return ""
-    return yaml.safe_dump(
-        value, default_flow_style=True, width=10**6, sort_keys=False
-    ).strip()[1:-1]
 
 
 def _loop_held(project, job) -> str:

@@ -223,24 +223,20 @@ def test_overrides_create_and_delete_the_optional_file(bridge):
     assert "from the project" in text and not path.exists()
 
 
-def test_requeue_fresh_pulls_again_exact_repeats_the_run(bridge):
+def test_a_requeued_study_pulls_the_projects_values_again(bridge):
     project = bridge.project
     bridge.add("task", "A.calibrate")
     Runner(project).run()
     (done,) = project.queue.completed()
-    assert (done / RESOLVED / "design_variables.json").exists()
     ran_with = json.loads((done / RESOLVED / "design_variables.json").read_text())
-    project.backend.commit({"A_value": 7.0})  # the project moves on
-
-    fresh = bridge.requeue(done.name).split()[-1]
-    exact = bridge.requeue(done.name, exact=True).split()[-1]
-    fresh_dir = project.queue.folder(fresh)
-    exact_dir = project.queue.folder(exact)
-    assert not (fresh_dir / "design_variables.json").exists()
-    assert json.loads((exact_dir / "design_variables.json").read_text()) == ran_with
-    assert project.job(exact).raw["requeued_as"] == "exact copy"
-    assert project.job(fresh).raw["requeued_as"] == "fresh"
-    assert bridge.details("completed", done.name)["has_resolved"] is True
+    assert ran_with["B_value"] != 7.0
+    project.backend.commit({"B_value": 7.0})  # the project moves on
+    again = bridge.requeue(done.name).split()[-1]
+    assert project.job(again).raw["requeued_from"] == done.name
+    Runner(project).run()
+    (new,) = (p for p in project.queue.completed() if p != done)
+    ran_with = json.loads((new / RESOLVED / "design_variables.json").read_text())
+    assert ran_with["B_value"] == 7.0
 
 
 def test_an_opt_target_is_titled_by_its_name_and_says_what_it_tunes():

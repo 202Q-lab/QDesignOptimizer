@@ -1,5 +1,4 @@
-"""Fixes from the review of the whole pull request (2026-11-17): edit
-leases per browser tab and per command, needs that wait for a study
+"""Regressions: edit leases per browser tab and per command, needs that wait for a study
 queued again, a write-back that raised after it was written, a busy
 queue lock, and smaller ones."""
 
@@ -192,7 +191,7 @@ def test_restart_leaves_a_study_being_edited_and_says_so(project, monkeypatch):
     (project.root / "code.py").write_text("VERSION = 2\n", "utf-8")
     message = Bridge(project=project).decide_code(ids[1], "restart")
     assert project.job(outside).needs == [ids[1]]  # left as it was
-    assert outside in message and "point their needs at s002's" in message
+    assert outside in message and "change what they wait for to s002's" in message
     assert cc.not_repointed(project, "s001") == [outside]
 
 
@@ -239,7 +238,7 @@ def test_the_edit_bar_s_queue_button_is_not_the_row_s(project):
     assert ("unpark-bar", key) in ids and ("unpark", key) in ids
 
 
-# -- the review of the fixes above -----------------------------------------
+# -- regressions ------------------------------------------------------------
 
 
 def test_a_tab_cannot_park_or_remove_another_tab_s_edit(project):

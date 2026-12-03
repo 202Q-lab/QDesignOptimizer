@@ -12,8 +12,17 @@ from dash import dash_table, dcc, html
 
 from ..engine.backend import Words
 from ..engine.job import ON_TARGET, SAVE_ALWAYS, study_type
+from ..engine.loop import shown
 from ..engine.report import FLOW_TEXT
-from . import form_layout, forms, loop_forms, template_edit, template_inputs, theme
+from . import (
+    form_layout,
+    forms,
+    loop_forms,
+    study_fields,
+    template_edit,
+    template_inputs,
+    theme,
+)
 
 #: The project picker's last entry: opens the connected folders.
 CONNECT = "__connect__"
@@ -40,17 +49,18 @@ def page() -> html.Div:
     (assets/splitter.js).
     """
     return html.Div(
-        id="page-root",
         className="qs-page",
         children=[
             # This browser tab (new on every page load): its edit lease
             # is its own, so another tab never drops or overrides it.
             dcc.Store(id="tab-id", data=uuid.uuid4().hex[:12]),
             dcc.Store(id="snapshot"),
-            # What the editor shows: {"kind": "queue"|"hold"|"completed"|
-            # "campaign"|"sequence"|"template"|"new-study"|"new-template"|
-            # "new-campaign"|"new-sequence", "key", "edit": a queued or
-            # held study opened for editing (else it is inspected)}
+            # How many of the completed studies are listed (Show older).
+            dcc.Store(id="completed-shown"),
+            # What the editor shows: {"kind", "key", "edit"}. kind: a study's
+            # "queue"|"hold"|"completed", or a page's (details_title names
+            # them); edit: a queued or held study opened for editing (else it
+            # is inspected).
             dcc.Store(id="selected"),
             dcc.Store(id="rev", data=0),
             # What the editor's fields held when last drawn or saved: a
@@ -212,6 +222,15 @@ def _queue_area() -> Any:
                         style={"flex": "1", "minWidth": "140px"},
                         title="the campaign it is queued in",
                     ),
+                    html.Div(
+                        dcc.Dropdown(
+                            id="add-needs", multi=True, placeholder="waits for nothing"
+                        ),
+                        style={"flex": "1", "minWidth": "170px"},
+                        title="studies and loops it waits for; of a study "
+                        "sequence, every study waits. Until they have run "
+                        "successfully the runner goes on with the ones after it",
+                    ),
                     dcc.Input(
                         id="add-why",
                         placeholder="why (shown with the study)",
@@ -229,6 +248,7 @@ def _queue_area() -> Any:
                     html.Button("Add to queue", id="btn-add", className="qs-btn"),
                 ],
             ),
+            html.Div(id="add-note", className="qs-small"),
             html.Details(
                 open=True,
                 className="qs-section qs-part",
@@ -264,6 +284,13 @@ def _queue_area() -> Any:
                         ],
                     ),
                     html.Div(id="completed-table"),
+                    html.Button(
+                        "Show older",
+                        id="btn-older",
+                        className="qs-btn qs-btn-small",
+                        title="list 50 more",
+                        style={"display": "none"},
+                    ),
                 ],
             ),
             html.H4("Runner log", style={"margin": "14px 0 4px"}),
@@ -362,6 +389,14 @@ def _project_area() -> Any:
             ),
             html.Div(id="browser-subjects"),
             _nav_head(
+                "title-values",
+                "btn-open-values",
+                "the project's design variables: each value, what last wrote "
+                "it, and setting one by hand",
+                "Open",
+                "Design variables",
+            ),
+            _nav_head(
                 "title-campaigns",
                 "btn-open-new-campaign",
                 "a folder for one question, with its README as the lab log",
@@ -394,7 +429,6 @@ def _project_area() -> Any:
 def _editor_area() -> Any:
     """The editor: what is picked, inspected or edited."""
     return html.Div(
-        id="details-card",
         className="qs-area qs-editor-area",
         children=[
             _area_head(
@@ -477,7 +511,9 @@ def _editor_area() -> Any:
 def chip(status: str) -> html.Span:
     """A status chip in the status's own colours."""
     fg, bg = theme.STATUS_COLORS.get(status, ("#37474f", "#eceff1"))
-    return html.Span(status, className="qs-chip", style={"color": fg, "background": bg})
+    return html.Span(
+        shown(status), className="qs-chip", style={"color": fg, "background": bg}
+    )
 
 
 def _title(words: dict, key: str, fallback: str) -> str:
@@ -1066,6 +1102,8 @@ def section_titles(snap: dict) -> tuple:
     """The Queue, On hold and Completed titles with their counts, and
     the line of links to them at the top of the shared queue."""
     places = loop_places(snap)
+    listed = len(snap.get("completed") or [])
+    total = snap.get("completed_total") or listed
     counts = (
         len(snap.get("rows") or []),
         len(snap.get("held") or []),
@@ -1075,7 +1113,11 @@ def section_titles(snap: dict) -> tuple:
     titles = (
         f"Queue ({counts[0]})",
         f"On hold ({counts[1]})",
-        f"Completed ({counts[2]})",
+        (
+            f"Completed (latest {listed} of {total})"
+            if total > listed
+            else f"Completed ({counts[2]})"
+        ),
     )
     jump: list[Any] = []
     if snap.get("running"):
@@ -1248,8 +1290,7 @@ def _campaign_tag(campaign: str | None) -> list:
 
 
 def campaign_options(snap: dict) -> list[dict]:
-    """The Add bar's campaign picker: every campaign, sub-campaigns
-    indented under their parent."""
+    """The campaigns a study can be made in, by key."""
     multi = bool(snap.get("multi"))
     return [
         {
@@ -1270,8 +1311,10 @@ def duration(minutes: float) -> str:
     return f"{minutes / 60:.1f} h"
 
 
-def plural(word: str) -> str:
+def plural(word: str, n: int | None = None) -> str:
     """``study`` -> ``studies``, ``experiment`` -> ``experiments``."""
+    if n == 1:
+        return word
     if word.endswith("y") and word[-2:-1] not in tuple("aeiou"):
         return word[:-1] + "ies"
     return word + "s"
@@ -1291,15 +1334,56 @@ def add_options(snap: dict) -> list[dict]:
         else:
             label = (
                 f"{sequence_word}: {item['label']} "
-                f"({item['count']} {plural(words.get('task', 'task'))})"
+                f"({item['count']} {plural(words.get('task', 'task'), item['count'])})"
             )
             if item.get("loop"):
                 label = (
                     f"loop: {item['label']} ({item['count']} "
-                    f"{plural(words.get('task', 'task'))} a round)"
+                    f"{plural(words.get('task', 'task'), item['count'])} a round)"
                 )
         options.append({"label": label, "value": f"{item['kind']}:{item['key']}"})
     return options
+
+
+def add_needs_options(snap: dict, choice: str | None) -> list[dict]:
+    """What the Add bar's pick can wait for: the studies queued or on hold
+    and the loops that have not ended, of its project."""
+    multi = bool(snap.get("multi"))
+    key = (choice or "").partition(":")[2]
+    project = key.partition("/")[0] if multi else ""
+    if multi and not project:
+        return []
+
+    def mine(full: str) -> bool:
+        return not multi or full.startswith(f"{project}/")
+
+    return [
+        {
+            "label": f"{full.rpartition('/')[2]} ({where})",
+            "value": full.rpartition("/")[2],
+        }
+        for full, where in (
+            *(
+                (r["key"], f"loop {r.get('label', '')}".strip())
+                for r in snap.get("loops") or []
+                if r.get("active")
+            ),
+            *((r["id"], "queued") for r in snap.get("rows") or []),
+            *((r["id"], "on hold") for r in snap.get("held") or []),
+        )
+        if mine(full)
+    ]
+
+
+def add_note(choice: str | None) -> str:
+    """What the Add bar's pick does unless it is changed: a study made of
+    a template has no write back and no checks."""
+    if (choice or "").partition(":")[0] != "task":
+        return ""
+    return (
+        "A study added on its own writes nothing back, has no checks, and stops "
+        "the runner if it fails: change that in its study settings."
+    )
 
 
 def details(data: dict | None, words: dict, editing: bool = False) -> Any:
@@ -1367,6 +1451,8 @@ def details(data: dict | None, words: dict, editing: bool = False) -> Any:
                 check_names=data.get("check_names") or (),
                 checks_off=data.get("checks_off"),
                 files=[f.get("name") for f in data.get("files") or []],
+                choices=data.get("analysis_choices"),
+                waitable=data.get("waitable"),
             )
         )
     else:
@@ -1619,7 +1705,7 @@ FIELD_HELP = {
     ),
     "timeout_hours": (
         "The most hours this study may take. Past it the study is cut off "
-        "(Ansys is left alone), marked timed out, and counts as failed. "
+        '(Ansys is left alone) and has failed: "timed out after ... h". '
         "Empty: no limit."
     ),
     "seconds": "How long the demo's study takes (the demo backend only).",
@@ -1642,8 +1728,8 @@ FIELD_HELP = {
         "check, a time limit). abort: the runner stops right there -- this "
         "study is marked failed and nothing after it starts; the rest stays "
         "queued until you press Start again. continue: this study is marked "
-        "failed and the runner goes on with the next one (a study that needs "
-        "this one keeps waiting until it is queued again and succeeds)."
+        "failed and the runner goes on with the next one (a study that waits "
+        "for this one keeps waiting until it is queued again and succeeds)."
     ),
     "save": (
         "Whether the design variables the study tuned are written into the "
@@ -1658,10 +1744,10 @@ FIELD_HELP = {
         "A sweep never writes back."
     ),
     "needs": (
-        "Ids of studies that must have run successfully before this one may "
-        "start (it uses what they wrote back, or their results), "
-        "comma-separated: L01-sweep-r1a1, x-2454-r1_frequency. Until then the "
-        "runner passes it over and runs the ones after it."
+        "Studies that must have run successfully, and loops that must have "
+        "ended on target, before this one may start (it uses what they wrote "
+        "back, or their results). Until then the runner passes it over and "
+        "runs the ones after it."
     ),
     "notes": "Your notes on this study: shown in the queue and in the report.",
     "campaign": (
@@ -1669,13 +1755,10 @@ FIELD_HELP = {
         "campaign's own design variables, so trial values never reach the "
         "project's until the campaign is promoted. Empty: the project's own."
     ),
-    "analysis": (
-        "A function run on the study's results after it solves (a fit, say): "
-        "its outputs, with units, are judged against the targets of the same "
-        "name and can be read by later studies as r['<study>']['<output>']."
-    ),
 }
 
+
+FIELD_HELP["analysis"] = study_fields.HELP
 
 #: What each named check means (a project names its own:
 #: ``backend.check_names()``).
@@ -1806,6 +1889,8 @@ def _job_form(
     check_names=(),
     checks_off=None,
     files=(),
+    choices=None,
+    waitable=(),
 ) -> Any:
     def field(label, child, name=""):
         return html.Div(
@@ -1847,11 +1932,10 @@ def _job_form(
             )
             if name == "sweep"
             else html.Div(
-                **(
-                    {"id": {"type": "solve-part", "name": "iterations"}}
-                    if name == "iterations"
-                    else {}
-                ),
+                id={
+                    "type": "solve-part" if name == "iterations" else "setting-row",
+                    "name": name,
+                },
                 style=(hidden if name == "iterations" and kind != optimization else {}),
                 className="qs-frow",
                 title=_help(name),
@@ -1861,13 +1945,7 @@ def _job_form(
                         id={"type": "jf", "name": f"setting:{name}"},
                         value=_setting_text(settings.get(name)),
                         placeholder=(
-                            "none: an ordinary study that tunes"
-                            if name == "sweep"
-                            else (
-                                "no limit"
-                                if name == "timeout_hours"
-                                else "project default"
-                            )
+                            "no limit" if name == "timeout_hours" else "project default"
                         ),
                         className="qs-input",
                         disabled=disabled,
@@ -1877,31 +1955,38 @@ def _job_form(
         )
         for name in _setting_names(job, keys)
     ]
-    extra = []
-    if job.get("analysis"):
-        analysis = job["analysis"]
-        declared = job.get("declared_outputs") or {}
-        extra.append(
-            html.Div(
-                className="qs-field",
-                title=_help("analysis"),
-                children=[
-                    html.Label(
-                        "analysis (set it with add --analysis or a sequence entry)"
+    declared = {
+        name: spec
+        for name, spec in (job.get("declared_outputs") or {}).items()
+        if spec.get("analysis")
+    }
+    analysis = html.Div(
+        className="qs-form",
+        children=[
+            study_fields.choices_store(choices or {}),
+            study_fields.analysis_form(
+                "ajf",
+                0,
+                study_fields.flow(job.get("analysis")),
+                choices or {},
+                disabled,
+            ),
+            (
+                html.Div(
+                    "gives "
+                    + ", ".join(
+                        name
+                        + (f" ({spec['unit']})" if spec.get("unit") else "")
+                        + (" \u00b1 error" if spec.get("error") else "")
+                        for name, spec in sorted(declared.items())
                     ),
-                    html.Pre(
-                        f"{analysis.get('function', '')}  {analysis.get('args') or {}}\n"
-                        + "\n".join(
-                            f"  {name}: {spec.get('unit') or ('flag' if spec.get('unit') is None else 'no unit')}"
-                            + (" ± error" if spec.get("error") else "")
-                            for name, spec in sorted(declared.items())
-                            if spec.get("analysis")
-                        ),
-                        className="qs-pre",
-                    ),
-                ],
-            )
-        )
+                    className="qs-small",
+                )
+                if declared
+                else None
+            ),
+        ],
+    )
     return html.Div(
         [
             html.H3("Study settings", className="qs-h"),
@@ -1916,7 +2001,7 @@ def _job_form(
                 className="qs-small",
             ),
             html.Div([html.B("How it is solved"), picker, *rows], className="qs-form"),
-            *extra,
+            analysis,
             html.Div(
                 className="qs-field",
                 children=[
@@ -1961,14 +2046,14 @@ def _job_form(
                 ],
             ),
             field(
-                "needs (ids of studies that must have run first, comma-separated)",
+                "waits for",
                 name="needs",
-                child=dcc.Input(
+                child=dcc.Dropdown(
                     id={"type": "jf", "name": "needs"},
-                    value=", ".join(job.get("needs") or []),
-                    placeholder="none: it can run whenever its turn comes "
-                    "(several: id1, id2)",
-                    style={"width": "100%"},
+                    options=waitable or [],
+                    value=list(job.get("needs") or []),
+                    multi=True,
+                    placeholder="nothing: it can run whenever its turn comes",
                     disabled=disabled,
                 ),
             ),
@@ -2068,7 +2153,7 @@ def _result_view(data: dict) -> Any:
         html.Div(
             [
                 chip(
-                    res.get("outcome")
+                    res["outcome"]
                     if res.get("outcome") in ("interrupted", "timed_out", "stopped")
                     else res.get("status", "?")
                 ),
@@ -2256,8 +2341,9 @@ def job_fields(job: dict, keys=()) -> dict:
         "checks": checks_list(job.get("checks")),
         "on_failure": job.get("on_failure", "abort"),
         "save": save_choice(job.get("save")),
-        "needs": ", ".join(job.get("needs") or []),
+        "needs": list(job.get("needs") or []),
         "notes": job.get("notes", ""),
+        "analysis": study_fields.flow(job.get("analysis")),
         "campaign": job.get("campaign") or None,
     }
 
@@ -2265,12 +2351,11 @@ def job_fields(job: dict, keys=()) -> dict:
 # -- the left side: browser and editor views -----------------------------------
 
 
-def _pick(kind: str, key: str, text, picked: dict | None, small: str = "", depth=0):
+def _pick(kind: str, key: str, text, picked: dict | None, small: str = ""):
     """One clickable line of the browser."""
     chosen = (picked or {}).get("kind") == kind and (picked or {}).get("key") == key
     return html.Div(
         [
-            html.Span("\u2003" * depth),
             html.Span(text),
             html.Span(f"  {small}", className="qs-small") if small else None,
         ],
@@ -2281,12 +2366,14 @@ def _pick(kind: str, key: str, text, picked: dict | None, small: str = "", depth
     )
 
 
-def _nav_head(title_id: str, button_id: str, tip: str, text: str = "+ New") -> Any:
+def _nav_head(
+    title_id: str, button_id: str, tip: str, text: str = "+ New", title: str = ""
+) -> Any:
     """A heading of the left side with its + New (or other) button."""
     return html.Div(
         className="qs-navhead",
         children=[
-            html.B(id=title_id),
+            html.B(title, id=title_id),
             html.Button(text, id=button_id, className="qs-btn qs-btn-small", title=tip),
         ],
     )
@@ -2351,7 +2438,11 @@ def browser_parts(snap: dict, selected: dict | None, project: str = "") -> dict:
                     selected,
                     # The name it is saved and queued under: two
                     # templates may share a display name.
-                    f"{c['key'].rpartition('/')[2]} · {c.get('count', 0)} studies"
+                    f"{c['key'].rpartition('/')[2]} · "
+                    + ("loop · " if c.get("loop") else "")
+                    + f"{c.get('count', 0)} "
+                    + ("study" if c.get("count") == 1 else "studies")
+                    + (" a round" if c.get("loop") else "")
                     + ("" if c.get("source") else ", in the adapter's code"),
                 )
                 for c in sequences
@@ -2405,23 +2496,6 @@ def browser_parts(snap: dict, selected: dict | None, project: str = "") -> dict:
             for c in campaigns
         ],
     }
-
-
-def browser(snap: dict, selected: dict | None, project: str = "") -> Any:
-    """The left side's lists for ``project``, as one block (tests)."""
-    parts = browser_parts(snap, selected, project)
-    return html.Div(
-        [
-            html.B(parts["title_sequences"]),
-            html.Div(parts["sequences"]),
-            html.B(parts["title_templates"]),
-            html.Div(parts["templates"]),
-            html.B(parts["title_subjects"]),
-            html.Div(parts["subjects"]),
-            html.B(parts["title_campaigns"]),
-            html.Div([o["label"] for o in parts["campaigns"]]),
-        ]
-    )
 
 
 def connected_list(snap: dict) -> Any:
@@ -2858,18 +2932,26 @@ def new_study_view(
     )
 
 
-def report_view(data: dict) -> Any:
-    """Report: choose the completed studies, say what fabrication gave,
-    and make a brief or full report with a table for Notion."""
-    runs = data.get("runs") or []
-    options = [
+def report_options(runs: list[dict]) -> list[dict]:
+    """The completed studies a report can be made of, to tick."""
+    many = len({x["project"] for x in runs}) > 1
+    return [
         {
             "label": f" {r['id']} · {r['status']} · {r['started'][:16]}"
-            + (f" · {r['project']}" if len({x["project"] for x in runs}) > 1 else ""),
+            + (f" · {r['project']}" if many else ""),
             "value": r["key"],
         }
         for r in runs
     ]
+
+
+def report_view(data: dict) -> Any:
+    """Report: choose the completed studies, say what fabrication gave,
+    and make a brief or full report with a table for Notion."""
+    runs = data.get("runs") or []
+    options = report_options(runs)
+    total, limit = data.get("total") or 0, data.get("limit") or 0
+    older = 0 < limit < total
     return html.Div(
         [
             html.H3("Report", className="qs-h"),
@@ -2904,11 +2986,18 @@ def report_view(data: dict) -> Any:
                     id="report-runs",
                     options=options,
                     value=data.get("chosen") or [],
-                    className="qs-checklist",
                     labelStyle={"display": "block"},
                 )
                 if options
                 else html.Div("Nothing has run yet.", className="qs-muted")
+            ),
+            html.Button(
+                f"Show all {total}",
+                id="btn-report-older",
+                className="qs-btn qs-btn-small",
+                title=f"the latest {limit} completed studies are listed; "
+                "thousands take a while to read",
+                style={} if older else {"display": "none"},
             ),
             html.H4("Fabrication", style={"margin": "12px 0 4px"}),
             html.Div(
@@ -3209,7 +3298,88 @@ def new_campaign_view() -> Any:
     )
 
 
-def campaign_view(data: dict, multi: bool = False) -> Any:
+def values_editor(index: str, data: dict, hint: str) -> list:
+    """The design variables of a project or a campaign (``index``:
+    ``<project>::<campaign>``): one to set, with why, and all of them with
+    what last wrote each."""
+    values, sources = data.get("values") or {}, data.get("sources") or {}
+    return [
+        html.Div(hint, className="qs-small"),
+        html.Div(
+            className="qs-bar",
+            children=[
+                html.Div(
+                    dcc.Dropdown(
+                        id={"type": "cset-name", "index": index},
+                        options=sorted(values),
+                        placeholder="design variable",
+                    ),
+                    style={"flex": "2", "minWidth": "220px"},
+                ),
+                dcc.Input(
+                    id={"type": "cset-value", "index": index},
+                    placeholder="new value, with its unit",
+                    className="qs-input",
+                    style={"flex": "1", "minWidth": "130px"},
+                ),
+                dcc.Input(
+                    id={"type": "cset-why", "index": index},
+                    placeholder="why (kept in the record)",
+                    className="qs-input",
+                    style={"flex": "2", "minWidth": "160px"},
+                ),
+                html.Button(
+                    "Set",
+                    id={"type": "cset", "index": index},
+                    className="qs-btn qs-btn-primary",
+                    n_clicks=0,
+                    title="write the new value, recorded with who, when and why",
+                ),
+            ],
+        ),
+        html.Table(
+            className="qs-table",
+            children=[
+                html.Thead(
+                    html.Tr(
+                        [html.Th("name"), html.Th("value"), html.Th("last written by")]
+                    )
+                ),
+                html.Tbody(
+                    [
+                        html.Tr(
+                            [
+                                html.Td(name),
+                                html.Td(forms.show(value), className="qs-mono"),
+                                html.Td(sources.get(name) or "", className="qs-small"),
+                            ]
+                        )
+                        for name, value in sorted(values.items())
+                    ]
+                ),
+            ],
+        ),
+    ]
+
+
+def values_view(data: dict) -> Any:
+    """A project's design variables."""
+    return html.Div(
+        [
+            html.H3("Design variables", className="qs-h"),
+            html.Div(data.get("store") or "", className="qs-muted"),
+            *values_editor(
+                f"{data['project']}::",
+                data,
+                "The project's own. A study that has not started reads them when it "
+                "starts (unless it sets its own, or its campaign has its own), so "
+                "a value set here counts for every one still in the queue.",
+            ),
+        ]
+    )
+
+
+def campaign_view(data: dict) -> Any:
     """A campaign: its README, where its design variables are, how many
     studies it has, and Promote."""
     counts = data.get("counts") or {}
@@ -3221,7 +3391,7 @@ def campaign_view(data: dict, multi: bool = False) -> Any:
             html.Div(
                 className="qs-frow",
                 children=[
-                    html.Label("design variables"),
+                    html.Label("kept in"),
                     html.Span(data["store"], className="qs-mono"),
                 ],
             ),
@@ -3257,37 +3427,16 @@ def campaign_view(data: dict, multi: bool = False) -> Any:
                     ),
                 ],
             ),
-            html.Div(
-                className="qs-bar",
-                title="write one design value into this campaign's store, with "
-                "a record of who and why (campaign set)",
-                children=[
-                    dcc.Dropdown(
-                        id={"type": "cset-name", "index": index},
-                        options=[
-                            {"label": f"{k} = {v}", "value": k}
-                            for k, v in sorted((data.get("values") or {}).items())
-                        ],
-                        placeholder="design variable (now = value)",
-                        style={"minWidth": "260px"},
-                    ),
-                    dcc.Input(
-                        id={"type": "cset-value", "index": index},
-                        placeholder="new value, e.g. 8245.95um",
-                        className="qs-input",
-                    ),
-                    dcc.Input(
-                        id={"type": "cset-why", "index": index},
-                        placeholder="why",
-                        className="qs-input",
-                    ),
-                    html.Button(
-                        "Set",
-                        id={"type": "cset", "index": index},
-                        className="qs-btn qs-btn-small",
-                        n_clicks=0,
-                    ),
-                ],
+            html.H4("Design variables", style={"margin": "12px 0 4px"}),
+            *values_editor(
+                index,
+                data,
+                (
+                    "This campaign's own: its studies that have not started read them "
+                    "when they start."
+                    if data.get("own_store")
+                    else "Shared with what it is in: a value set here is set there."
+                ),
             ),
             html.H4("README.md", style={"margin": "12px 0 4px"}),
             dcc.Markdown(data.get("readme") or "(empty)", className="qs-readme"),
@@ -3321,6 +3470,7 @@ def sequence_editor(view: dict) -> Any:
                 },
             ),
             dcc.Store(id="seq-tasks", data=view.get("tasks") or []),
+            study_fields.choices_store(sequence_choices(view)),
             html.H3(title, className="qs-h"),
             (
                 html.Div(
@@ -3421,7 +3571,11 @@ def sequence_editor(view: dict) -> Any:
             html.B("Studies, in order", style={"display": "block", "marginTop": "8px"}),
             html.Div(
                 id="seq-rows-view",
-                children=seq_rows(view.get("studies") or [], view.get("tasks") or []),
+                children=seq_rows(
+                    view.get("studies") or [],
+                    view.get("tasks") or [],
+                    sequence_choices(view),
+                ),
             ),
             loop_form(view),
             html.Div(
@@ -3446,9 +3600,19 @@ def sequence_editor(view: dict) -> Any:
     )
 
 
-def seq_rows(rows: list[dict], tasks: list[dict]) -> Any:
+def sequence_choices(view: dict) -> dict:
+    """What the studies of a sequence being edited can be given."""
+    return {
+        **(view.get("analysis_choices") or {}),
+        "check_names": view.get("check_names") or [],
+        "checks_off": view.get("checks_off") or {},
+    }
+
+
+def seq_rows(rows: list[dict], tasks: list[dict], choices: dict | None = None) -> Any:
     """The studies of a study sequence being edited, each with its own
     settings and notes; reorder, remove, add."""
+    choices = choices or {}
     body = []
     for n, r in enumerate(rows):
 
@@ -3488,18 +3652,19 @@ def seq_rows(rows: list[dict], tasks: list[dict]) -> Any:
                     html.Div(
                         className="qs-bar",
                         children=[
+                            html.Label("settings", className="qs-small"),
                             dcc.Input(
                                 id={"type": "seqrow", "field": "settings", "index": n},
                                 value=r.get("settings", ""),
                                 className="qs-input",
-                                placeholder="settings: as for every study",
+                                placeholder="as for every study",
                                 style={"flex": "1", "minWidth": "140px"},
                             ),
+                            html.Label("notes", className="qs-small"),
                             dcc.Input(
                                 id={"type": "seqrow", "field": "notes", "index": n},
                                 value=r.get("notes", ""),
                                 className="qs-input",
-                                placeholder="notes",
                                 style={"flex": "1", "minWidth": "140px"},
                             ),
                         ],
@@ -3507,38 +3672,42 @@ def seq_rows(rows: list[dict], tasks: list[dict]) -> Any:
                     html.Div(
                         className="qs-bar",
                         children=[
+                            html.Label("name", className="qs-small"),
                             dcc.Input(
                                 id={"type": "seqrow", "field": "name", "index": n},
                                 value=r.get("name", ""),
                                 className="qs-input",
-                                placeholder="name (r['name'] reads it)",
+                                placeholder="r['name'] reads its results",
                                 style={"flex": "1", "minWidth": "120px"},
                                 debounce=True,
                             ),
-                            dcc.Input(
-                                id={"type": "seqrow", "field": "needs", "index": n},
-                                value=r.get("needs", ""),
-                                className="qs-input",
-                                placeholder="needs: names or numbers, comma-separated",
-                                style={"flex": "1", "minWidth": "140px"},
-                                debounce=True,
-                            ),
-                            dcc.Input(
-                                id={"type": "seqrow", "field": "analysis", "index": n},
-                                value=r.get("analysis", ""),
-                                className="qs-input",
-                                placeholder="analysis: function: module:name, args: {...}",
-                                style={"flex": "2", "minWidth": "200px"},
-                                debounce=True,
-                            ),
-                            # Per-study checks, save, on_failure, as written
-                            # in the file: kept as they are.
-                            dcc.Store(
-                                id={"type": "seqrow", "field": "extra", "index": n},
-                                data=r.get("extra") or {},
+                            html.Label("waits for", className="qs-small"),
+                            html.Div(
+                                dcc.Input(
+                                    id={"type": "seqrow", "field": "needs", "index": n},
+                                    value=r.get("needs", ""),
+                                    className="qs-input",
+                                    placeholder="the ones above that write back",
+                                    style={"width": "100%"},
+                                    debounce=True,
+                                ),
+                                title="names or numbers of studies above it, "
+                                "comma-separated. Empty: every one above that "
+                                "writes back. nothing: it waits for none",
+                                style={"flex": "2", "minWidth": "220px"},
                             ),
                         ],
                     ),
+                    study_fields.analysis_form(
+                        "asr", n, r.get("analysis", ""), choices
+                    ),
+                    # Its own checks, write back, ... (``study_fields``), and
+                    # what has no field, as written in the file.
+                    dcc.Store(
+                        id={"type": "seqrow", "field": "extra", "index": n},
+                        data=r.get("extra") or {},
+                    ),
+                    study_fields.own_settings(n, r.get("extra") or {}, choices),
                 ],
             )
         )
@@ -3599,8 +3768,11 @@ def seq_state(fields: dict, rows: list[dict]) -> dict:
         },
         "rows": [
             [
-                r.get(k) or ""
-                for k in ("task", "settings", "notes", "name", "needs", "analysis")
+                *(
+                    r.get(k) or ""
+                    for k in ("task", "settings", "notes", "name", "needs", "analysis")
+                ),
+                r.get("extra") or {},
             ]
             for r in rows
         ],
@@ -3665,20 +3837,24 @@ def pins_from_fields(texts: dict) -> dict:
     }
 
 
+def _partners(pin: dict) -> list[str]:
+    """Every component a pin meets (a net may join more than two)."""
+    return pin.get("partners") or ([pin["joined"]] if pin.get("joined") else [])
+
+
 def pins_live(components: list[dict], sel: dict) -> dict:
     """The pin ends that count: of included components, and not joined
     to another included one (that pin is inside the model). The others
     are kept in the choice, so ticking a component back restores them."""
     included = set(sel.get("components") or [])
-    joined = {
-        f"{c['name']}/{p['name']}": p.get("joined") or ""
-        for c in components
-        for p in c["pins"]
+    partners = {
+        f"{c['name']}/{p['name']}": _partners(p) for c in components for p in c["pins"]
     }
     return {
         k: v
         for k, v in (sel.get("states") or {}).items()
-        if k.split("/")[0] in included and joined.get(k, "") not in included
+        if k.split("/")[0] in included
+        and not included.intersection(partners.get(k, []))
     }
 
 
@@ -3806,13 +3982,16 @@ def pins_table(components: list[dict], sel: dict, ports: bool) -> Any:
             rows.append(html.Tr(html.Td("no pins", colSpan=4, className="qs-small")))
         for pin in component["pins"]:
             key = f"{name}/{pin['name']}"
-            joined = pin.get("joined") or ""
-            if joined and joined in included:
+            joined = _partners(pin)
+            inside = [p for p in joined if p in included]
+            if inside:
                 rows.append(
                     html.Tr(
                         [
                             html.Td(pin["name"], style={"paddingLeft": "18px"}),
-                            html.Td(f"joined to {joined}", className="qs-small"),
+                            html.Td(
+                                f"joined to {', '.join(inside)}", className="qs-small"
+                            ),
                             html.Td(
                                 "a connection inside the model",
                                 className="qs-small",
@@ -3825,7 +4004,9 @@ def pins_table(components: list[dict], sel: dict, ports: bool) -> Any:
             given = list(states.get(key) or [])
             state = given[0] if given else "short"
             ohm = given[1] if len(given) > 1 else 50
-            rows.append(_pin_row(key, pin["name"], joined, state, ohm, ports))
+            rows.append(
+                _pin_row(key, pin["name"], ", ".join(joined), state, ohm, ports)
+            )
     if not rows:
         return html.Div(
             "Tick components above to set their pins.", className="qs-muted"
@@ -3855,12 +4036,8 @@ def pins_summary(components: list[dict], sel: dict, study: dict) -> Any:
             className="qs-small",
         ),
     ]
-    # every component each pin meets (a net may join more than two)
     partners = {
-        f"{c['name']}/{p['name']}": p.get("partners")
-        or ([p["joined"]] if p.get("joined") else [])
-        for c in components
-        for p in c["pins"]
+        f"{c['name']}/{p['name']}": _partners(p) for c in components for p in c["pins"]
     }
     included = set(chosen)
     deliberate = set(study.get("deliberate") or [])
@@ -3942,7 +4119,6 @@ def study_picker(components: list[dict], study: dict, sel: dict, index: int) -> 
                 id="pins-components",
                 options=pins_options(components),
                 value=list(sel["components"]),
-                className="qs-checklist",
                 labelStyle={"display": "block"},
                 style={
                     "maxHeight": "260px",
@@ -3976,7 +4152,7 @@ def study_picker(components: list[dict], study: dict, sel: dict, index: int) -> 
 LOOP_BUTTONS = {
     "stop-after-round": (
         "Stop after this round",
-        "when this round is not met, stop before its step (the step is kept, "
+        "when this round is not on target, stop before its step (the step is kept, "
         "untaken)",
     ),
     "resume": ("Resume", "go on where it stopped; a pending write is made first"),
@@ -4024,7 +4200,7 @@ def loop_places(snap: dict) -> dict[str, str]:
     for loop in snap.get("loops") or []:
         if loop["key"] in running:
             out[loop["key"]] = "running"
-        elif loop.get("active") or loop.get("status") == "waiting":
+        elif loop.get("active"):
             out[loop["key"]] = "queue"
         else:
             out[loop["key"]] = "completed"
@@ -4100,7 +4276,7 @@ def _loop_header(row: dict, width: int, selected: dict | None) -> Any:
         detail.append(
             html.Span("  -- a write is pending (Resume makes it)", className="qs-small")
         )
-    studies = row.get("studies") or []
+    studies: list[dict[str, Any]] = row.get("studies") or []
     done = (
         [
             html.Details(
@@ -4115,10 +4291,11 @@ def _loop_header(row: dict, width: int, selected: dict | None) -> Any:
                                 html.Span(
                                     [
                                         s["label"],
-                                        *(
-                                            [" ", chip(s["verdict"])]
+                                        " " if s.get("verdict") else None,
+                                        (
+                                            chip(s["verdict"])
                                             if s.get("verdict")
-                                            else []
+                                            else None
                                         ),
                                         html.Span(
                                             f"  {s['name'].rsplit('/', 1)[-1]}",
@@ -4142,7 +4319,7 @@ def _loop_header(row: dict, width: int, selected: dict | None) -> Any:
     )
     chain = row.get("chain") or {}
     return html.Tr(
-        className="qs-row qs-loop-row",
+        className="qs-row",
         style={
             "background": theme.SELECTED_BG if picked else "#f3f6fb",
             "borderLeft": "4px solid #5c6bc0",
@@ -4265,7 +4442,8 @@ def loop_view(data: dict) -> Any:
                 className="qs-h",
             ),
             html.Div(
-                f"until {until.get('output', '')} after {until.get('after', '')}; "
+                f"stops when {until.get('output', '')} of "
+                f"{until.get('after', '')} is on target; "
                 f"round {data['round']} of {data['max_rounds']}",
                 className="qs-muted",
             ),
@@ -4386,7 +4564,7 @@ def loop_from_form(form: dict) -> dict[str, Any]:
 #: Hover of the loop form's Insert result.
 INSERT_HOVER = (
     "what the studies declare, with units: put in at the cursor of the "
-    "expression box last clicked (step, first round or when converged); "
+    "expression box last clicked (step, first round or once on target); "
     "with none, at the end of the step's last value"
 )
 
@@ -4465,7 +4643,7 @@ def loop_block(block: str, text: str, names: list[str]) -> Any:
         [
             html.Div(
                 id={"type": "lrows", "block": block},
-                children=[] if fallback else loop_rows(block, rows, names),
+                children=loop_rows(block, rows or [], names),
             ),
             html.Div(
                 className="qs-bar",
@@ -4505,7 +4683,7 @@ def loop_block(block: str, text: str, names: list[str]) -> Any:
 
 def loop_form(view: dict) -> Any:
     """Repeat as a loop: until which output, the step, how many rounds,
-    round 1's values and what is set once converged; checked as typed."""
+    round 1's values and what is set once on target; checked as typed."""
     values = loop_field_values(view.get("loop") or {})
     names = [r.get("name") for r in view.get("studies") or [] if r.get("name")]
 
@@ -4533,12 +4711,12 @@ def loop_form(view: dict) -> Any:
                 value=values["loop_on"],
             ),
             row(
-                "until, after",
+                "stop when on target: study",
                 dcc.Dropdown(
                     id={"type": "seq", "name": "loop_until_after"},
                     options=names,
                     value=values["loop_until_after"],
-                    placeholder="the study whose output decides (default: the last)",
+                    placeholder="whose output decides (default: the last)",
                 ),
             ),
             row(
@@ -4549,14 +4727,14 @@ def loop_form(view: dict) -> Any:
                     value=values["loop_until_output"],
                     placeholder="a parameter target with a tolerance",
                 ),
-                "judged with its parameter target's tolerance, set in the "
-                "project's parameter specs (PARAM_SPECS)",
+                "judged with the tolerance of the study's own opt target, else "
+                "the project's parameter specs (PARAM_SPECS)",
             ),
             row(
-                "step (set:)",
+                "step between rounds",
                 loop_block("set", values["loop_set"], names),
-                "design variables worked out from the round, each clamped to "
-                "its range [low, high]",
+                "when a round is not on target: design variables set from its "
+                "results before the next, each kept within low and high",
             ),
             html.Div(
                 className="qs-bar",
@@ -4584,7 +4762,7 @@ def loop_form(view: dict) -> Any:
                         className="qs-input",
                         style={"width": "70px"},
                     ),
-                    html.Label("analysis retries"),
+                    html.Label("retries if the analysis fails"),
                     dcc.Input(
                         id={"type": "seq", "name": "loop_retries"},
                         value=values["loop_retries"],
@@ -4597,7 +4775,7 @@ def loop_form(view: dict) -> Any:
                         id={"type": "seq", "name": "loop_step_after"},
                         options=[
                             {
-                                "label": " take the step after the last round",
+                                "label": " step after the last round too",
                                 "value": "on",
                             }
                         ],
@@ -4607,15 +4785,15 @@ def loop_form(view: dict) -> Any:
                 ],
             ),
             row(
-                "first round",
+                "first round only",
                 loop_block("first", values["loop_first"], names),
-                "round 1's keys for a study, where its expressions read a study "
-                "that has not run yet",
+                "what a study uses in round 1 instead, where its expressions read "
+                "a study that has not run yet",
             ),
             row(
-                "when converged",
+                "once on target",
                 loop_block("finally", values["loop_finally"], names),
-                "design variables set once, when the loop has converged",
+                "design variables set once, when the loop is on target",
             ),
             html.Div(id="loop-check", className="qs-small"),
         ],
@@ -4696,7 +4874,7 @@ def loop_chain_line(chain: dict) -> Any:
             + (" *" if s.get("edited") else "")
         )
         if s.get("verdict"):
-            label += f": {s['verdict']}"
+            label += f": {shown(s['verdict'])}"
         parts.append(_chain_box(label, s["state"], f"{s['task']}\n{hover}".strip()))
     step = chain.get("step") or {}
     if step.get("state"):
@@ -4711,7 +4889,7 @@ def loop_chain_line(chain: dict) -> Any:
 
 def loop_chain_table(chain: dict, editable: bool = False) -> Any:
     """Each study of the chain with its settings, then the step and what
-    is set once converged; with ``editable``, each study's Edit for next
+    is set once on target; with ``editable``, each study's Edit for next
     rounds."""
     rows = []
     for s in chain.get("studies") or []:
@@ -4740,9 +4918,9 @@ def loop_chain_table(chain: dict, editable: bool = False) -> Any:
                             "decides: judged against its target"
                             if s.get("until")
                             else (
-                                "part of the step: runs only when not met"
+                                "part of the step: runs only when not on target"
                                 if s.get("in_step")
-                                else "every round, before the judged one"
+                                else "every round, before the one that decides"
                             )
                         ),
                         className="qs-small",
@@ -4756,7 +4934,7 @@ def loop_chain_table(chain: dict, editable: bool = False) -> Any:
                             + (
                                 [
                                     html.Li(
-                                        "round 1 uses its first: keys",
+                                        "round 1 uses what is set for it",
                                         className="qs-muted",
                                     )
                                 ]
@@ -4808,7 +4986,7 @@ def loop_chain_table(chain: dict, editable: bool = False) -> Any:
                     html.Td(html.B("step")),
                     html.Td(_chain_box(step["state"], step["state"], "")),
                     html.Td(
-                        "when not met: sets these, then the next round",
+                        "when not on target: sets these, then the next round",
                         className="qs-small",
                     ),
                     html.Td(
@@ -4849,9 +5027,9 @@ def loop_chain_table(chain: dict, editable: bool = False) -> Any:
         rows.append(
             html.Tr(
                 [
-                    html.Td(html.B("when converged")),
+                    html.Td(html.B("once on target")),
                     html.Td(""),
-                    html.Td("once, when converged", className="qs-small"),
+                    html.Td("once, when the loop is on target", className="qs-small"),
                     html.Td(
                         html.Ul(
                             [
@@ -4886,8 +5064,9 @@ def loop_chain_table(chain: dict, editable: bool = False) -> Any:
                 ],
             ),
             html.Div(
-                f"until {until.get('output', '')} after {until.get('after', '')}, "
-                "within its target's tolerance and its error",
+                f"stops when {until.get('output', '')} of "
+                f"{until.get('after', '')} is on target: within its tolerance, "
+                "its error counted",
                 className="qs-small qs-muted",
             ),
         ]
@@ -4922,8 +5101,8 @@ def loop_entry_view(data: dict) -> Any:
         html.Div(
             f"Filled in from {data['source']}. Saved, every later study of "
             f"{data['name']} in {data['loop_id']} is queued with these; the "
-            "project's templates are not changed. The design values come from "
-            "the store (the loop's steps write them): they are not here.",
+            "project's templates are not changed. The design variables are not "
+            "here: the loop's steps set them.",
             className="qs-small qs-muted",
         )
     ]
@@ -4978,11 +5157,12 @@ def loop_entry_view(data: dict) -> Any:
             ),
             *notes,
             field("settings", "settings", data.get("settings", ""), "iterations: 1"),
-            field(
-                "analysis",
-                "analysis",
+            study_fields.choices_store(data.get("analysis_choices") or {}),
+            study_fields.analysis_form(
+                "ale",
+                0,
                 data.get("analysis", ""),
-                "function: module:name, args: {...}",
+                data.get("analysis_choices") or {},
             ),
             *files,
             html.Div(
@@ -5018,7 +5198,10 @@ def _study_cell(row: dict, *tags: list) -> list:
     problems = row.get("problems") or []
     return [
         html.Div(
-            [html.Span("Name: ", className="qs-muted"), html.B(row["id"])],
+            [
+                html.Span("Name: ", className="qs-muted"),
+                html.B(row["id"].replace("@hold/", "")),
+            ],
             title=row.get("label", ""),
         ),
         *(
@@ -5448,7 +5631,7 @@ def sweep_editor(value: Any, variables: dict, disabled: bool) -> Any:
     from/to/points; checked as typed. What it writes is the ``sweep``
     setting (kept in the hidden field the form saves)."""
     rows = sweep_rows_from(value)
-    sweep, problems, summary = sweep_compose(rows, variables)
+    _, problems, summary = sweep_compose(rows, variables)
     return html.Div(
         className="qs-field",
         title=_help("sweep"),
@@ -5511,6 +5694,7 @@ def details_title(selected: dict | None, snap: dict | None = None) -> tuple[Any,
             "sequence": ("study sequence", short),
             "new-sequence": ("new study sequence", ""),
             "campaign": ("campaign", short.rpartition("::")[2]),
+            "values": ("design variables", ""),
             "new-campaign": ("new campaign", ""),
             "report": ("report", ""),
             "new-study": ("new study", ""),

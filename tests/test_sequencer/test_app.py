@@ -71,7 +71,7 @@ def test_order_move_remove_requeue(bridge):
     (done,) = bridge.project.queue.completed()
     assert bridge.requeue(done.name) == f"queued {a}_r2"
     view = bridge.details("completed", done.name)
-    assert view["result"]["status"] == "done" and view["has_inputs"]
+    assert view["result"]["status"] == "done"
 
 
 def test_start_refuses_when_busy_or_empty(bridge):
@@ -119,18 +119,18 @@ def test_dash_app_builds(bridge):
 
 
 def test_the_details_pane_is_not_redrawn_by_saves_or_polls(bridge):
-    """Review 2026-11-10: every rev bump redrew the pane and wiped
+    """Every rev bump redrew the pane and wiped
     unsaved text in the other tabs."""
     from qdesignoptimizer.sequencer.app.server import build_app
 
     app = build_app(project=bridge.project)
     (key,) = (k for k in app.callback_map if "details.children" in k)
     inputs = {i["id"] for i in app.callback_map[key]["inputs"]}
-    # The project picker redraws only a New view (round 4, 2026-11-15).
+    # The project picker redraws only a New view.
     assert inputs == {"selected", "new-project", "work-campaign"}
 
 
-# -- review round 3 (2026-11-10) -----------------------------------------
+# -- callbacks and saves -------------------------------------------------
 
 
 def test_a_malformed_study_yaml_does_not_blank_the_queue(bridge):
@@ -225,7 +225,7 @@ def test_the_project_picker_redraws_only_a_new_view(bridge):
 
 
 def test_play_and_pause_wait_for_unsaved_edits(bridge):
-    """2026-11-15: ⏸ / ▶ on the study in the editor moves it and redraws
+    """⏸ / ▶ on the study in the editor moves it and redraws
     the editor, so its unsaved edits must be saved first."""
     import json as _json
 
@@ -282,7 +282,7 @@ def test_play_and_pause_wait_for_unsaved_edits(bridge):
         context_value.reset(token)
 
 
-# -- inspect or edit (2026-11-15) ---------------------------------------------
+# -- inspect or edit ----------------------------------------------------------
 
 
 def test_a_study_is_inspected_until_edit_is_pressed(bridge):
@@ -313,7 +313,7 @@ def test_a_run_study_offers_only_an_edit_copy(bridge):
 
 
 def test_a_reports_pictures_are_served_by_url_not_inline(bridge):
-    """Review 2026-11-22: the full report sent every picture inline as
+    """The full report sent every picture inline as
     base64, tens of MB for a long campaign."""
     from qdesignoptimizer.sequencer.app.queue_state import REPORT_URL
     from qdesignoptimizer.sequencer.app.server import build_app

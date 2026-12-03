@@ -15,9 +15,11 @@ from __future__ import annotations
 
 
 def last(records: list, parameters: dict) -> dict:
-    """The last iteration's value of each named parameter, as an output
-    of the same name: what a study ended at, in the unit ``parameters``
-    asks for (``{name: unit}``). The value is given in the unit the
+    """What the study ended at: the last iteration's value of each
+    parameter named.
+
+    Each is an output of the same name, in the unit ``parameters`` asks
+    for (``{name: unit}``). The value is given in the unit the
     record keeps it in (its ``units``; QDO's by kind: Hz, fF), and the
     engine converts it to the one asked for."""
     if not records:
@@ -34,14 +36,24 @@ def last(records: list, parameters: dict) -> dict:
         # labelling it with the unit asked for could be off by 1e9.
         return {
             "ok": False,
-            "message": f"the records keep no unit for {unknown} (written before "
-            "records kept units): run the study again",
+            "message": f"the records keep no unit for {unknown}: QDO fixes "
+            "one only for the parameter kinds it knows",
         }
     return {
         "outputs": {
             name: {"value": measured[name], "unit": kept[name]} for name in parameters
         }
     }
+
+
+#: What each argument is, for the GUI's form.
+last.ARGS = {  # type: ignore[attr-defined]
+    "parameters": {
+        "about": "the parameters to give as outputs, each with its unit",
+        "kind": "mapping",
+        "example": "resonator_R1_kappa: MHz",
+    }
+}
 
 
 def last_outputs(args: dict, units: dict) -> dict:
@@ -117,9 +129,9 @@ def anticrossing(
         value = (record.get("values") or {}).get(var)
         if value is None:
             value = (record.get("design_variables") or {}).get(var)
-        x, given = parse_quantity(value)
+        at, given = parse_quantity(value)
         unit = given.name
-        rows.append((x, pair[0], pair[1]))
+        rows.append((at, pair[0], pair[1]))
     rows.sort()
     if len(rows) < 4:
         return {
@@ -186,6 +198,23 @@ def anticrossing(
     if plot:
         result["figures"] = {"anticrossing.png": _plot(x, rows, y, s, xc, g, var, unit)}
     return result
+
+
+anticrossing.ARGS = {  # type: ignore[attr-defined]
+    "var": {"about": "the design variable swept", "kind": "variable"},
+    "near": {
+        "about": "a frequency in Hz: the two modes nearest it are the pair. "
+        "Empty: the two above the lowest drop_lowest modes",
+        "example": "7.0e9",
+    },
+    "output": {
+        "about": "the name of g. A parameter target's name has it judged "
+        "against that target",
+        "kind": "parameter",
+    },
+    "drop_lowest": {"about": "how many of the lowest modes are not the pair"},
+    "plot": {"about": "whether it draws the fit (true or false)"},
+}
 
 
 def anticrossing_outputs(args: dict, units: dict) -> dict:

@@ -1,4 +1,4 @@
-"""What an agent working next to the GUI needs (2026-11-16): who queued
+"""What an agent working next to the GUI needs: who queued
 a study and why, shown in the GUI; ``wait`` for results; a newly
 connected project joining the order there was; On hold findable."""
 
@@ -12,7 +12,6 @@ import pytest
 from qdesignoptimizer.sequencer.app import layout
 from qdesignoptimizer.sequencer.app.queue_state import Bridge
 from qdesignoptimizer.sequencer.engine import cli
-from qdesignoptimizer.sequencer.engine import state as st
 from qdesignoptimizer.sequencer.engine.backend import SequenceEntry, SequenceSpec
 from qdesignoptimizer.sequencer.engine.runner import Runner
 from qdesignoptimizer.sequencer.engine.workspace import Workspace
@@ -71,12 +70,11 @@ def test_the_command_line_says_who_queued_it_and_why(project, capsys):
     assert done["added_by"] == "claude"
 
 
-def test_the_default_is_the_agent_variable_or_the_command_line(
-    project, capsys, monkeypatch
-):
+def test_the_default_is_the_agent_variable(project, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "_AGENT", "an agent")  # QDO_SEQUENCER_AGENT
     assert _cli(project, "add", _task(project)) == 0
     added = capsys.readouterr().out.split("queued ")[1].strip()
-    assert project.job(added).added_by in ("the command line", cli._AGENT)
+    assert project.job(added).added_by == "an agent"
     # A study made in the GUI has no tag.
     gui = project.add(_task(project))
     assert project.job(gui).added_by == ""

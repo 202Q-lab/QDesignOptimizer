@@ -287,7 +287,7 @@ def test_the_written_report_carries_its_pictures(tmp_path):
 
 
 def test_same_named_pictures_of_a_run_are_copied_apart(tmp_path):
-    """Review 2026-11-22: two pictures with one file name were copied to
+    """Two pictures with one file name were copied to
     one file, and both showed the second."""
     run_folder = tmp_path / "completed" / "x-1_2026-11-20T10-00-00"
     for sub, data in (("a", PNG), ("b", PNG + b"b")):
@@ -306,7 +306,7 @@ def test_same_named_pictures_of_a_run_are_copied_apart(tmp_path):
 
 
 def test_a_layout_marker_that_cannot_be_written_keeps_the_pictures(tmp_path):
-    """Review 2026-11-22: a failed marker write lost all the run's pictures."""
+    """A failed marker write lost all the run's pictures."""
     from qdesignoptimizer.sequencer.backends.qdo import QDOBackend
 
     (tmp_path / "design_variables.json").write_text(json.dumps({"a": "1 um"}))

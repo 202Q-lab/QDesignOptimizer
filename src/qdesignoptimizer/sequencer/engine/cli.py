@@ -27,6 +27,8 @@
     python -m qdesignoptimizer.sequencer <sequencer.py> campaign set [<key>] NAME=VALUE ... --why TEXT
     python -m qdesignoptimizer.sequencer <sequencer.py> check
     python -m qdesignoptimizer.sequencer <sequencer.py> check-templates
+    python -m qdesignoptimizer.sequencer <sequencer.py> prefigures <id> [<id> ...]
+        (draw these queued studies' pictures now and keep them)
     python -m qdesignoptimizer.sequencer <sequencer.py> run --yes [--keep] [--notify]
         (--notify: a desktop notification for each failed study and at the end)
     python -m qdesignoptimizer.sequencer <sequencer.py> stop [--now]
@@ -58,7 +60,8 @@ once the package is installed.
 In PowerShell, JSON on the command line loses its quotes: write it to a
 file and pass ``--settings @file.json``.
 
-Exit codes: 0 ok, 2 something is not valid, 1 refused or failed.
+Exit codes: 0 ok, 2 something is not valid, 1 refused or failed
+(``wait`` has its own, above).
 """
 
 from __future__ import annotations
@@ -74,7 +77,14 @@ from pathlib import Path
 import yaml
 
 from . import state as st
-from .code_change import CONTINUE, RESTART, decide, not_repointed, waiting
+from .code_change import (
+    CONTINUE,
+    RESTART,
+    decide,
+    not_repointed,
+    waiting,
+    went_on,
+)
 from .lease import LeaseHeld, check_free, lease_guard, release_lease, take_lease
 from .loading import BackendError
 from .queue import QueueError, load_job_from
@@ -299,7 +309,8 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument(
         "--notify",
         action="store_true",
-        help="a desktop notification when the runner ends (Windows)",
+        help="a desktop notification for each failed study and when the "
+        "runner ends (Windows)",
     )
     p_stop = sub.add_parser("stop", help="stop once the current study is done")
     p_stop.add_argument(
@@ -323,7 +334,9 @@ def main(argv: list[str] | None = None) -> int:
         "export", help="a completed study's points or iterations as CSV"
     )
     p_export.add_argument("study", help="a completed folder or a study id")
-    p_export.add_argument("--to", default=None, help="the CSV file (else beside it)")
+    p_export.add_argument(
+        "--to", default=None, help="the CSV file (else in the study's folder)"
+    )
     p_reanalyse = sub.add_parser(
         "reanalyse",
         help="run a completed study's analysis again, without solving",
@@ -456,8 +469,8 @@ def _command(args, workspace: Workspace) -> int:
             bad = 0
             for name, project in workspace.projects.items():
                 summaries: dict[str, list[str]] = {}
-                found = project.check_templates(summaries=summaries)
-                for key, problems in found.items():
+                checked = project.check_templates(summaries=summaries)
+                for key, problems in checked.items():
                     shown = workspace.key(name, key)
                     if problems:
                         bad += 1
@@ -568,18 +581,16 @@ def _add(args, workspace: Workspace) -> int:
     """Queue one study, or one per ``--values`` file; the ids are printed
     last, after whatever building the chip printed."""
     project, task = workspace.locate_task(args.task)
-    texts: list[str | None] = [None]
-    if args.values:
-        texts = []
-        for path in args.values:
-            text = Path(path).read_text(encoding="utf-8")
-            if not isinstance(json.loads(text), dict):
-                raise QueueError(f"{path}: not a JSON mapping of design values")
-            texts.append(text)
+    texts: list[str | None] = []
+    for path in args.values or []:
+        given = Path(path).read_text(encoding="utf-8")
+        if not isinstance(json.loads(given), dict):
+            raise QueueError(f"{path}: not a JSON mapping of design values")
+        texts.append(given)
     settings = _json_arg(args.settings)
     analysis = _analysis_file(args.analysis)
     ids = []
-    for text in texts:
+    for text in texts or [None]:
         ids.append(
             project.add(
                 task,
@@ -628,6 +639,19 @@ def _prune(args, workspace: Workspace) -> int:
     return 0
 
 
+def _completed(workspace: Workspace, study: str) -> tuple:
+    """The project and the folder of a completed study, given by its
+    folder's name or its id (its latest run)."""
+    project, name = workspace.locate(study)
+    path = project.queue.completed_dir / name
+    if not path.is_dir():
+        runs = project.runs_of(name)
+        if not runs:
+            raise QueueError(f"{study}: no such completed study")
+        path = runs[-1]
+    return project, path
+
+
 def _export(args, workspace: Workspace) -> int:
     """A completed study's points (a sweep) or iterations as CSV."""
     import csv
@@ -635,13 +659,7 @@ def _export(args, workspace: Workspace) -> int:
     from .analysis import ITERATIONS_FILE
     from .sweep import POINTS_FILE
 
-    project, name = workspace.locate(args.study)
-    path = project.queue.completed_dir / name
-    if not path.is_dir():
-        runs = project.runs_of(name)
-        if not runs:
-            raise QueueError(f"{args.study}: no such completed study")
-        path = runs[-1]
+    _, path = _completed(workspace, args.study)
     if st.result_of(path).get("status") in ("", st.RUNNING, st.COMMITTING):
         raise QueueError(f"{path.name} has not finished")
     source = (
@@ -696,13 +714,7 @@ def _analysis_file(path: str | None) -> dict | None:
 
 def _reanalyse(args, workspace: Workspace) -> int:
     """Run a completed study's analysis again and print the outcome."""
-    project, name = workspace.locate(args.study)
-    path = project.queue.completed_dir / name
-    if not path.is_dir():
-        runs = project.runs_of(name)
-        if not runs:
-            raise QueueError(f"{args.study}: no such completed study")
-        path = runs[-1]
+    project, path = _completed(workspace, args.study)
     analysed = project.reanalyse(path, _analysis_file(args.analysis))
     print(f"{path.name}: {'ok' if analysed.get('ok') else 'failed'}")
     if analysed.get("message"):
@@ -986,7 +998,7 @@ def _loop(args, workspace: Workspace) -> int:
             if state.get("message"):
                 print(f"  {state['message']}")
             for one in state.get("history") or []:
-                line = f"  round {one['round']}: {one.get('verdict', '...')}"
+                line = f"  round {one['round']}: {lp.shown(one.get('verdict', '...'))}"
                 judged = one.get("until") or {}
                 if judged.get("deviation") is not None:
                     line += f" ({lp._line(judged)})"
@@ -1039,7 +1051,7 @@ def _decide(args, workspace: Workspace) -> int:
         )
         return 1
     project, sequence, _ = found[0]
-    made = decide(project, sequence, args.choice)
+    made = decide(project, sequence, args.choice, workspace)
     if made:
         keys = workspace.added(project, made)
         print(
@@ -1049,11 +1061,11 @@ def _decide(args, workspace: Workspace) -> int:
         left = not_repointed(project, sequence)
         if left:
             print(
-                f"still needing {sequence}'s studies (they were being edited): "
-                f"{', '.join(left)}; point their needs at the new ones"
+                f"still waiting for {sequence}'s studies (they were being "
+                f"edited): {', '.join(left)}; change their needs to the new ones"
             )
     else:
-        print(f"{sequence} continues on the new code")
+        print(went_on(project, sequence))
     return 0
 
 

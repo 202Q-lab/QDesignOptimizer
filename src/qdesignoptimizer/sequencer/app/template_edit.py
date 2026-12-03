@@ -115,7 +115,7 @@ def change(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     ids = list(draft.get("ids") or [])
     try:
         data = forms.apply(json.loads(draft["draft"]), edits, keyed=True)
-        path = list(forms.unkey(trig["path"]))
+        path = forms.unkey(trig["path"])
         targets = draft["part"] == "targets"
         if trig["type"] == "fadd":
             item = bridge.template_item(key, draft["file"], choice)
@@ -127,7 +127,7 @@ def change(  # pylint: disable=too-many-arguments,too-many-positional-arguments
                 parent.setdefault(path[-1], [])
             data = forms.add_item(data, path, item)
         else:
-            data = forms.operate(data, tuple(path), trig["op"])
+            data = forms.operate(data, path, trig["op"])
             own = targets and len(path) == 2
             if own and trig["op"] == "duplicate":
                 copy_of = ids[path[1]]

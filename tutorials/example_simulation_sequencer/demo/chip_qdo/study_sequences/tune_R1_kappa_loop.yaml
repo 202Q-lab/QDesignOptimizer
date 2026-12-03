@@ -3,12 +3,12 @@
 # tolerance is the opt target's own (1%, opt_targets/resonators.yaml),
 # which wins over PARAM_SPECS (5%). The dummy solver's kappa grows as
 # coupling ** 2.2, the step assumes coupling ** 2: from the start values
-# (500 um) it goes -16.7%, +1.8%, -0.2%: converged in round 3. No Ansys.
+# (500 um) it goes -16.7%, +1.8%, -0.2%: on target in round 3. No Ansys.
 #
 # Queue it with
 #   python -m qdesignoptimizer.sequencer <this project> sequence tune_R1_kappa_loop
 # or Add -> "loop: Tune R1's linewidth" in the GUI, then Start. It becomes
-# L01, with a row in the Loops section; the report has a Tune-ups section.
+# L01, one entry in the queue; the report has a Tune-ups section.
 version: 1
 name: Tune R1's linewidth
 repeat:

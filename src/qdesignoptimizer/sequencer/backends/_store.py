@@ -5,7 +5,6 @@ from __future__ import annotations
 import functools
 import json
 import os
-import tempfile
 import threading
 import time
 from contextlib import contextmanager
@@ -61,7 +60,7 @@ def update_json(
     The replace is retried: on Windows ``os.replace`` fails while any
     process has the target open, and the queue GUI reads the design
     variables file every poll -- without the retry a solved study's
-    write-back failed whenever the two met (found in review).
+    write-back failed whenever the two met.
 
     Args:
         path: The JSON file.
@@ -87,27 +86,7 @@ def _update_json(path: Path, values: dict[str, Any], allow_new: bool) -> dict[st
         raise KeyError(f"{path.name} has no {unknown}")
     changed = {k: v for k, v in values.items() if current.get(k) != v}
     current.update(values)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}-", suffix=".json")
-    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-        json.dump(current, handle, indent=4)
-        handle.write("\n")
-        handle.flush()
-        os.fsync(handle.fileno())  # never an empty store after a power cut
-    try:
-        for attempt in range(_TRIES):
-            try:
-                os.replace(tmp, path)
-                break
-            except PermissionError:
-                if attempt == _TRIES - 1:
-                    raise
-                time.sleep(0.1)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    _write(path, current)
     return changed
 
 
@@ -209,32 +188,20 @@ def _record_writes(path, updates, previous, source, details) -> None:
 
 
 def _write(path: Path, data: dict) -> None:
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}-", suffix=".json")
-    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-        json.dump(data, handle, indent=4)
-        handle.write("\n")
-        handle.flush()
-        os.fsync(handle.fileno())
-    try:
-        for attempt in range(_TRIES):
-            try:
-                os.replace(tmp, path)
-                return
-            except PermissionError:
-                if attempt == _TRIES - 1:
-                    raise
-                time.sleep(0.1)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    from ..engine import state as st
+
+    st.write_text(path, json.dumps(data, indent=4) + "\n", _TRIES * 0.1)
+
+
+def _set_by(who: str, why: str) -> str:
+    """Who set a value by hand, and why (a loop's why names it)."""
+    return why if why.startswith(who) else ": ".join(x for x in (who, why) if x)
 
 
 def sources_text(store: Path) -> dict[str, str]:
-    """``{value name: "<study>  <time>"}`` for the GUI; a value that no
-    longer is what that study wrote (edited by hand since) says so."""
+    """``{value name: "<study>  <time>"}`` for the GUI, or who set it by
+    hand and why; a value that no longer is what was written then (its
+    file edited since) says so."""
     current = read_json(store)
     out = {}
     for name, item in read_meta(store).items():
@@ -242,7 +209,7 @@ def sources_text(store: Path) -> dict[str, str]:
         who = latest.get("study") or (
             f"promoted from campaign {latest['promoted_from']}"
             if latest.get("promoted_from")
-            else ""
+            else _set_by(str(latest.get("set_by") or ""), str(latest.get("why") or ""))
         )
         if not who:
             continue

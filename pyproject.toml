@@ -36,7 +36,6 @@ dependencies = [
   "ipython>=9.10.0",
   "ipykernel",
   "dash>=2.16",
-  "psutil>=5.9",
 ]
 
 [project.scripts]
@@ -78,7 +77,7 @@ markers = [
 ]
 
 [[tool.mypy.overrides]]
-module = ["qiskit_metal.*", "matplotlib.*", "pyEPR.*", "pyaedt.*", "scipy.*", "yaml.*", "psutil.*"]
+module = ["qiskit_metal.*", "matplotlib.*", "pyEPR.*", "pyaedt.*", "scipy.*", "yaml.*"]
 ignore_missing_imports = true
 
 [tool.mypy]

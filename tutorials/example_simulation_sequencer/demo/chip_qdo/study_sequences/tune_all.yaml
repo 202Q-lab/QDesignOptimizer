@@ -4,7 +4,7 @@
 #
 # Queue it with
 #   python -m qdesignoptimizer.sequencer <this project> sequence tune_all
-# or Add -> tune_all in the GUI, then Launch. Once queued, each study is an
+# or Add -> tune_all in the GUI, then Start. Once queued, each study is an
 # ordinary queue entry: edit, reorder, hold or remove it there.
 version: 1
 name: Tune both resonators
@@ -14,9 +14,11 @@ why_ordered: >-
 # Every entry gets these unless it sets its own.
 defaults:
   settings: {iterations: 3}
-  checks: [on_target]   # write back only when every target is within tolerance
-  save: true            # write the tuned design variables back to the store
-  on_failure: continue  # a failed study does not stop the rest (default: abort)
+  checks: [on_target]   # fail unless every target is within tolerance
+  save: true            # on target: write the tuned design variables to the store
+  # A failed study does not stop the runner (default: abort). The studies
+  # after it here start from what it writes back: they wait for a requeue.
+  on_failure: continue
 studies:
 - study: R1.frequency
 - study: R1.linewidth

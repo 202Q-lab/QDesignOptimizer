@@ -104,7 +104,7 @@ def test_a_bad_sweep_is_caught_when_queued(project, values, why):
 
 
 def test_a_sweep_window_from_another_studys_result(project):
-    """Row 1 of the plan's table: linspace around a needed sweep's Lc."""
+    """linspace around a needed sweep's Lc."""
     task = _task(project)
     spec = parse_sequence(
         {
@@ -252,7 +252,7 @@ def test_the_path_length_counts_the_point_folder(project):
 
 @pytest.mark.parametrize("differs, refused", [("A_value", False), ("B_value", True)])
 def test_a_sweeps_own_variables_are_not_compared(project, differs, refused):
-    """The same-values rule leaves out what a sweep swept (plan 3.4)."""
+    """The same-values rule leaves out what a sweep swept."""
     project.backend.params = {"RO1_RF1_g": 11.795e6, "C": -3.0}
     project.backend.specs = {
         "RO1_RF1_g": {"tolerance": 0.05, "unit": "Hz"},
@@ -379,7 +379,7 @@ def test_the_gui_shows_a_sweep_its_analysis_and_reanalyses_it(project):
     job_id = _sweep(project, {"A_value": WINDOW}, analysis=FIT)
     bridge = Bridge(project=project)
     form = str(_job_form(bridge.details("queue", job_id)["job"]))
-    assert "analysis (set it with add --analysis" in form and "Lc: um ± error" in form
+    assert "'type': 'ajffn'" in form and "Lc (um) ± error" in form
     Runner(project).run()
     (folder,) = project.queue.completed()
     data = bridge.details("completed", folder.name)
@@ -518,14 +518,6 @@ def test_points_keep_the_studys_targets_and_fill_their_own(tmp_path):
     )
     params = yaml.safe_load((point / "parameter_targets.yaml").read_text("utf-8"))
     assert params == {"g": 1.0, "f": "=v['A'] * Hz/um"}
-
-
-def test_an_exact_requeue_of_a_sweep_is_refused(project):
-    _sweep(project, {"A_value": ["8100um", "8200um"]})
-    Runner(project).run()
-    (done,) = project.queue.completed()
-    with pytest.raises(Exception, match="requeue it fresh"):
-        project.queue.requeue(done, project.words, exact=True)
 
 
 def test_a_qdo_sweep_declares_only_its_analysis_outputs(tmp_path):

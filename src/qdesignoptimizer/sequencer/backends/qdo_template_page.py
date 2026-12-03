@@ -418,7 +418,7 @@ class _Page:
                 digits = (r"(?<!\d)", r"(?!\d)") if value.isdigit() else ("", "")
                 text = re.sub(
                     digits[0] + re.escape(value) + digits[1] + r"(?![^{]*\})",
-                    lambda _, b=blank: "{" + b + "}",
+                    "{" + blank + "}",  # a key is a name: nothing to escape
                     text,
                 )
         return text

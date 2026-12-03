@@ -36,6 +36,7 @@ import yaml
 
 from . import state as st
 from .job import (
+    FAILED,
     JOB_FILE,
     Job,
     JobError,
@@ -54,6 +55,11 @@ RESOLVED = "resolved"
 HOLD = "hold"
 CLAIMED = ".claimed-"
 _SEQUENCE = re.compile(r"^s(\d+)-")
+_REQUEUED = re.compile(r"_r\d+$")
+#: The completed studies a starting runner looks through for ones cut
+#: off: one runs at a time and each start settles what it finds, so
+#: only the last few started can be.
+LAST_STARTED = 100
 
 
 # Defined in state (its order lock raises one when busy); kept here too.
@@ -103,6 +109,8 @@ class FolderQueue:
         #: Studies on hold: kept out of the run order until moved back.
         self.hold_dir = self.out / HOLD
         self.completed_dir = self.out / "completed"
+        #: ``completed/`` as last listed, and when it had changed then.
+        self._listed: tuple[int, tuple] | None = None
         self.removed_dir = self.out / "removed"
 
     # -- reading ---------------------------------------------------------
@@ -159,18 +167,52 @@ class FolderQueue:
     def completed(self, limit: int | None = None) -> list[Path]:
         """Completed study folders, newest first (by start time, not by
         name: the name sorts by study sequence)."""
-        if not self.completed_dir.is_dir():
-            return []
-        runs = sorted(
-            (
-                p
-                for p in self.completed_dir.iterdir()
-                if p.is_dir() and is_completed_name(p.name)
-            ),
-            key=lambda p: (parse_completed(p.name)[1], p.name),
-            reverse=True,
-        )
-        return runs[:limit] if limit else runs
+        runs = self._listing()[0]
+        return list(runs[:limit] if limit else runs)
+
+    def runs_of(self, job_id: str) -> list[Path]:
+        """The completed folders of a study and of its requeued copies
+        (``<id>_rN``), newest first."""
+        return list(self._listing()[1].get(job_id, ()))
+
+    def runs_of_sequence(self, sequence: str) -> list[Path]:
+        """The completed folders of a study sequence's (``s007``) or a
+        loop's (``L03``) studies, newest first."""
+        return list(self._listing()[2].get(sequence, ()))
+
+    def _listing(self) -> tuple[list[Path], dict, dict]:
+        """``completed/`` as it is: every study's folder, newest first;
+        the folders by study id; by sequence id. Kept until the folder
+        changes: the GUI and the runner ask every few seconds, for every
+        queued study, and the folder only grows."""
+        try:
+            changed = os.stat(self.completed_dir).st_mtime_ns
+        except OSError:
+            return [], {}, {}
+        kept = self._listed
+        if kept is not None and kept[0] == changed:
+            return kept[1]
+        with os.scandir(self.completed_dir) as entries:
+            names = [
+                e.name for e in entries if is_completed_name(e.name) and e.is_dir()
+            ]
+        names.sort(key=lambda n: (parse_completed(n)[1], n), reverse=True)
+        runs = []
+        by_id: dict[str, list[Path]] = {}
+        by_sequence: dict[str, list[Path]] = {}
+        for name in names:
+            path = self.completed_dir / name
+            runs.append(path)
+            job_id = parse_completed(name)[0]
+            for one in {job_id, _REQUEUED.sub("", job_id)}:
+                by_id.setdefault(one, []).append(path)
+            by_sequence.setdefault(job_id.partition("-")[0], []).append(path)
+        found = (runs, by_id, by_sequence)
+        # Two changes within a tick of the clock leave the same time: one
+        # that has just changed is listed again next time.
+        if abs(time.time_ns() - changed) > 2_000_000_000:
+            self._listed = (changed, found)
+        return found
 
     def taken(self) -> set[str]:
         """Every id ever used here: queued, being started, completed or
@@ -186,11 +228,8 @@ class FolderQueue:
                         ids.add(p.name[len(CLAIMED) :])
                     elif p.is_dir() and not p.name.startswith("."):
                         ids.add(p.name)
-        for path in self.completed():
-            # result.json names the id exactly; the folder name cannot
-            # tell a "_failed" suffix from a task that ends in "failed".
-            recorded = (st.result_of(path) or {}).get("id")
-            ids.add(recorded or parse_completed(path.name)[0])
+        # By name alone: its result need not be read, of thousands.
+        ids.update(parse_completed(p.name)[0] for p in self.completed())
         if self.removed_dir.is_dir():
             for path in self.removed_dir.iterdir():
                 parts = path.name.split("_", 1)
@@ -199,11 +238,10 @@ class FolderQueue:
         return ids
 
     def next_sequence_id(self) -> str:
-        """``s<NNN>``, one past the highest in queue/ and completed/.
+        """``s<NNN>``, one past the highest ever used (``taken``).
 
         Three digits so that ids sort as text up to s999 (``ls``, ``dir``);
-        past that, and for the two-digit ids of older queues, the number
-        is read as a number."""
+        past that the number is read as a number."""
         highest = 0
         for job_id in self.taken():
             match = _SEQUENCE.match(job_id)
@@ -218,7 +256,7 @@ class FolderQueue:
         sequence_name: str = "",
     ) -> str:
         """A fresh id for a study of ``task``: in a study sequence
-        ``s<NN>-<sequence>-<study>``, else ``x-<hex>-<study>``. The
+        ``s<NNN>-<sequence>-<study>``, else ``x-<hex>-<study>``. The
         same study twice in one study sequence gets ``_2``."""
         taken = self.taken()
         if sequence:
@@ -287,7 +325,10 @@ class FolderQueue:
         if not source.is_dir():
             raise QueueError(f"{job_id} is not queued")
         self.removed_dir.mkdir(parents=True, exist_ok=True)
-        dest = self.removed_dir / f"{st.stamp()}_{job_id}"
+        stamp = st.stamp()
+        dest, n = self.removed_dir / f"{stamp}_{job_id}", 2
+        while dest.exists():  # a loop's study made again twice in a second
+            dest, n = self.removed_dir / f"{stamp}-{n}_{job_id}", n + 1
         with st.order_guard():
             try:
                 _rename(source, dest)
@@ -348,11 +389,8 @@ class FolderQueue:
 
         The folder is renamed to ``.claimed-<id>``: ``ids()`` no longer
         lists it and every edit of it is refused, so what the runner
-        checks is what it runs. ``release`` puts it back.
-
-        The runner never writes ``order.json``: ``ids()`` drops a listed
-        id whose folder is gone, so the GUI stays its only writer and a
-        drag made while a study starts is never overwritten.
+        checks is what it runs. ``release`` puts it back, at its place:
+        ``order.json`` is not written here (``write_order``).
         """
         source = self.folder(job_id)
         if not source.is_dir():
@@ -372,10 +410,11 @@ class FolderQueue:
     def cut_off(self) -> list[Path]:
         """Completed studies a runner left unfinished: ``result.json``
         says running or committing, or was never written although the
-        study had started (``inputs/`` exists)."""
+        study had started (``inputs/`` exists). Among the last started
+        (``LAST_STARTED``)."""
         found = []
-        for path in self.completed():
-            if path.name.endswith("_failed"):
+        for path in self.completed(LAST_STARTED):
+            if path.name.endswith(FAILED):
                 continue
             record = st.result_of(path)
             status = record.get("status")
@@ -436,9 +475,9 @@ class FolderQueue:
         name stays and ``result.json`` says ``failed`` all the same.
         """
         folder = Path(folder)
-        if ok or folder.name.endswith("_failed"):
+        if ok or folder.name.endswith(FAILED):
             return folder
-        dest = folder.with_name(folder.name + "_failed")
+        dest = folder.with_name(folder.name + FAILED)
         try:
             _rename(folder, dest, tries=30)
             return dest
@@ -447,8 +486,8 @@ class FolderQueue:
 
     def snapshot_resolved(self, folder: Path) -> None:
         """Copy a started study's files, as filled in from the project,
-        to ``resolved/`` -- what an exact requeue runs again. Taken
-        before the solve, which may write into the same files."""
+        to ``resolved/``: what it ran with. Taken before the solve,
+        which may write into the same files."""
         folder = Path(folder)
         resolved = folder / RESOLVED
         if resolved.exists():
@@ -466,39 +505,22 @@ class FolderQueue:
         self,
         completed: Path,
         words,
-        exact: bool = False,
         position: int | None = None,
     ) -> str:
-        """Put a completed study back at the end of the queue as a fresh
-        copy. Returns the new id.
+        """Put a completed study back in the queue: a fresh copy of its
+        files as it was queued, so whatever it left to the project (design
+        variables, parameter targets) is pulled again when it starts.
+        Returns the new id.
 
         Args:
             completed: The completed study's folder.
             words: The backend's words.
-            exact: False: its files as it was queued, so whatever it
-                left to the project (design variables, parameter
-                targets) is pulled again when the copy starts. True:
-                its files as it ran, values from the project included,
-                so the copy repeats that run.
+            position: Where in the queue; None: at its end.
         """
         completed = Path(completed)
         inputs = completed / INPUTS
         if not job_file(inputs).exists():
             raise QueueError(f"{completed.name} has no inputs/ to requeue")
-        source = inputs
-        if exact and (load_job_from(inputs, words).settings or {}).get("sweep"):
-            raise QueueError(
-                f"{completed.name} is a sweep: requeue it fresh (each point "
-                "fills in its own values; points already solved are reused)"
-            )
-        if exact:
-            source = completed / RESOLVED
-            if not source.is_dir():
-                raise QueueError(
-                    f"{completed.name} has no resolved/ (it did not get "
-                    f"as far as filling in its values, or ran before "
-                    f"they were kept); requeue it fresh instead"
-                )
         try:
             old = load_job_from(inputs, words)
         except (JobError, OSError, yaml.YAMLError) as exc:
@@ -516,12 +538,10 @@ class FolderQueue:
             new_id = f"{base}_r{n}"
         old.id = new_id
         old.raw["requeued_from"] = completed.name
-        old.raw["requeued_as"] = "exact copy" if exact else "fresh"
         files = {
             p.name: p.read_text(encoding="utf-8")
-            for p in source.iterdir()
-            # r.json is what that run read of other studies, not an input.
-            if p.is_file() and p.name not in (JOB_FILE, "r.json")
+            for p in inputs.iterdir()
+            if p.is_file() and p.name != JOB_FILE
         }
         self.add(old, files, words, position=position)
         return new_id

@@ -1,7 +1,9 @@
-"""The GUI's left side (2026-11-15): + New study, study sequence
+"""The GUI's left side: + New study, study sequence
 templates, campaigns and study templates in the editor."""
 
 from __future__ import annotations
+
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -9,6 +11,7 @@ import yaml
 from qdesignoptimizer.sequencer.app import layout
 from qdesignoptimizer.sequencer.app.queue_state import Bridge, GuiError
 from qdesignoptimizer.sequencer.engine.queue import QueueError
+from qdesignoptimizer.sequencer.engine.sequence import parse_sequence
 
 from .helpers import make_project
 
@@ -57,6 +60,20 @@ def test_a_new_study_starts_on_hold_from_a_template(bridge, project):
     assert bridge.details("hold", key)["job"]["task"] == "A.calibrate"
     with pytest.raises(GuiError, match="does not exist"):
         bridge.new_study(task="A.calibrate", campaign="nope")
+
+
+def test_a_study_on_hold_knows_the_design_variables(bridge, project):
+    """Its sweep can be set, and its pictures drawn ahead are found."""
+    from qdesignoptimizer.sequencer.engine import prefigures
+
+    key = bridge.new_study(task="A.calibrate")
+    view = bridge.details("hold", key)
+    assert view["sweep_variables"] == project.store_values("")
+    folder = project.hold.folder(project.hold.ids()[0])
+    scoped, _ = bridge._study(key)
+    assert prefigures.signature(scoped, folder, "") == prefigures.signature(
+        project, folder, ""
+    )
 
 
 def test_a_sequence_template_is_saved_read_back_and_queued(bridge, project):
@@ -124,6 +141,35 @@ def test_a_sequence_built_in_code_is_shown_but_saved_under_a_new_name(bridge):
     layout.sequence_editor(view)  # draws
 
 
+@pytest.mark.parametrize("loop", [False, True])
+def test_a_sequence_built_in_code_is_copied_whole(project, monkeypatch, loop):
+    studies = [
+        {"task": "A.calibrate", "name": "one", "save": True, "notes": "first"},
+        {
+            "task": "A.measure",
+            "name": "two",
+            "needs": ["one"],
+            "simulation_only": True,
+            "parameter_targets": {"A_value": 2.0},
+            "analysis": {"function": "pkg.mod:fit", "args": {"output": "x"}},
+        },
+    ]
+    raw = {"version": 1, "name": "Both", "campaign": "c"}
+    if loop:
+        raw["repeat"] = {
+            "studies": studies,
+            "until": {"after": "two", "output": "x"},
+            "set": {"B_value": {"value": "=v['B_value']", "range": ["1um", "2um"]}},
+            "max_rounds": 5,
+        }
+    else:
+        raw["studies"] = [*studies, {"task": "A.measure", "needs": []}]
+    spec = parse_sequence(raw, "both")
+    catalog = SimpleNamespace(sequence=lambda key: spec if key == "both" else None)
+    monkeypatch.setattr(project.backend, "catalog", lambda: catalog)
+    assert parse_sequence(project.sequence_raw("both"), "both") == spec
+
+
 def test_per_study_keys_the_editor_does_not_show_are_kept(bridge, project):
     folder = project.root / "study_sequences"
     folder.mkdir()
@@ -147,7 +193,7 @@ def test_the_browser_lists_campaigns_templates_and_sequences(bridge, project):
         c["key"]: c.get("source") for c in snap["catalog"] if c["kind"] == "sequence"
     }
     assert sources == {"full_A": "", "both": "study_sequences/both.yaml"}
-    text = str(layout.browser(snap, {"kind": "sequence", "key": "both"}))
+    text = str(layout.browser_parts(snap, {"kind": "sequence", "key": "both"}, ""))
     for word in (
         "tuneup_chip",
         "Calibrate both",
@@ -218,7 +264,7 @@ def test_a_template_is_saved_through_a_worker_process(tmp_path):
         workspace.close()
 
 
-# -- review of 2026-11-15 ---------------------------------------------------
+# -- regressions ------------------------------------------------------------
 
 
 def test_the_template_view_has_every_field_the_make_study_callback_reads(bridge):
@@ -345,7 +391,7 @@ def test_every_template_has_its_own_name(bridge):
 
 
 def test_a_name_is_checked_against_the_files_not_a_stale_catalog(project):
-    """Review round 4: a worker's catalog may lag a save just made."""
+    """A worker's catalog may lag a save just made."""
     stale = project.backend.catalog()
     project.save_sequence("one", {"name": "Calibrate", "studies": ["A.calibrate"]})
     project.backend.catalog = lambda: stale
@@ -363,7 +409,7 @@ def test_a_new_template_never_replaces_one_saved_meanwhile(project):
     assert not list(folder.glob(".*.tmp"))
 
 
-# -- review round 4 -----------------------------------------------------------
+# -- regressions ------------------------------------------------------------
 
 
 def test_keys_with_spaces_survive_a_queued_message(tmp_path):
@@ -404,7 +450,7 @@ def test_a_bad_settings_value_in_a_template_is_shown_not_crashed(project, bridge
         bridge.sequence_view("odd")
 
 
-# -- rename and validate (2026-11-15) ----------------------------------------
+# -- rename and validate -----------------------------------------------------
 
 
 def test_a_sequence_template_is_renamed_when_saved_under_a_new_file_name(
@@ -496,9 +542,7 @@ def test_a_loop_is_made_in_the_editor_and_reads_back(tmp_path):
     assert view["loop"]["on"] and view["loop"]["until_output"] == "RO1_RF1_g"
     assert view["studies"][0]["name"] == "sweep"
     assert "anticrossing" in view["studies"][0]["analysis"]
-    assert view["outputs"] == [
-        {"label": "RO1_RF1_g (tolerance 5%)", "value": "RO1_RF1_g"}
-    ]
+    assert view["outputs"] == [{"label": "RO1_RF1_g (within 5%)", "value": "RO1_RF1_g"}]
     spec = bridge.project.backend.catalog().sequence("tune_g")
     assert spec.loop["set"]["B_value"]["range"] == ["50um", "200um"]
 

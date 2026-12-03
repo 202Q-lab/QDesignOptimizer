@@ -11,7 +11,7 @@ import yaml
 from qdesignoptimizer.sequencer.app import forms
 from qdesignoptimizer.sequencer.app.queue_state import Bridge, GuiError
 from qdesignoptimizer.sequencer.engine import state as st
-from qdesignoptimizer.sequencer.engine.job import is_custom
+from qdesignoptimizer.sequencer.engine.job import is_custom, load_job
 from qdesignoptimizer.sequencer.engine.runner import Runner
 
 _DEMO = (
@@ -49,11 +49,14 @@ def _choice(spec, path, label):
 
 
 def test_a_study_from_scratch_is_filled_in_saved_as_templates_and_run(qdo):
-    bridge, root = qdo
+    bridge, _ = qdo
     study = bridge.new_study(name="r1 kappa")
     assert study.startswith("@hold/")
     (held,) = bridge.snapshot()["held"]
-    assert is_custom(held["task"])
+    made = load_job(
+        bridge.project.hold.folder(held["id"].partition("/")[2]), bridge.project.words
+    )
+    assert is_custom(made.task)
     ministudy = _file(bridge, study, "ministudy.yaml")
     assert ministudy["data"]["args"]["qiskit_component_names"] == []
     assert ministudy["data"]["args"]["capacitance_matrix_studies"] is None

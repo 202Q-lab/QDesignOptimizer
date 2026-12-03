@@ -1,7 +1,7 @@
 """A study's files as forms: settings in, YAML out. Imports no Dash.
 
-The GUI never shows a file's text. Each file is turned into a tree of
-sections and fields here, the layout draws that tree, and an edit comes
+A study's files are edited as forms, not as text. Each file is turned
+into a tree of sections and fields here, the layout draws that tree, and an edit comes
 back as ``{path: text}`` and is written into the file's data at that
 path, converted to the type the value had:
 
@@ -13,9 +13,9 @@ path, converted to the type the value had:
   is a section per item, each of which can be duplicated, removed or
   switched off (``active: false``: kept in the file, skipped when the
   study is built -- see ``qdo_files.is_active``);
-* an opt target is a section titled by its helper (its ``args`` are the
-  fields) or by what it tunes (every field of an explicit target, with
-  ``prop_to`` as its expression);
+* an opt target is a section titled by its name: its helper's ``args``
+  are the fields, or every field of an explicit target, with ``prop_to``
+  as its expression;
 * a scalar is a field; so is a list of scalars or of pins, written the
   way YAML writes a short list (``[res_x, end]``).
 

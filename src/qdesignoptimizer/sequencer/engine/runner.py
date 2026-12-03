@@ -85,7 +85,8 @@ from .workspace import Workspace, user_home
 
 log = logging.getLogger("qdesignoptimizer.sequencer.run")
 
-#: Seconds between looks while every study it could start is being edited.
+#: Seconds between looks while nothing can start: the next study is being
+#: edited, the code does not load, or the queue is empty (``run --keep``).
 WAIT_S = 2.0
 
 
@@ -485,7 +486,9 @@ class Runner:
             if unmet:
                 why = ", ".join(f"{n} ({w})" for n, w in unmet.items())
                 waiting.append(f"{key} needs {why}")
-                self._say_once(key, f"{key} waits for {why}")
+                self._say_once(
+                    key, f"{key} waits for {why}: running the next study first"
+                )
                 continue
             if name not in versions:
                 versions[name] = code_version(project)
@@ -493,7 +496,9 @@ class Runner:
             if held:
                 sequence = self.workspace.key(name, sequence_of(job))
                 undecided[sequence] = held
-                self._say_once(key, f"{key} waits: {held}")
+                self._say_once(
+                    key, f"{key} waits: {held}: running the next study first"
+                )
                 continue
             return key, False
         self.state.message = "; ".join(
@@ -546,10 +551,10 @@ class Runner:
         return True
 
     def _say_once(self, key: str, text: str) -> None:
-        """Log why a study was passed over, once per reason."""
+        """Log why a study does not start, once per reason."""
         if (key, text) not in self._passed:
             self._passed.add((key, text))
-            log.info("%s: running the next study first", text)
+            log.info("%s", text)
 
     def _idle(self, message: str) -> None:
         """Wait a moment for more to run (``keep``), saying why once."""
@@ -716,13 +721,20 @@ class Runner:
     def _reusable_points(self, folder: Path, job, version: str) -> dict:
         """Points an earlier run of this study already solved, with the
         same files as resolved and the same code: ``{values: record}``.
-        A requeued sweep (a stopped one, one cut off with its runner)
-        then solves only the points it lacks."""
+        A requeued sweep (a stopped one, one cut off with its runner), or
+        a loop's that Resume made again, then solves only the points it
+        lacks."""
         import re
 
         from . import sweep as sw
+        from .loop import runs_cut_off
 
-        base = re.sub(r"_r\d+$", "", job.id) if job.raw.get("requeued_from") else job.id
+        requeued = bool(job.raw.get("requeued_from"))
+        runs = self.project.queue.runs_of(
+            re.sub(r"_r\d+$", "", job.id) if requeued else job.id
+        )
+        if job.loop:
+            runs += [r for r in runs_cut_off(self.project, job.id) if r not in runs]
         names = [f.name for f in self.backend.files()]
         here = Path(folder) / "resolved"
 
@@ -731,7 +743,7 @@ class Runner:
 
         mine = {n: text(here / n) for n in names}
         found: dict[str, dict] = {}
-        for run in reversed(self.project.runs_of(base)):
+        for run in runs:  # newest first
             if run == Path(folder) or not (run / sw.POINTS_FILE).is_file():
                 continue
             if (st.result_of(run).get("code") or "") != (version or ""):
@@ -811,18 +823,14 @@ class Runner:
             began = time.time()
             record["started"] = st.now()
             try:
-                make = getattr(self.backend, "point_inputs", None)
-                if make is not None:
-                    place = Path(make(folder, n, point_values, point_job))
-                else:
-                    place = sw.make_point(
-                        folder,
-                        n,
-                        point_values,
-                        [f.name for f in self.backend.files()],
-                        getattr(self.backend, "values_file", "") or "",
-                        getattr(self.backend, "params_file", "") or "",
-                    )
+                place = sw.make_point(
+                    folder,
+                    n,
+                    point_values,
+                    [f.name for f in self.backend.files()],
+                    getattr(self.backend, "values_file", "") or "",
+                    getattr(self.backend, "params_file", "") or "",
+                )
                 self.backend.resolve_inputs(place, point_job)
                 self.backend.before_step(point_job)
                 step = self.backend.run(place, point_job)
@@ -961,6 +969,7 @@ class Runner:
                 if analyse is None:
                     raise RuntimeError("this backend runs no analyses")
                 analysed = analyse(folder, job)
+                assert result is not None
                 failures.extend(self._take_analysis(record, result, analysed))
         except Exception as exc:  # noqa: BLE001 -- the study fails, not
             if not watcher.ended:  # cut off on request: said below, no trace
@@ -1203,12 +1212,12 @@ class _StopNow:
         self._thread.join(5)
 
     def outcome(self) -> str:
-        return "timed_out" if self.reason == "timeout" else "interrupted"
+        return st.TIMED_OUT if self.reason == "timeout" else "interrupted"
 
     def why(self) -> str:
         if self.reason == "timeout":
             return (
-                f"timed out after {self.timeout_s / 3600:g} h (timeout_hours): the "
+                f"timed out after {(self.timeout_s or 0) / 3600:g} h (timeout_hours): the "
                 "study was cut off (Ansys was left alone and may still finish its "
                 "solve, unused); requeue it to run it again"
             )

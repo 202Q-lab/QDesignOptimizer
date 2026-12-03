@@ -1,6 +1,6 @@
 """The target values the studies of this project tune towards: the
 tunable-coupler tutorial chip's (``examples_coupled_transmons_tunable_coupler_chip``).
-Edit a value and the next queued study uses it."""
+Edit a value and every study that has not started yet uses it."""
 
 import names as n
 

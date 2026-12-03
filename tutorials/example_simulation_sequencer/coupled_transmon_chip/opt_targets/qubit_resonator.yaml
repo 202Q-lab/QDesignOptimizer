@@ -7,8 +7,9 @@
 # the rest in an eigenmode solve), or as "simulation:" says. The others are
 # written into the study with "active: false", one flag to flip.
 #
-# tolerance: how close the last iteration must come for the "on_target"
-# check -- relative, or {abs: ...} in the parameter's unit.
+# tolerance: how close the last iteration must come to pass the
+# "on_target" check and for "save: true" to write back -- relative, or
+# {abs: ...} in the parameter's unit.
 targets:
 - name: "Q{branch}_qubit_freq"
   helper: qdesignoptimizer.utils.optimization_targets:get_opt_target_qubit_freq_via_lj

@@ -18,7 +18,6 @@ from qdesignoptimizer.sequencer.backends.qdo import QDOBackend  # noqa: E402
 from qdesignoptimizer.sequencer.engine import state as st  # noqa: E402
 from qdesignoptimizer.sequencer.engine.project import Project  # noqa: E402
 from qdesignoptimizer.sequencer.engine.runner import Runner  # noqa: E402
-from qdesignoptimizer.utils import optimization_targets as qdo_ot  # noqa
 
 RES = "resonator_x"
 LENGTH = "design_var_length_resonator_x"
@@ -79,7 +78,7 @@ class TinyProject:
         (root / "opt_targets").mkdir()
         (root / "ministudies" / "X_freq.yaml").write_text(_STUDY)
         (root / "opt_targets" / "resonators.yaml").write_text(_TARGETS)
-        self.subjects = {"X": ("Resonator X", "tiny")}
+        self.subjects = {"X": "Resonator X"}
         self.solved = []
         self.components = {"res_x": {"start", "end"}}
 
@@ -134,7 +133,7 @@ class TinyProject:
             ],
         )
 
-    def converged(self, analysis):
+    def on_target(self, analysis):
         return {"resonator_x_freq": (1e7, True)}
 
 
@@ -247,6 +246,23 @@ def test_a_study_with_no_target_only_simulates(tiny):
     assert targets == []
 
 
+def test_a_simulation_only_study_solves_once(tiny, monkeypatch):
+    """Nothing tunes, so each further iteration would solve the same."""
+    made, project = tiny
+    asked = []
+    solve = made.solve
+
+    def keep(study, targets, folder, settings, *rest):
+        asked.append(settings)
+        return solve(study, targets, folder, settings, *rest)
+
+    monkeypatch.setattr(made, "solve", keep)
+    project.add("X.freq", {"iterations": 3})
+    project.add("X.freq", {"iterations": 3}, simulation_only=True)
+    Runner(project).run()
+    assert [s["iterations"] for s in asked] == [3, 1]
+
+
 def test_an_on_target_check_on_a_simulation_only_study_fails(tiny):
     _, project = tiny
     job_id = project.add("X.freq", checks=["on_target"], on_failure="continue")
@@ -300,7 +316,7 @@ def test_a_malformed_targets_file_is_a_problem_not_a_crash(tiny):
 
 
 def test_the_templates_are_the_catalog(tiny):
-    qdo_project, project = tiny
+    _, project = tiny
     catalog = project.backend.catalog()
     (task,) = catalog.tasks
     assert task.key == "X.freq" and task.label == "Resonator X freq"
@@ -310,7 +326,7 @@ def test_the_templates_are_the_catalog(tiny):
 
 
 def test_a_misspelt_component_or_pin_is_caught(tiny):
-    qdo_project, project = tiny
+    _, project = tiny
     job_id = project.add("X.freq")
     assert project.problems(job_id, deep=True) == []
     path = project.queue.folder(job_id) / "ministudy.yaml"
@@ -345,7 +361,7 @@ def test_the_design_is_rebuilt_only_when_its_files_change(tiny, tmp_path):
 # -- templates with placeholders -------------------------------------------
 
 # {r} is a value of template input X, so this makes one study for it: X.res.
-_SKELETON = """
+_TEMPLATE = """
 class: qdesignoptimizer.design_analysis_types:MiniStudy
 args:
   qiskit_component_names: ["res_{r}"]
@@ -357,7 +373,7 @@ extra:
   grounded_pins: [["res_{r}", end]]
 """
 
-_SKELETON_TARGETS = """
+_TEMPLATE_TARGETS = """
 targets:
 - name: "{r}_kappa"
   helper: qdesignoptimizer.utils.optimization_targets:get_opt_target_res_kappa_via_coupl_length
@@ -366,22 +382,22 @@ targets:
 """
 
 
-def _skeletons(
+def _templates(
     qdo_project,
-    ministudy=_SKELETON,
-    targets=_SKELETON_TARGETS,
+    ministudy=_TEMPLATE,
+    targets=_TEMPLATE_TARGETS,
     stem="res",
 ):
-    qdo_project.subjects = {"X": ("Resonator X", "tiny", {"r": "x"})}
+    qdo_project.subjects = {"X": {"label": "Resonator X", "values": {"r": "x"}}}
     (qdo_project.root / "ministudies").mkdir(exist_ok=True)
     (qdo_project.root / "opt_targets").mkdir(exist_ok=True)
     (qdo_project.root / "ministudies" / f"{stem}.yaml").write_text(ministudy)
     (qdo_project.root / "opt_targets" / "res_kappa.yaml").write_text(targets)
 
 
-def test_a_skeleton_is_in_the_catalog_and_queues_filled_in(tiny):
+def test_a_template_is_in_the_catalog_and_queues_filled_in(tiny):
     qdo_project, project = tiny
-    _skeletons(qdo_project)
+    _templates(qdo_project)
     task = project.backend.catalog().task("X.res")
     assert task is not None and task.label == "Resonator X res"
     job_id = project.add("X.res")
@@ -412,19 +428,19 @@ def test_a_skeleton_is_in_the_catalog_and_queues_filled_in(tiny):
     assert sorted(names) == ["x_freq", "x_kappa", "x_nonlin"]
 
 
-def test_skeleton_problems_are_reported(tiny):
+def test_template_problems_are_reported(tiny):
     qdo_project, project = tiny
-    _skeletons(qdo_project, ministudy=_SKELETON.replace('"res_{r}"]', '"res_{q}"]'))
+    _templates(qdo_project, ministudy=_TEMPLATE.replace('"res_{r}"]', '"res_{q}"]'))
     project.backend.catalog()
     assert any("no template input sets" in p for p in project.backend.catalog_problems)
     with pytest.raises(Exception, match="no study 'X.res'"):
         project.add("X.res")
     # Two templates that make the same study.
-    _skeletons(qdo_project, stem="freq")
+    _templates(qdo_project, stem="freq")
     project.backend.catalog()
     assert any("X.freq is also defined" in p for p in project.backend.catalog_problems)
     # A header is not a MiniStudy.
-    _skeletons(qdo_project, ministudy="study: {name: res}\n" + _SKELETON)
+    _templates(qdo_project, ministudy="study: {name: res}\n" + _TEMPLATE)
     project.backend.catalog()
     assert any("its inputs and its own" in p for p in project.backend.catalog_problems)
 
@@ -485,7 +501,7 @@ def _edit_targets(project, job_id, change):
 
 def test_a_target_is_judged_by_its_own_tolerance(tiny):
     qdo_project, project = tiny
-    qdo_project.converged = lambda analysis: {}  # the hook says nothing
+    qdo_project.on_target = lambda analysis: {}  # the hook says nothing
 
     def loose(targets):
         targets[0]["tolerance"] = {"abs": 2.0e7}  # solved 10 MHz off
@@ -541,7 +557,7 @@ def test_a_target_nobody_judges_is_not_on_target(tiny):
 
 def test_saving_a_family_study_adds_no_target_twice(tiny):
     qdo_project, project = tiny
-    _skeletons(qdo_project)
+    _templates(qdo_project)
     job_id = project.add("X.res")
     paths = project.backend.save_template(
         project.queue.folder(job_id), project.job(job_id), "copy"
@@ -554,9 +570,9 @@ def test_saving_a_family_study_adds_no_target_twice(tiny):
 
 def test_two_targets_with_one_name_once_filled_in_are_refused(tiny):
     qdo_project, project = tiny
-    _skeletons(
+    _templates(
         qdo_project,
-        targets=_SKELETON_TARGETS.replace('"{r}_kappa"', '"{r}_freq"'),
+        targets=_TEMPLATE_TARGETS.replace('"{r}_kappa"', '"{r}_freq"'),
     )
     with pytest.raises(Exception, match="called 'x_freq' once filled in"):
         project.add("X.res")
@@ -600,9 +616,9 @@ def test_save_as_template_round_trips(tiny):
 def test_a_template_can_take_names_from_the_project(tiny):
     qdo_project, project = tiny
     qdo_project.template_values = lambda: {"res": "res_x"}
-    _skeletons(
+    _templates(
         qdo_project,
-        ministudy=_SKELETON.replace('["res_{r}"]', '["{res}"]'),
+        ministudy=_TEMPLATE.replace('["res_{r}"]', '["{res}"]'),
     )
     job_id = project.add("X.res")
     study = yaml.safe_load(
@@ -653,14 +669,14 @@ def test_modes_are_read_exactly_off_qdo_parameter_names():
 
 def test_check_templates_names_a_broken_one_and_queues_nothing(tiny):
     qdo_project, project = tiny
-    _skeletons(qdo_project, ministudy=_SKELETON.replace('["res_{r}"]', '["res_y"]'))
+    _templates(qdo_project, ministudy=_TEMPLATE.replace('["res_{r}"]', '["res_y"]'))
     found = project.check_templates()
     assert found["X.freq"] == []
     assert any("no component 'res_y'" in p for p in found["X.res"])
     assert project.queue.ids() == []
 
 
-# -- rename a template; the pre-figures' values (2026-11-15) ----------------
+# -- rename a template; the pre-figures' values -----------------------------
 
 
 def test_a_study_template_is_renamed_with_its_file(tiny):
@@ -706,7 +722,7 @@ def test_pre_figures_build_the_chip_with_the_values_it_would_fetch(tiny, monkeyp
 
 def test_a_campaign_study_is_filled_in_from_its_campaign_s_store(tiny, monkeypatch):
     """A template's ``=v[...]`` reads the values the study will run
-    with: its campaign's, not the project's (2026-11-17)."""
+    with: its campaign's, not the project's."""
     from qdesignoptimizer.sequencer.backends import qdo as qdo_module
 
     _, project = tiny
@@ -747,9 +763,9 @@ def test_helper_arguments_read_exponent_numbers():
 
 def test_a_template_s_expression_uses_the_targets_as_the_study_starts(tiny):
     """A ministudy's ``=`` value is filled in when the study starts: a
-    target changed while it waited is the one used (2026-11-17)."""
+    target changed while it waited is the one used."""
     qdo_project, project = tiny
-    _skeletons(qdo_project)
+    _templates(qdo_project)
     project.add("X.res", save=True)
     real = qdo_project.parameter_targets
 

@@ -132,7 +132,7 @@ class CoupledTransmonProject:
 
     def design_files(self) -> list:
         """What ``design()`` is built from: a change rebuilds it (after
-        the GUI's Reload for an edit to the Python files)."""
+        the GUI's Reload templates for an edit to the Python files)."""
         return [
             CHIP / "design.py",
             CHIP / "names.py",
@@ -156,8 +156,6 @@ class CoupledTransmonProject:
         The sequencer uses it to check the component names a study file
         gives and to draw a picture of each study before it runs.
         """
-        import json
-
         import design as d
         import names as n
 
@@ -239,7 +237,7 @@ class CoupledTransmonProject:
         return False
 
     def reload(self) -> None:
-        """The GUI's Reload: pick up edits to the chip's modules."""
+        """The GUI's Reload templates: pick up edits to the chip's modules."""
         for name in ("names", "design", "parameter_targets"):
             if name in sys.modules:
                 importlib.reload(sys.modules[name])

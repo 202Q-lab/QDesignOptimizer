@@ -174,7 +174,7 @@ class PartitionedProject:
         return False
 
     def reload(self) -> None:
-        """The GUI's Reload: pick up edits to the chip's modules."""
+        """The GUI's Reload templates: pick up edits to the chip's modules."""
         for name in ("names", "design", "parameter_targets"):
             if name in sys.modules:
                 importlib.reload(sys.modules[name])

@@ -70,7 +70,7 @@ _KEYS = {
     "sequence",
     "campaign",
     "requeued_from",
-    "requeued_as",
+    "requeued_as",  # in files written before; not used
     "restarted_from",
     "analysis",
     "declared_outputs",
@@ -189,7 +189,7 @@ class Job:
             out["simulation_only"] = True
         if self.loop:
             out["loop"] = dict(self.loop)
-        for key in ("requeued_from", "requeued_as", "restarted_from"):
+        for key in ("requeued_from", "restarted_from"):
             if self.raw.get(key):
                 out[key] = self.raw[key]
         return out
@@ -426,6 +426,7 @@ def _folder_id(folder: Path) -> str:
     return parse_completed(name)[0]
 
 
+#: What a failed study's completed folder ends with.
 FAILED = "_failed"
 #: A start time as folder names carry it (``state.stamp``), with the
 #: ``-2``, ``-3`` that keeps two starts in one second apart.

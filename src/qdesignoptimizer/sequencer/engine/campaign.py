@@ -69,11 +69,6 @@ class CampaignInfo:
     own_store: bool
 
     @property
-    def parent(self) -> str:
-        """The enclosing campaign's key, "" for a top-level one."""
-        return self.key.rpartition("/")[0]
-
-    @property
     def depth(self) -> int:
         """0 for a top-level campaign, 1 for its sub-campaigns, ..."""
         return self.key.count("/")

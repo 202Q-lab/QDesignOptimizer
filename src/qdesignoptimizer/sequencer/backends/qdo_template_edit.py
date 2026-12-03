@@ -343,7 +343,7 @@ def _targets_texts(
         raise TemplateError(_MEANWHILE.format(f"{folder.name}/"))
     now = dict(zip(ids, new))
     held = {path: _read(path) for path in files}
-    texts = {}
+    texts: dict[Path, dict] = {}
     for path, data in held.items():
         entries = data.get("targets") or []
         here = [str(e.get("name")) if isinstance(e, dict) else "" for e in entries]
@@ -380,12 +380,12 @@ def _targets_texts(
         if path in texts:
             texts[path]["targets"] = [*texts[path]["targets"], *extra]
             extra = []
-    changed = {}
+    changed: dict[Path, str] = {}
     for path, data in texts.items():
-        text = _text(path)
-        out = rewrite(text, data)
-        if out != text:
-            changed[path] = out
+        before = _text(path)
+        after = rewrite(before, data)
+        if after != before:
+            changed[path] = after
     return changed, extra, entries
 
 
@@ -396,7 +396,7 @@ def _has(data: dict, name: str) -> bool:
 
 
 def _check_names(entries: list) -> None:
-    names = [e.get("name") for e in entries if isinstance(e, dict)]
+    names: list[Any] = [e.get("name") for e in entries if isinstance(e, dict)]
     if not all(isinstance(n, str) and n.strip() for n in names):
         raise TemplateError("every opt target needs a name")
     twice = sorted({n for n in names if names.count(n) > 1})
@@ -490,7 +490,8 @@ def _unused(backend, studies: list[Template], entries: list) -> dict[str, str]:
     used: set[str] = set()
     out: dict[str, str] = {}
     for study in studies:
-        local, reasons = local_targets(study), {}
+        local = local_targets(study)
+        reasons: dict[str, str] = {}
         try:
             candidates, taken = _made(backend, study, entries, names, reasons)
         except Exception:  # noqa: BLE001 -- _refuse_broken's to say

@@ -31,7 +31,7 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
-from typing import Iterable, List, Optional
+from typing import Iterable
 from unittest.mock import MagicMock
 
 import matplotlib

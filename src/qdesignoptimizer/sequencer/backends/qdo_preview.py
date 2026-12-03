@@ -18,9 +18,8 @@ every path row of the design flagged ``hfss_wire_bonds`` (and
 Which renderer's settings apply depends on the run (``bond_settings``):
 QDO hands the MiniStudy's ``hfss_wire_bond_*`` to the HFSS renderer of
 an eigenmode solve; a capacitance study is drawn by the Q3D renderer,
-whose options are whatever the design set on it (TsTv2 sets them in
-``add_sim_airbridges``). The caption says which was used. The HFSS run
-also gets the bridges a 202Q component lists itself in
+whose options are whatever the design set on it. The caption says which
+was used. The HFSS run also gets the bridges a 202Q component lists itself in
 ``get_air_bridge_coordinates()``, as QDO's ``DesignAnalysis`` adds them
 (not for a study with ``surface_properties``).
 
@@ -191,10 +190,10 @@ def bond_settings(design, ministudy, solver: str = "") -> tuple:
     )
 
 
-def pictures(design, ministudy, note: str = "", bonds=None) -> list[dict[str, Any]]:
+def pictures(design, ministudy, bonds=None) -> list[dict[str, Any]]:
     """One picture per run of the study (``runs``), each of its own
-    components with its own solver's bridges; ``note`` goes on every
-    caption. Each is ``render``'s dict plus its ``"title"``.
+    components with its own solver's bridges. Each is ``render``'s dict plus
+    its ``"title"``.
 
     Args:
         bonds: ``bonds(solver)`` -> ``(size, threshold, offset, label)``
@@ -207,7 +206,6 @@ def pictures(design, ministudy, note: str = "", bonds=None) -> list[dict[str, An
             design,
             ministudy,
             title=run["title"],
-            note=note,
             names=run["components"],
             solver=run["solver"],
             bonds=bonds(run["solver"]) if bonds else None,
@@ -221,7 +219,6 @@ def render(
     design,
     ministudy,
     title: str = "",
-    note: str = "",
     names: list[str] | None = None,
     solver: str = "",
     bonds: tuple | None = None,
@@ -229,7 +226,6 @@ def render(
     whole: bool = False,
     labels: bool = False,
     pins: list[dict] | None = None,
-    tight: bool = False,
 ) -> dict[str, Any]:
     """One run's picture, as a base64 PNG with a caption.
 
@@ -245,13 +241,11 @@ def render(
         labels: Name each component at its centre (the included ones
             in bold).
         pins: Pins to mark, ``qdo_pins.markers``'s dicts.
-        tight: Crop the picture to what is drawn (a wide chip leaves
-            the square figure mostly empty).
 
     Returns:
-        ``{"png": <base64>, "caption": str, "components": [...],
-        "missing": [...], "bridges": int}``, and ``"box"`` (not with
-        ``tight``): the plot area in the picture, ``[left, top, right,
+        ``{"png": <base64>, "caption": str, "components": [...], "box":
+        [...]}``. ``components``: those drawn (the ones the design has).
+        ``box``: the plot area in the picture, ``[left, top, right,
         bottom]`` as parts of its width and height, for a thumbnail
         without the axes' labels.
     """
@@ -319,6 +313,7 @@ def render(
                 add(table[~table["component"].isin(ids)], is_path, False)
 
     bridged = []
+    notes: list[str] = []
     if path is not None and "hfss_wire_bonds" in path:
         flagged = path[
             (path["hfss_wire_bonds"] == True)  # noqa: E712
@@ -333,26 +328,16 @@ def render(
             threshold,
             offset,
         )
-        note = "; ".join(
-            n
-            for n in (
-                f"airbridges as the {source} draws them (size {size}, "
-                f"every {threshold}, offset {offset})",
-                note,
-            )
-            if n
+        notes.append(
+            f"airbridges as the {source} draws them (size {size}, "
+            f"every {threshold}, offset {offset})"
         )
 
     custom = custom_bridges(design, present, ministudy) if solver == "hfss" else []
     if custom:
-        note = "; ".join(
-            n
-            for n in (
-                f"{len(custom)} bridge(s) the components list themselves "
-                "(get_air_bridge_coordinates)",
-                note,
-            )
-            if n
+        notes.append(
+            f"{len(custom)} bridge(s) the components list themselves "
+            "(get_air_bridge_coordinates)"
         )
     for (x0, y0), (x1, y1) in custom:
         length = math.hypot(x1 - x0, y1 - y0) or 1e-3
@@ -496,31 +481,20 @@ def render(
     )
     fig.tight_layout()
     buffer = io.BytesIO()
-    if tight:
-        fig.savefig(buffer, format="png", bbox_inches="tight", pad_inches=0.08)
-    else:
-        fig.savefig(buffer, format="png")
+    fig.savefig(buffer, format="png")
     area = ax.get_position()  # as drawn: the aspect is applied by now
     plt.close(fig)
     caption = (
         f"{len(present)} component(s): {', '.join(present) or 'none'}; "
         f"{len(bridged)} airbridge(s)"
         + (f"; not in the design: {', '.join(missing)}" if missing else "")
-        + (f". {note}" if note else "")
+        + (f". {'; '.join(notes)}" if notes else "")
     )
     return {
         "png": base64.b64encode(buffer.getvalue()).decode("ascii"),
         "caption": caption,
         "components": present,
-        "missing": missing,
-        "bridges": len(bridged),
-        **(
-            {}
-            if tight
-            else {
-                "box": [float(x) for x in (area.x0, 1 - area.y1, area.x1, 1 - area.y0)]
-            }
-        ),
+        "box": [float(x) for x in (area.x0, 1 - area.y1, area.x1, 1 - area.y0)],
     }
 
 

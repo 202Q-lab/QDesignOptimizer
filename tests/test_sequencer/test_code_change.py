@@ -1,4 +1,4 @@
-"""The project's code changing while studies run (2026-11-16): the
+"""The project's code changing while studies run: the
 runner reloads it before the next study; a study sequence half run on
 the old code waits until someone continues or restarts it; the GUI
 reloads too and says its pictures are out of date."""
@@ -143,6 +143,24 @@ def test_restart_queues_the_sequence_again_and_holds_the_rest(project):
     assert project.queue.ids() == []
 
 
+def test_a_restarted_sequence_reads_its_own_results(project):
+    task = project.backend.catalog().tasks[0].key
+    spec = SequenceSpec(
+        "tune",
+        "Tune",
+        (SequenceEntry(task, save=True, name="first"), SequenceEntry(task)),
+    )
+    ids = project.add_sequence(spec)
+    # What it waits for by default it reads by name too.
+    assert project.job(ids[1]).needs_named == {"first": ids[0]}
+    # ... as does a study outside it, pointed at the new ones.
+    outside = project.add(task, needs=[ids[0]], needs_named={"seed": ids[0]})
+    made, _ = cc.restart(project, "s001")
+    assert project.job(made[1]).needs_named == {"first": made[0]}
+    assert project.job(outside).needs == [made[0]]
+    assert project.job(outside).needs_named == {"seed": made[0]}
+
+
 def test_a_sequence_without_code_files_never_waits(project):
     (project.root / "code.py").unlink()
     ids = _half_run_sequence(project, 2)
@@ -162,7 +180,7 @@ def test_the_gui_reloads_changed_code_and_says_so(project):
     assert bridge.snapshot()["code"]["rev"] == 1  # once per change
 
 
-# -- review fixes (2026-11-16) ----------------------------------------------------
+# -- regressions ------------------------------------------------------------
 
 
 def test_a_running_study_is_waited_for_and_not_failed(project, capsys):
@@ -243,7 +261,7 @@ def test_the_gui_does_not_retry_code_that_does_not_load(project):
     assert len(tries) == 1
 
 
-# -- independent review (2026-11-16) ------------------------------------------
+# -- regressions ------------------------------------------------------------
 
 
 def test_two_sequences_queued_at_once_get_their_own_ids(project):

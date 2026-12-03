@@ -88,11 +88,12 @@ def study_of(run_id: str) -> str:
     return _REQUEUED.sub("", run_id)
 
 
-def completed_runs(workspace) -> list[dict]:
+def completed_runs(workspace, limit: int | None = None) -> list[dict]:
     """Every completed study that has finished, newest first:
-    ``{"key", "id", "study", "status", "started", "project"}``."""
+    ``{"key", "id", "study", "status", "started", "project"}``; with
+    ``limit``, of the newest ones only (each one's result is read)."""
     out = []
-    for project, path in workspace.completed():
+    for project, path in workspace.completed(limit):
         result = st.result_of(path)
         status = result.get("status", "")
         if status in ("", st.RUNNING, st.COMMITTING):
@@ -104,7 +105,7 @@ def completed_runs(workspace) -> list[dict]:
                 "key": workspace.key(name, path.name),
                 "id": run_id,
                 "study": study_of(run_id),
-                "task": result.get("study", ""),
+                "task": result.get(project.words.task, ""),
                 "status": status,
                 "started": result.get("started", ""),
                 "project": name,
@@ -151,14 +152,12 @@ def resolve(workspace, wanted: list[str]) -> list[str]:
     return list(dict.fromkeys(keys))
 
 
-def collect(workspace, keys: list[str], writers: bool = True) -> list[dict]:
-    """What the report says of each run, in the order of ``keys``; with
-    ``writers``, then the run that wrote each design value the report
-    shows, when it is not among them (so every value links to the study
-    that decided it, its settings and pictures in the report)."""
+def collect(workspace, keys: list[str]) -> list[dict]:
+    """What the report says of each run, in the order of ``keys``; then
+    the run that wrote each design value the report shows, when it is not
+    among them (so every value links to the study that decided it, its
+    settings and pictures in the report)."""
     out = _collect(workspace, keys)
-    if not writers:
-        return out
     have = {run["key"] for run in out}
     more = []
     for key in _writer_keys(workspace, out):
@@ -234,7 +233,7 @@ def _collect(workspace, keys: list[str]) -> list[dict]:
                 "project": workspace.name_of(project),
                 "folder": folder,
                 "id": parse_completed(folder.name)[0],
-                "task": result.get("study", ""),
+                "task": result.get(project.words.task, ""),
                 "subject": result.get("subject", ""),
                 "status": result.get("status", "?"),
                 "message": result.get("message", ""),
@@ -245,7 +244,7 @@ def _collect(workspace, keys: list[str]) -> list[dict]:
                 "requeued_from": job.get("requeued_from") or "",
                 "settings": job.get("settings") or {},
                 "notes": job.get("notes") or "",
-                "why": job.get("why") or result.get("why", ""),
+                "why": job.get("why") or "",
                 "added_by": result.get("added_by", "") or job.get("added_by", ""),
                 "outputs": result.get("outputs") or {},
                 "values": result.get("values") or {},
@@ -312,7 +311,7 @@ def _loop_headline(state: dict) -> str:
     rounds = state.get("round", 1)
     status = state.get("status", "")
     if status == "converged":
-        return f"converged in {rounds} round{'s' if rounds != 1 else ''}"
+        return f"on target after {rounds} round{'s' if rounds != 1 else ''}"
     return f"{status} after {rounds} round{'s' if rounds != 1 else ''}"
 
 
@@ -333,7 +332,7 @@ def _loop_brief(found: list[dict], level: str) -> list[str]:
             ),
             None,
         )
-        written = {}
+        written: dict[str, Any] = {}
         for one in state.get("history") or []:
             for write in one.get("writes") or []:
                 written.update(write.get("values") or {})
@@ -397,7 +396,7 @@ def _loop_full(found: list[dict], level: str, pictures: bool) -> list[str]:
                 ),
             ),
             (
-                "When converged",
+                "Once on target",
                 ", ".join(
                     f"{k} <- {str(v.get('value')).lstrip('=')}"
                     for k, v in ((spec.get("finally") or {}).get("set") or {}).items()
@@ -421,10 +420,10 @@ def _loop_full(found: list[dict], level: str, pictures: bool) -> list[str]:
                 )
                 lines.append(
                     f"- **{until.get('output', '')}:** {measured} -- "
-                    f"{lp._line(judged)}: **{one.get('verdict', '')}**"
+                    f"{lp._line(judged)}: **{lp.shown(one.get('verdict', ''))}**"
                 )
             elif one.get("verdict"):
-                lines.append(f"- **Verdict:** {one['verdict']}")
+                lines.append(f"- **Verdict:** {lp.shown(one['verdict'])}")
             for entry, names in (one.get("runs") or {}).items():
                 for name in names:
                     run = item["runs"].get(name)
@@ -474,7 +473,7 @@ def _loop_full(found: list[dict], level: str, pictures: bool) -> list[str]:
             for write in one.get("writes") or []:
                 if write.get("kind") == "finally":
                     lines.append(
-                        "- **When converged, written:** "
+                        "- **Once on target, written:** "
                         + ", ".join(
                             f"{k} = {v}" for k, v in sorted(write["values"].items())
                         )
@@ -728,7 +727,7 @@ def variables_table(
         by_loop = loop_write(backend, latest) if backend is not None else None
         if by_loop and not goals:
             row = _loop_row(variable, by_loop, backend, links or {})
-            (tuned if latest else fixed).append((row[2], row[0], row))
+            tuned.append((row[2], row[0], row))
             continue
         row = [
             _short_name(variable["name"]),
@@ -922,7 +921,7 @@ def full(
         lines += ["", f"{sub} {study_title(run['id'])}", ""]
         facts = [
             ("Study", run["task"]),
-            ("Subject", run["subject"]),
+            ("Template input", run["subject"]),
             ("Project", run["project"]),
             ("Campaign", run["campaign"]),
             (
@@ -1260,6 +1259,8 @@ def _loop_row(variable: dict, made: dict, backend, links: dict[str, str]) -> lis
         if judged.get("ok") is False:
             reached += " ✗"
 
+    from . import loop as lp
+
     def study(folder: str) -> str:
         name = folder.rsplit("_", 1)[0] if folder else ""
         if not folder:
@@ -1272,11 +1273,11 @@ def _loop_row(variable: dict, made: dict, backend, links: dict[str, str]) -> lis
         else f"loop {made['loop']}"
     )
     if made["kind"] == "finally":
-        how = f"{loop} when converged, from {study(made['from'])}"
+        how = f"{loop} once on target, from {study(made['from'])}"
     else:
         how = f"{loop} step after round {made['round']}, from {study(made['from'])}"
         if made.get("confirmed"):
-            verdict = judged.get("verdict") or ""
+            verdict = lp.shown(judged.get("verdict") or "")
             how += f"; confirmed by {study(made['confirmed'])}" + (
                 f" ({verdict})" if verdict else ""
             )

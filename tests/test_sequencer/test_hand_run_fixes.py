@@ -1,4 +1,4 @@
-"""The fixes the hand-run Purcell filter tune-ups turned up (plan section 9)."""
+"""The fixes the hand-run Purcell filter tune-ups turned up."""
 
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ def _task(project):
     return project.backend.catalog().tasks[0].key
 
 
-# -- 9.2 a value worked out outside a study, with a record -------------------
+# -- a value worked out outside a study, with a record -------------------
 
 
 def test_set_values_writes_and_records_who_and_why(project):
@@ -88,7 +88,7 @@ def test_campaign_set_from_the_command_line(project, capsys):
     assert store(project)["B_value"] == "1"
 
 
-# -- 9.3 wait says what is running -------------------------------------------
+# -- wait says what is running -------------------------------------------
 
 
 def test_wait_says_still_queued_at_its_timeout(project, capsys):
@@ -98,7 +98,7 @@ def test_wait_says_still_queued_at_its_timeout(project, capsys):
     assert f"timed out; still queued: {added}" in capsys.readouterr().out
 
 
-# -- 9.4 and 9.7 several studies in one call; simulation only ----------------
+# -- several studies in one call; simulation only ----------------
 
 
 def test_add_queues_one_study_per_values_file(project, tmp_path, capsys):
@@ -129,8 +129,6 @@ def test_add_refuses_values_that_are_not_a_mapping(project, tmp_path, capsys):
 
 
 def test_simulation_only_needs_a_backend_that_can(project, monkeypatch):
-    from qdesignoptimizer.sequencer.engine.queue import QueueError
-
     monkeypatch.setattr(type(project.backend), "simulation_only", None)
     with pytest.raises(QueueError, match="cannot make a simulation-only"):
         project.add(_task(project), simulation_only=True)
@@ -142,7 +140,7 @@ def test_a_simulation_only_study_says_so_in_its_job(project):
     assert not project.job(project.add(_task(project))).simulation_only
 
 
-# -- 9.9 run --keep ----------------------------------------------------------
+# -- run --keep ----------------------------------------------------------
 
 
 def test_run_keep_waits_for_more_and_stops_on_request(project):
@@ -169,7 +167,7 @@ def test_run_keep_waits_for_more_and_stops_on_request(project):
     assert runner.state.status == st.STOPPED
 
 
-# -- 9.1 and 9.5 study-local parameter targets; dummy modes (QDO) ------------
+# -- study-local parameter targets; dummy modes (QDO) ------------
 
 
 def test_a_study_may_add_its_capacitances_and_a_dummy_modes_frequency(tmp_path):
@@ -218,7 +216,7 @@ def test_a_simulation_only_qdo_study_keeps_its_entries_off(tmp_path):
     assert entries and all(e["active"] is False for e in entries)
 
 
-# -- 9.8 a capacitance study reports what its target entries name -----------
+# -- a capacitance study reports what its target entries name -----------
 
 
 def test_capacitances_named_by_target_entries_are_read_from_the_matrix():
@@ -308,6 +306,7 @@ def test_stop_now_ends_the_worker_and_marks_the_study_interrupted(tmp_path):
         record = json.loads((done / "result.json").read_text("utf-8"))
         assert record["outcome"] == "interrupted" and record["interrupted"] is True
         assert "stopped now on request" in record["message"]
+        assert not record.get("committed")
         assert project.queue.ids() == [later]  # the rest waits
         assert runner.state.status == st.STOPPED
     finally:
@@ -368,15 +367,13 @@ def test_a_study_past_its_timeout_is_cut_off(tmp_path):
         ]
         cut = next(r for r in records if r.get("outcome") == "timed_out")
         assert "timed out after" in cut["message"]
-        # A timeout is a crash, not a failure: the next study still ran
-        # on a fresh worker (on_failure: abort did not stop the queue? it
-        # does: the study failed) -- either way the worker came back.
-        assert project.queue.ids() in ([], [later])
+        # It failed, and on_failure is abort: the runner stopped there.
+        assert project.queue.ids() == [later]
     finally:
         workspace.close()
 
 
-def test_prune_keeps_the_successful_run_when_the_newest_failed(project, capsys):
+def test_prune_keeps_the_successful_run_when_the_newest_failed(project):
     job_id = project.add(_task(project))
     Runner(project).run()
     (good,) = project.queue.completed()
@@ -406,7 +403,6 @@ def test_the_gui_shows_why_for_a_study_added_there():
 
 def test_settings_can_be_read_from_a_file(tmp_path):
     from qdesignoptimizer.sequencer.engine.cli import _json_arg
-    from qdesignoptimizer.sequencer.engine.queue import QueueError
 
     path = tmp_path / "s.json"
     path.write_text('{"iterations": 2}', "utf-8")
@@ -432,9 +428,6 @@ def test_worker_values_that_do_not_travel_are_left_out():
 def test_export_refuses_a_run_that_has_not_finished(project):
     import argparse
 
-    from qdesignoptimizer.sequencer.engine import cli
-    from qdesignoptimizer.sequencer.engine.queue import QueueError
-
     project.add(_task(project))
     Runner(project).run()
     (done,) = project.queue.completed()
@@ -448,32 +441,3 @@ def test_export_refuses_a_run_that_has_not_finished(project):
 
     with pytest.raises(QueueError, match="has not finished"):
         cli._export(argparse.Namespace(study=done.name, to=None), One())
-
-
-def test_stop_now_cuts_off_a_solving_worker_and_keeps_the_rest(tmp_path):
-    """A real worker process, ended mid-solve by stop --now."""
-    from qdesignoptimizer.sequencer.engine import state as st_
-    from qdesignoptimizer.sequencer.engine.workspace import open_workspace
-
-    folder = tmp_path / "w"
-    folder.mkdir()
-    (folder / "sequencer.py").write_text(ADAPTER, "utf-8")
-    workspace = open_workspace([folder / "sequencer.py"], isolate=True)
-    try:
-        (project,) = workspace.projects.values()
-        project.add(_task(project), {"seconds": 60})
-        later = project.add(_task(project))
-        threading.Timer(8.0, st_.request_stop_now, args=(workspace.state_dir,)).start()
-        began = time.monotonic()
-        Runner(workspace).run()
-        assert time.monotonic() - began < 45
-        (cut,) = project.queue.completed()
-        record = json.loads((cut / "result.json").read_text("utf-8"))
-        assert record["outcome"] == "interrupted"
-        assert record["interrupted"] is True
-        assert "stopped now on request" in record["message"]
-        assert "committed" not in record or not record["committed"]
-        # The runner stopped: the next study is still queued, not cut off.
-        assert project.queue.ids() == [later]
-    finally:
-        workspace.close()

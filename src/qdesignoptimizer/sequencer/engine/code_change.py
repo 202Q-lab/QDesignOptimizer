@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from . import state as st
-from .job import JOB_FILE, Job, dump_yaml, load_job, parse_completed
+from .job import JOB_FILE, Job, dump_yaml, load_job
 from .lease import LeaseHeld, release_lease, take_lease
 from .queue import INPUTS, QueueError, load_job_from, started_key
 
@@ -117,15 +117,7 @@ def sequence_of(job: Job) -> str:
 
 def _runs(project, sequence: str) -> list[Path]:
     """The completed folders of a sequence's studies, oldest first."""
-    prefix = f"{sequence}-"
-    return sorted(
-        (
-            p
-            for p in project.queue.completed()
-            if parse_completed(p.name)[0].startswith(prefix)
-        ),
-        key=started_key,
-    )
+    return sorted(project.queue.runs_of_sequence(sequence), key=started_key)
 
 
 def ran_with(project, sequence: str) -> set[str]:
@@ -184,9 +176,18 @@ def waiting(project) -> dict[str, list[str]]:
     return out
 
 
-def decide(project, sequence: str, choice: str) -> list[str]:
+def went_on(project, sequence: str) -> str:
+    """What a decision that queued no new sequence did, for people."""
+    again = (decisions(project).get(sequence) or {}).get("restarted_round")
+    if again:
+        return f"{sequence}: round {again} starts again on the new code"
+    return f"{sequence} continues on the new code"
+
+
+def decide(project, sequence: str, choice: str, workspace=None) -> list[str]:
     """Continue or restart a sequence held for a code change. Returns the
-    ids of the new sequence's studies for ``restart`` ([] for continue).
+    ids of the new sequence's studies for ``restart`` ([] for continue,
+    and for a loop, which starts its round again: ``went_on``).
 
     Raises:
         QueueError: For an unknown choice, or a sequence that has
@@ -202,7 +203,7 @@ def decide(project, sequence: str, choice: str) -> list[str]:
     if choice == RESTART and is_loop_id(sequence):
         # A loop restarts its round, not the whole loop: the hold is
         # released as "continue", noting the restart.
-        state_round = restart_round(project, sequence)
+        state_round = restart_round(project, sequence, workspace)
         record = {**record, "choice": CONTINUE, "restarted_round": state_round}
         choice = CONTINUE
     if choice == RESTART:
@@ -306,9 +307,11 @@ def restart(project, sequence: str) -> tuple[list[str], list[str]]:
                 job.id = ids[n]
                 job.sequence = {**(job.sequence or {}), "id": new_sequence}
                 job.needs = [ids.get(known.get(i, 0), i) for i in job.needs]
+                job.needs_named = {
+                    k: ids.get(known.get(i, 0), i) for k, i in job.needs_named.items()
+                }
                 job.created = st.now()
-                for key in ("requeued_from", "requeued_as"):
-                    job.raw.pop(key, None)
+                job.raw.pop("requeued_from", None)
                 job.raw["restarted_from"] = sequence
                 project.queue.add(job, files, project.words)
                 made.append(job.id)
@@ -347,7 +350,7 @@ def _retarget_needs(project, sequence: str, renamed: dict[str, str]) -> list[str
                 job = load_job(source.folder(job_id), project.words)
             except Exception:  # noqa: BLE001 -- its own check reports it
                 continue
-            if not any(n in renamed for n in job.needs):
+            if not renamed.keys() & {*job.needs, *job.needs_named.values()}:
                 continue
             folder = source.folder(job_id)
             try:
@@ -360,6 +363,9 @@ def _retarget_needs(project, sequence: str, renamed: dict[str, str]) -> list[str
             try:
                 job = load_job(folder, project.words)  # as it is now
                 job.needs = [renamed.get(n, n) for n in job.needs]
+                job.needs_named = {
+                    k: renamed.get(n, n) for k, n in job.needs_named.items()
+                }
                 source.write_file(
                     job_id, JOB_FILE, dump_yaml(job.to_raw(project.words))
                 )

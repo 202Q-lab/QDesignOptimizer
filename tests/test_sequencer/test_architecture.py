@@ -1,12 +1,12 @@
-"""Layering, held structurally (the setup-analyzer pattern).
+"""Layering, held structurally.
 
 * the engine imports no backend, no GUI, no QDO, no qiskit-metal;
 * only ``app`` imports Dash;
 * backends import QDO / qiskit-metal only inside functions;
 * no module in the package touches ``sys.path``.
 
-A breach would let the package stop being liftable into QDO, or make a
-measurement setup pull in Ansys tooling, without any test failing.
+A breach would make the GUI or the engine pull in Ansys tooling without any
+other test failing.
 """
 
 from __future__ import annotations
@@ -20,15 +20,7 @@ _PKG = Path(__file__).resolve().parents[2] / "src" / "qdesignoptimizer" / "seque
 
 def _modules(sub: str = ""):
     root = _PKG / sub if sub else _PKG
-    for path in sorted(root.rglob("*.py")):
-        parts = path.relative_to(_PKG).parts
-        # examples/ holds design projects, not library code: a design
-        # folder puts itself on the import path (its modules import each
-        # other by bare name) and imports QDO at the top, as every real
-        # design does.
-        if "tests" in parts or "examples" in parts:
-            continue
-        yield path
+    yield from sorted(root.rglob("*.py"))
 
 
 def _imports(path: Path, top_level_only: bool) -> set[str]:

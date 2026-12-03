@@ -1,4 +1,4 @@
-"""Review round 3 (2026-11-14): engine and backend robustness."""
+"""Engine and backend robustness: damaged files, runs cut off."""
 
 from __future__ import annotations
 
@@ -101,7 +101,7 @@ def test_project_names_do_not_depend_on_opening_order(tmp_path):
     assert one.projects["chip-2"] is b and two.projects["chip-2"] is b
 
 
-# -- review round 4 ------------------------------------------------------
+# -- regressions ------------------------------------------------------------
 
 
 def test_a_rerun_after_out_is_deleted_is_recorded_again(tmp_path):

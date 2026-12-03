@@ -14,10 +14,10 @@ queue, the runner and the GUI without Ansys:
 
 | File | What it shows |
 | --- | --- |
-| `ministudies/frequency.yaml` | a MiniStudy and nothing else. `inputs: {branch: [R1, R2]}` at its top makes it two studies, `R1.frequency` and `R2.frequency`: template + input = study |
+| `ministudies/frequency.yaml` | one MiniStudy and its `inputs`. `inputs: {branch: [R1, R2]}` at its top makes it two studies, `R1.frequency` and `R2.frequency`: template + input = study |
 | `ministudies/linewidth.yaml` | a chained `ResonatorDecayIntoWaveguideStudy`; its `mode_freq_GHz` is `"=p['resonator_{branch}_freq'] / 1e9"`, read from `parameter_targets.py` when the study starts |
 | `opt_targets/resonators.yaml` | the project's opt targets, each with a `name` (unique in the project, over however many files) and a `tolerance` |
-| `study_sequences/tune_R1_kappa_loop.yaml` | a loop: R1's linewidth measured and its coupling stepped until kappa is within its target's tolerance (1%); converges in round 3 |
+| `study_sequences/tune_R1_kappa_loop.yaml` | a loop: R1's linewidth measured and its coupling stepped until kappa is within its target's tolerance (1%); on target in round 3 |
 | `study_sequences/tune_all.yaml` | a study sequence as a file: four chained studies, `defaults` for all of them, one entry with its own settings and notes, `on_failure`, `why_ordered` |
 | `simulations/sequencer.py` | the adapter; its `study_sequences()` builds `tune_R1`, `tune_R2` in code |
 | `campaigns/tune_resonators/README.md` | a campaign: a lab-log folder for one question, here sharing the chip's store (see *Campaigns* below) |
@@ -53,7 +53,7 @@ Run from the QDesignOptimizer repo root, with QDO installed (`poetry install`).
 
 ## GUI
 
-One project:
+One project (added to those connected before):
 
 ```bash
 python -m qdesignoptimizer.sequencer.app tutorials/example_simulation_sequencer/demo/chip_qdo
@@ -68,7 +68,7 @@ python -m qdesignoptimizer.sequencer.app tutorials/example_simulation_sequencer/
 Open <http://127.0.0.1:8051>. Three areas, each scrolling on its own;
 drag the dividers between them to share the room. Top left,
 the **Shared queue** of every connected project: **Start**, **Stop
-after this study**, **Check queue**, the queue (drag rows to reorder;
+after this study**, **Stop now**, **Check queue**, the queue (drag rows to reorder;
 **Add** a study or a study sequence to it), the studies on hold, the
 completed ones and the runner log. Right, the **Editor**: a study
 you pick opens read only (*Inspecting*); press **Edit** to change one
@@ -90,10 +90,10 @@ study sequence plus one more study takes about 15 s.
 
 ### Things to try
 
-- **A loop**: Add "loop: Tune R1's linewidth", then Start. A row in the
+- **A loop**: Add "loop: Tune R1's linewidth", then Start. The
   loop is one entry in the queue: studies queued before it run first,
   then it runs its rounds in its place (-16.7%, +1.8%, -0.2% of 0.6 MHz:
-  converged in round 3) while the studies after it wait. Its rounds are
+  on target in round 3) while the studies after it wait. Its rounds are
   listed under it, and once it ends it is one entry in Completed. Click
   its name for its rounds, a plot and Edit; Report gives a Tune-ups
   section. Reset (below) to run it again from 500 um.
@@ -105,7 +105,9 @@ study sequence plus one more study takes about 15 s.
   browser, give its first study (`R1.frequency`) the settings
   `iterations: 1`, save the template and add it to the queue. It
   ends off target, fails its `on_target` check and writes nothing back;
-  under `on_failure: continue` the other three still run. Under `abort`
+  under `on_failure: continue` the runner goes on with the rest of the
+  queue, but the other three studies start from what this one writes
+  back, so they wait until you requeue it. Under `abort`
   (the default) the runner stops at the failed study. (In `chip_a`,
   `fail: true` in a queued study's `task.yaml` makes it raise instead.)
 - **Per-study values**: click a queued chip_qdo study and set its
@@ -116,10 +118,15 @@ study sequence plus one more study takes about 15 s.
   list, out of the queue: the runner skips it, and you edit it there
   until you queue it again (▶). It lives in `out/hold/` (CLI: `park <id>`,
   `unpark <id>`, `add <study> --hold`).
+- **Waits for**: queue a study, then pick it under *waits for* beside Add
+  to queue and add another study, a sequence or a loop: that one starts
+  once the first has succeeded. A loop can be waited for too.
+- **Design variables**: opens the project's values, with who set each;
+  type a new value and why to set one by hand.
 - **Notes**: every study has a notes field; `tune_all` sets one.
-- **Requeue** a completed study: *fresh* pulls its values from the
-  project again, *exact* reruns with the values it ran with (GUI;
-  CLI `requeue <completed folder>` is the fresh one).
+- **Requeue** a completed study: it runs again as it was queued, with
+  the project's values as they are then (CLI: `requeue <completed
+  folder>`). The values it ran with are in its `resolved/`.
 - **New study sequence**: + New study sequence opens an empty template:
   give it a file name, defaults for every study, and its studies in
   order; **Save template** writes `study_sequences/<name>.yaml`, and
@@ -143,9 +150,9 @@ study sequence plus one more study takes about 15 s.
 - **Check before running**: *Check queue* in the GUI, or `check` in the
   CLI, rebuilds every queued study without solving. For one study,
   **Validate** in the Editor checks the same: that its files read,
-  its objects build, the names it gives are in the design (its
-  components, and the conductors of a capacitance study) and its
-  targets and values resolve.
+  its objects build, its targets and values resolve and, in a project
+  with a `design(variables)` hook, the names it gives are in the
+  design (its components, and a capacitance study's conductors).
 - **Checks**: tick them in the study settings; each says
   what it asks of the result. With none ticked, whatever the solve gives
   is accepted. One that could never pass in this project is greyed, with
@@ -165,8 +172,7 @@ study sequence plus one more study takes about 15 s.
   the values each key takes) and the opt targets; a key is typed as it
   is, `[res_{branch}, tee]`. Nothing is written before **Save template**,
   which saves both, changes only those lines of the files and refuses
-  what would stop a study, as its Validate says it: try a component
-  the design does not have, or `delta_f` 0. Each opt target says whether it is the
+  what would stop a study, as its Validate says it: try `delta_f` 0. Each opt target says whether it is the
   project's, and who else takes it, or local to this template. Change one
   of the project's, and Save template asks: change it for every template,
   or make a local copy in this one, used in its place. Studies already
@@ -181,6 +187,8 @@ study sequence plus one more study takes about 15 s.
   sequences and adapter (`sequencer.py`, and what it imports) again:
   after editing them outside the GUI.
 - **Stop** between studies: *Stop after this study*, or `stop` in the CLI.
+  *Stop now* (`stop --now`) cuts off the study being solved; it shows as
+  interrupted.
 
 ## Command line
 
@@ -202,14 +210,15 @@ python -m qdesignoptimizer.sequencer tutorials/example_simulation_sequencer/demo
 
 Move a study (here to the front), or replace one of its files the way
 an agent would; with the GUI open, watch both show up there. `write`
-is refused while that study is open in Edit mode in the GUI:
+is refused while that study is open in Edit mode in the GUI. Take the
+id from `list`:
 
 ```bash
-python -m qdesignoptimizer.sequencer tutorials/example_simulation_sequencer/demo/chip_qdo move s004-tune_R1_file-r1_linewidth --first
+python -m qdesignoptimizer.sequencer tutorials/example_simulation_sequencer/demo/chip_qdo move s001-tune_R1-r1_linewidth --first
 ```
 
 ```bash
-python -m qdesignoptimizer.sequencer tutorials/example_simulation_sequencer/demo/chip_qdo write s004-tune_R1_file-r1_linewidth job.yaml --from my_job.yaml --by claude
+python -m qdesignoptimizer.sequencer tutorials/example_simulation_sequencer/demo/chip_qdo write s001-tune_R1-r1_linewidth job.yaml --from my_job.yaml --by claude
 ```
 
 ## Campaigns
@@ -220,7 +229,7 @@ sub-campaign of it with its own copy of the design variables, so its
 studies change nothing in the chip until you promote them:
 
 ```bash
-python -m qdesignoptimizer.sequencer tutorials/example_simulation_sequencer/demo/chip_qdo campaign new tune_resonators/r2_check --question "Does R2 converge from the start values?"
+python -m qdesignoptimizer.sequencer tutorials/example_simulation_sequencer/demo/chip_qdo campaign new tune_resonators/r2_check --question "Does R2 reach its targets from the start values?"
 ```
 
 ```bash

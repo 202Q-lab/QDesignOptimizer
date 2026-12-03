@@ -113,8 +113,8 @@ lengths. Two things V10's function does not carry over:
   without it the default wire bonds span the meanders and Q3D Analyze
   fails (COM error).
 
-Its `opt_targets.yaml` needs an entry for the coupling capacitance
-(below, 5b): the study reports the capacitances its capacitance entries
+It needs an opt target for the coupling capacitance (below, 5b), in the
+project's `opt_targets/` or in the template's own `opt_targets:` list: the study reports the capacitances its capacitance entries
 name, switched on or off (the mutual entry and each net's own), and
 nothing else. Q3D studies may leave cuts open (the study check exempts
 them).
@@ -183,19 +183,19 @@ repeat:
   max_rounds: 3
   first:                      # round 1: the window from step 2
     sweep: {settings: {sweep: {design_var_length_resonator_RF<g>: [<L1>um, ..., <L8>um]}}}
-  finally:                    # step 6, once converged
+  finally:                    # step 6, once on target
     set:
       design_var_length_resonator_RF<g>: {value: "=r['sweep']['Lc'] + p['RO<g>_RF<g>_delta'] / r['sweep']['slope']"}
 ```
 
 `RO<g>_RF<g>_delta` must be a parameter target with unit Hz (ask the
-person to add it to `PARAM_SPECS`). Queue it with `sequence
+person to add its value to `PARAM_TARGETS` and its unit to `PARAM_SPECS`). Queue it with `sequence
 tune_g_B<g> --by claude --why "..."` (it becomes `L01`); `check` and
 adding it refuse an expression that reads an output the sweep does not
 give. Follow it with `loop L01`; its buttons (Resume, One more round,
 Apply step) are the person's. The report's "Tune-ups" section shows
-every round. No loop has run in Ansys yet: watch the first round's
-`points.json` and plot before the loop steps.
+every round. Only a small Q3D loop has run in Ansys yet, not this one:
+watch the first round's `points.json` and plot before the loop steps.
 
 ### 3. Queue one sweep study
 
@@ -245,9 +245,9 @@ and tolerance ("RO1_RF1_g +3.1% ± 3.1% (tol 5%)"); and the plot
   crossing is bracketed (Lc inside the window, two points or more on each
   side, no splitting clearly below 2g). Otherwise the study *failed* with
   "not bracketed", and its `retry_with` is the same window re-centred on
-  the fitted Lc: `requeue <completed folder name> --hold`, `write` that
-  window into the copy's `job.yaml`, then `unpark` it -- **once**, never
-  an open-ended search.
+  the fitted Lc: `requeue <completed folder name>`, `park` the copy at
+  once, `write` that window into its `job.yaml`, then `unpark` it --
+  **once**, never an open-ended search.
 - Quote g with its error. A g whose error is larger than the tolerance is
   not on target, whatever its value.
 - Another fit of the same points (other `near`, another pair) needs no
@@ -274,8 +274,7 @@ values: if the sweep used `--values one.json`, pass the same file to both.
 
 0. **Before queueing them**: one Q3D run of `<B>.ro_rf_cap`
    (`--simulation-only`) to find the nets (below), then the capacitance
-   entry in the Q3D template's `opt_targets.yaml` (below) and
-   `check-templates`. Without the entry the study reports no
+   target (below) and `check-templates`. Without the entry the study reports no
    capacitance, and `r[...]` has nothing to read.
 1. `add <B>.ro_rf_cap --campaign <c> --simulation-only --needs <sweep id> --by claude --why "C_old for the g correction"`
    -- call its id `<q3d id>`: it measures the coupling capacitance as the
@@ -290,13 +289,16 @@ values: if the sweep used `--values one.json`, pass the same file to both.
    <A>_to_<B>_capacitance: "=r['<q3d id>']['<A>_to_<B>_capacitance'] * p['RO<g>_RF<g>_g'] / r['<sweep id>']['RO<g>_RF<g>_g']"
    ```
 
-   then `unpark <correct id>`. (`check` verifies every `r[...]` and unit
-   before anything runs.)
+   The two nets in `<A>_to_<B>_capacitance` are in alphabetical order.
+   The capacitance target starts switched off, as the project has no
+   value for it: `write <correct id> opt_targets.yaml` with its
+   `active: false` taken out. Then `unpark <correct id>`. (`check`
+   verifies every `r[...]` and unit before anything runs.)
 
 The goal `C_goal = C_old * g_target / g_measured` is filled in when
 `correct` starts (fF, Maxwell sign kept), and ANMod converges on it. The
 capacitance is the study's own parameter target (no project code
-change). Its target entry in the Q3D template's `opt_targets.yaml`:
+change). Its opt target:
 
 ```yaml
 - name: RO1_RF1_Cg
@@ -355,6 +357,4 @@ judged line), any correction (the goal, the coupling lengths), the final
 the `anticrossing.png` plots in your report to the person. Promote the
 campaign (`campaign promote`) only when the person says so.
 
-The scripts beside this file (`fit_anticrossing.py`, `read_cap_matrix.py`)
-read runs from before sweep studies existed (one study per point), and
-print a Q3D study's matrices.
+`read_cap_matrix.py`, beside this file, prints a Q3D study's matrices.

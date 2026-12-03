@@ -1,4 +1,4 @@
-"""Review of 2026-11-15: editors (GUI, CLI, other processes) racing the
+"""Editors (GUI, CLI, other processes) racing the
 runner."""
 
 from __future__ import annotations

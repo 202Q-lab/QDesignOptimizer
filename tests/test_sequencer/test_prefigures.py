@@ -25,7 +25,7 @@ def _bridge(tmp_path):
 
 
 def test_pictures_are_kept_while_the_study_is_unchanged(tmp_path):
-    bridge, calls = _bridge(tmp_path)
+    bridge, _ = _bridge(tmp_path)
     project = bridge.project
     job_id = project.add("A.calibrate")
     folder = project.queue.folder(job_id)
@@ -62,7 +62,6 @@ def test_queueing_in_the_gui_starts_drawing_in_the_background(tmp_path, monkeypa
 
 
 def test_the_command_draws_and_keeps_them(tmp_path, capsys, monkeypatch):
-    from qdesignoptimizer.sequencer.backends.fake import FakeBackend
     from qdesignoptimizer.sequencer.engine.cli import main
 
     root = tmp_path / "p"
@@ -76,7 +75,6 @@ def test_the_command_draws_and_keeps_them(tmp_path, capsys, monkeypatch):
         "    return b\n",
         "utf-8",
     )
-    del FakeBackend
     assert main([str(root / "sequencer.py"), "add", "A.calibrate"]) == 0
     job_id = capsys.readouterr().out.split()[-1]
     assert main([str(root / "sequencer.py"), "prefigures", job_id]) == 0

@@ -11,7 +11,6 @@ STATUS_COLORS = {
     "committing": ("#0d47a1", "#bbdefb"),
     # Loops (engine/loop.py)
     "applying step": ("#0d47a1", "#bbdefb"),
-    "waiting": ("#37474f", "#eceff1"),
     "queued": ("#37474f", "#eceff1"),
     "converged": ("#1b5e20", "#c8e6c9"),
     "unresolved": ("#e65100", "#ffe0b2"),
@@ -226,6 +225,7 @@ body { font-family: "Segoe UI", system-ui, sans-serif; margin: 0;
 .qs-field label { display: block; font-size: 12px; color: #607d8b; }
 .qs-field textarea { width: 100%; font-family: Consolas, monospace;
                      font-size: 12px; }
+.qs-problems:empty { display: none; }
 .qs-problems { background: #fff3e0; border: 1px solid #ffb74d;
                border-radius: 6px; padding: 8px 12px; margin: 8px 0; }
 .qs-message { min-height: 20px; color: #37474f; }

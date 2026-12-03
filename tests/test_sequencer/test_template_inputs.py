@@ -253,7 +253,7 @@ def test_a_template_lists_the_values_its_inputs_take(bridge, tiny, qdo):
         with pytest.raises(GuiError, match="n is 1 or 4 in this template"):
             bridge.study_of("R1.res", {"": other})
     # It is not part of the study made from it.
-    key, _ = bridge.make_study("R1.res", {"": "n4"})
+    bridge.make_study("R1.res", {"": "n4"})
     (job,) = (tiny.hold.folder(i) for i in tiny.hold.ids())
     assert "inputs" not in (job / "ministudy.yaml").read_text("utf-8")
     # Nor does a template input that is not one of them list the template.

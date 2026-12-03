@@ -1,4 +1,4 @@
-"""Who edits a study (2026-11-16): the GUI and an agent at the command
+"""Who edits a study: the GUI and an agent at the command
 line never overwrite each other's edits of the same study."""
 
 from __future__ import annotations

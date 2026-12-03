@@ -59,8 +59,8 @@ KINDS: dict[str, tuple[str, Callable[..., Band | None]]] = {
 
 
 def load(project_root: Path) -> dict[str, dict]:
-    """``{mode: {"kind", ...}}`` from the project's ``modes.yaml`` ({}
-    without one).
+    """``{mode: {"kind", "asymmetry", "range", "role"}}``, each as far as
+    given, from the project's ``modes.yaml`` ({} without one).
 
     Raises:
         ValueError: For an unknown kind or a range that is not two
@@ -80,12 +80,13 @@ def load(project_root: Path) -> dict[str, dict]:
     out = {}
     for name, entry in data.items():
         entry = dict(entry or {})
-        kind = str(entry.get("kind") or "transmon").lower()
-        if kind not in KINDS:
+        kind = str(entry.pop("kind", None) or "").lower()
+        if kind and kind not in KINDS:
             raise ValueError(
                 f"{MODES_FILE}: {name}: kind {kind!r} is none of {sorted(KINDS)}"
             )
-        entry["kind"] = kind
+        if kind:  # none given: what the mode's targets say it is
+            entry["kind"] = kind
         if "role" in entry:
             role = entry["role"]
             if not isinstance(role, str) or not role.strip():
@@ -144,9 +145,9 @@ def band(
     return KINDS[kind_of(modes, mode)][1](entry, f_max, alpha)
 
 
-def picture(lanes: list[dict], title: str = "") -> dict[str, str] | None:
+def picture(lanes: list[dict]) -> dict[str, str] | None:
     """Where every mode's target sits on one frequency axis: a lane per
-    mode, ``{"mode", "kind", "target", "simulated", "fabricated",
+    mode, ``{"mode", "kind", "role", "target", "simulated", "fabricated",
     "band", "band_fab"}`` (Hz; any may be None). ``{"png": <base64>,
     "caption"}``, or None with no lane."""
     lanes = [lane for lane in lanes if _any_frequency(lane)]
@@ -255,8 +256,6 @@ def picture(lanes: list[dict], title: str = "") -> dict[str, str] | None:
         bbox_to_anchor=(0.5, 1.0),
         frameon=False,
     )
-    if title:
-        figure.suptitle(title, fontsize=9, y=0.995)
     figure.tight_layout()
     buffer = io.BytesIO()
     figure.savefig(buffer, format="png")
@@ -270,9 +269,6 @@ def picture(lanes: list[dict], title: str = "") -> dict[str, str] | None:
         ),
     }
 
-
-#: The editor's columns (the GUI's report pane): range in GHz.
-EDITOR_COLUMNS = ["mode", "kind", "asymmetry", "low", "high"]
 
 _HEADER = """\
 # What kind of element each mode is, and the frequencies it can take:

@@ -7,6 +7,8 @@ and one study sequence. A study's own file is ``task.yaml``::
     fail: false        # true: the task raises
     on_target: true    # false: the ``on_target`` check fails
     step: 0.0          # not used by the engine; kept for edits
+    fail_above: [A_value, 5.0]  # raises when that variable is past it
+    anticrossing: {...}  # two modes that cross, for a swept study
 
 ``settings: {seconds: 2}`` makes a study take that long (GUI demo).
 The store is ``store.json`` in the project folder; ``design_variables
@@ -310,7 +312,6 @@ class FakeBackend(SwitchableStore):
                         "units": {
                             k: ("Hz" if k.endswith("_freq") else "") for k in parameters
                         },
-                        **({"points": data["points"]} if "points" in data else {}),
                     }
                 ],
                 indent=2,
@@ -389,7 +390,12 @@ class FakeBackend(SwitchableStore):
             out.update(declare(entry["analysis"], units))
         return out
 
-    @uses_job_store
+    def analyses(self) -> list[dict]:
+        """The analyses a study can be given (``QDOBackend.analyses``)."""
+        from ..engine.analysis import available
+
+        return available(["qdesignoptimizer.sequencer.analyses"])
+
     def analyse(self, folder: Path, job) -> dict[str, Any]:
         """Run the study's analysis on its ``iterations.json``, judged
         against the parameter targets with their specs' tolerances."""

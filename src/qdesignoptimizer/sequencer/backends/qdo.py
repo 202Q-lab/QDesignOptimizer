@@ -11,7 +11,7 @@
 
 A study exists only as such a folder. It is made from the project's
 templates (see ``qdo_templates``): one MiniStudy template
-(``<design>/ministudies/<name>.yaml``, the MiniStudy alone), filled in,
+(``<design>/ministudies/<name>.yaml``, one MiniStudy), filled in,
 and every opt target of the project (``<design>/opt_targets/*.yaml``)
 whose modes are all modes of that MiniStudy -- for a ``capacitance``
 target, whose Ansys conductors belong to the components of one of its
@@ -37,9 +37,10 @@ parameter, only the first starts on, and the study check refuses two
 switched on. A target the project itself marks ``active: false`` stays
 off.
 
-**On target** is judged per target, by its ``tolerance:`` (relative, or
-``{abs: ...}``) against the last iteration; a project's ``on_target``
-hook, when it has one, judges the targets that set none.
+**On target** is judged per target against the last iteration, by its
+``tolerance:`` (relative, or ``{abs: ...}``), else the one its parameter
+has in the project's ``parameter_specs``; a project's ``on_target`` hook,
+when it has one, judges the targets without either.
 
 **Simulation only**: a study whose ``opt_targets.yaml`` switches no
 target on (``targets: []``) runs its MiniStudy and records what it
@@ -62,12 +63,14 @@ hooks and ``qdo_files`` do, when a study is generated, checked or run.
 from __future__ import annotations
 
 import difflib
+import importlib
 import importlib.util
 import inspect
 import json
 import logging
 import math
 import os
+import re
 import threading
 from dataclasses import replace
 from numbers import Real
@@ -151,9 +154,9 @@ The template's "=..." values (a capacitance study's mode_freq_GHz, for
 one) are filled in when the study starts, from the parameter targets and
 design variables it runs with; type a number to fix one."""
 
-#: A line of a generated opt_targets.yaml's header saying why a target
-#: is off or left out for this study.
-TARGET_NOTE = "not here: "
+#: A line of a generated opt_targets.yaml's header saying why a target is
+#: kept but switched off, or not in the file. (Both were "not here" once.)
+_TARGET_NOTE = re.compile(r"#\s*(?:off|not here): (.*)")
 
 _TARGETS_HEADER = """\
 OptTargets for {task}, generated {when}:
@@ -161,7 +164,8 @@ every opt target of the project whose modes are all modes of this
 study's MiniStudy. One with
 "active: false" is kept here and not used; switch it on to use it.
 Per target, optional: tolerance (relative, or {{abs: ...}}) -- how close
-the last iteration must come for the "on_target" check.
+the last iteration must come to be on target (for the "on_target" check,
+and to write back with save: true).
 Two forms:
   helper: + args:  calls that QDO helper; the formula stays QDO's
   explicit fields  prop_to is an expression of p['<param>'] and
@@ -226,8 +230,7 @@ class QDOProject(Protocol):
     #   ``template_inputs.yaml`` (which the GUI can edit) and does not just
     #   list them in its templates: ``{key: {"label": ..., "values":
     #   {...}}}`` -- ``values`` are the ``{placeholders}`` a template is
-    #   filled in with for it. Older projects' ``(label,
-    #   group, values)`` is read too; the group is not used;
+    #   filled in with for it -- or just ``{key: label}``;
     # ``sequence_dir``: where study sequence files are, if not
     #   ``<root>/study_sequences``;
     # ``study_sequences(tasks) -> [SequenceSpec]``: study sequences built in code;
@@ -237,9 +240,19 @@ class QDOProject(Protocol):
     #   every iteration, that each mode is the intended one (False when
     #   these settings switch that off). Without this hook a study's
     #   ``mode_identity`` check fails: nothing vouches for it;
-    # ``reload()``: re-import project modules (the GUI's "Reload");
+    # ``reload()``: re-import project modules (the GUI's "Reload templates");
     # ``code_modules``: extra top-level modules a study file may name;
-    # ``design()``: the built qiskit-metal design, to check names.
+    # ``code_files() -> [path]``: the chip's code, whose change reloads it
+    #   and holds a half run study sequence (else the ``.py`` files among
+    #   ``design_files()`` and the adapter's own);
+    # ``design(variables)``: the qiskit-metal design built with them (the
+    #   store's when None), to check names and draw studies;
+    # ``design_files() -> [path]``: what ``design`` is built from: a change
+    #   builds it again;
+    # ``template_values() -> {name: value}``: values every template can be
+    #   filled in with;
+    # ``ministudy_dir``, ``opt_targets_dir``: where the templates are, if
+    #   not ``<root>/ministudies`` and ``<root>/opt_targets``.
     # ``path_limit``, ``solver_files``, ``path_limit_note``: what the
     # solver writes into a study's folder and the longest path it takes
     # (Ansys: 259 characters) -- a study past it is warned about.
@@ -247,6 +260,10 @@ class QDOProject(Protocol):
     # of the wire bonds the project's solve really puts in, for
     # ``"hfss"`` or ``"q3d"`` (None: the study's own) -- for the picture
     # of a study, when the solve overrides the study's settings.
+
+
+#: The module of the analyses that ship with QDesignOptimizer.
+SHIPPED_ANALYSES = "qdesignoptimizer.sequencer.analyses"
 
 
 class QDOBackend(SwitchableStore):
@@ -267,6 +284,8 @@ class QDOBackend(SwitchableStore):
         self._templates: dict[str, Template] = {}
         self._targets: list[dict] = []
         self._template_stamp: tuple = ()
+        #: ``_inputs``' file as last read, with its stamp.
+        self._inputs_kept: tuple[tuple, dict, list[str]] | None = None
         self._design_lock = threading.RLock()
         self._discovery_problems: list[str] = []
         self.catalog_problems: list[str] = []
@@ -337,7 +356,7 @@ class QDOBackend(SwitchableStore):
         except OSError:
             return {}, []
         stamp = (str(path), stat.st_mtime_ns, stat.st_size)
-        kept = getattr(self, "_inputs_kept", None)
+        kept = self._inputs_kept
         if kept is None or kept[0] != stamp:
             found, problems = load_inputs(path)
             if getattr(self.project, "subjects", None):
@@ -352,8 +371,8 @@ class QDOBackend(SwitchableStore):
     def subjects(self, ministudy_dir: Path | None = None) -> dict[str, dict]:
         """The project's template inputs, ``{key: {label, values}}``: those of
         ``template_inputs.yaml`` and those the templates list themselves; or
-        the adapter's ``subjects`` (a mapping, a label, or ``(label, group,
-        values)`` each). ``ministudy_dir``: were the templates those there.
+        the adapter's ``subjects`` (a mapping or a label each).
+        ``ministudy_dir``: were the templates those there.
         """
         if not self._subjects_in_code():
             return self._with_listed(self._inputs()[0], ministudy_dir)
@@ -361,8 +380,6 @@ class QDOBackend(SwitchableStore):
         for key, value in self.project.subjects.items():  # type: ignore[attr-defined]
             if isinstance(value, dict):
                 item = dict(value)
-            elif isinstance(value, (tuple, list)):
-                item = dict(zip(("label", "group", "values"), value))
             else:
                 item = {"label": value}
             out[str(key)] = {
@@ -672,7 +689,7 @@ class QDOBackend(SwitchableStore):
 
     def default_settings(self, task: str) -> dict:
         spec = self.catalog().task(task)
-        # an unknown task reaches the project's hook as None, as before
+        # an unknown task reaches the project's hook as None
         return dict(self.project.default_settings(spec))  # type: ignore[arg-type]
 
     # -- generating ------------------------------------------------------
@@ -685,15 +702,6 @@ class QDOBackend(SwitchableStore):
             raise KeyError(f"no template {task!r}")
         with self.store_of(campaign):
             return self.files_of(task, template, self.project_targets())
-
-    def ministudy(self, task: str):
-        """The ``MiniStudy`` a template makes now, filled in exactly as
-        it would be when queued: for a project's own checks and scripts
-        (mesh coverage, mode pictures) that need the study object."""
-        from . import qdo_files as qf
-
-        files, _ = self.generate(task)
-        return self._load_study(yaml.safe_load(files[MINISTUDY]))
 
     def files_of(
         self, task: str, template: Template, project_targets: list[dict]
@@ -744,7 +752,7 @@ class QDOBackend(SwitchableStore):
         # and a later change of the helper never changes a queued study.
         entries = [qf.flatten(e) or e for e in entries]
         by = template.call_text()
-        when = _now()
+        when = st.now()
         return {
             MINISTUDY: dump_yaml(
                 study, _MINISTUDY_HEADER.format(task=task, when=when, by=by)
@@ -753,7 +761,7 @@ class QDOBackend(SwitchableStore):
                 {"targets": entries},
                 _TARGETS_HEADER.format(task=task, when=when)
                 + "".join(
-                    f"\n{TARGET_NOTE}{name} -- {why}"
+                    f"\n{'off' if name in taken else 'not here'}: {name} -- {why}"
                     for name, why in sorted(reasons.items())
                 ),
             ),
@@ -770,9 +778,9 @@ class QDOBackend(SwitchableStore):
         on = [str(e.get("name")) for e in entries if e.get("active", True)]
         lines = [f"targets on: {', '.join(on) if on else 'none'}"]
         lines += [
-            line.split(TARGET_NOTE, 1)[1].strip()
+            note[1].strip()
             for line in text.splitlines()
-            if TARGET_NOTE in line
+            if (note := _TARGET_NOTE.match(line))
         ]
         return lines
 
@@ -1006,9 +1014,7 @@ class QDOBackend(SwitchableStore):
                 continue
             if not isinstance(value, (int, float)) or isinstance(value, bool):
                 problems.append(f"{PARAMS}: {key} is not a number")
-        problems.extend(
-            _mode_problems(texts.get(MINISTUDY), params, store, known_params, variables)
-        )
+        problems.extend(_mode_problems(texts.get(MINISTUDY), params, known_params))
         refuse = getattr(self.project, "resolve", None)
         if refuse is not None:
             spec = self.catalog().task(job.task) or self._custom_spec(
@@ -1332,13 +1338,14 @@ class QDOBackend(SwitchableStore):
         """The conductors of a capacitance target that no capacitance study
         has; none said when the design is not known (QDO warns at solve)."""
         chained = getattr(study, "capacitance_matrix_studies", None) or []
-        nets = [
-            conductors(c.qiskit_component_names) if conductors else None
-            for c in chained
-        ]
-        if not nets or None in nets:
+        every: list = []
+        for one in chained:
+            nets = conductors(one.qiskit_component_names) if conductors else None
+            if nets is None:
+                return []
+            every += nets
+        if not chained:
             return []
-        every = [net for found in nets for net in found]
         return [
             why
             for name in getattr(target, "involved_modes", None) or []
@@ -1406,7 +1413,7 @@ class QDOBackend(SwitchableStore):
         self,
         texts: dict,
         variables: dict,
-        params: dict | None = None,
+        params: dict,
         judged: bool = False,
     ) -> list[str]:
         """What building the study shows; ``judged``: whether its targets
@@ -1418,7 +1425,7 @@ class QDOBackend(SwitchableStore):
         try:
             study = self._load_study(
                 texts[MINISTUDY],
-                {**self.project.parameter_targets(), **_plain(params or {})},
+                {**self.project.parameter_targets(), **_plain(params)},
                 {**self.store_values(), **variables},
             )
             if not hasattr(study, "qiskit_component_names"):
@@ -1459,7 +1466,7 @@ class QDOBackend(SwitchableStore):
                 )
             for target in built:
                 par = _target_parameter(target)
-                if params is not None and par and par not in params:
+                if par and par not in params:
                     problems.append(
                         f"{TARGETS} target {n}: {par!r} has no target value "
                         f"(parameter_targets.py or {PARAMS})"
@@ -1498,10 +1505,8 @@ class QDOBackend(SwitchableStore):
 
     def _judge(self):
         """The project's hook that judges the targets without a tolerance;
-        None without one (``converged`` is its name in older adapters)."""
-        return getattr(self.project, "on_target", None) or getattr(
-            self.project, "converged", None
-        )
+        None without one."""
+        return getattr(self.project, "on_target", None)
 
     def _no_tolerance(self, entry: dict, built: list) -> list[str]:
         """The parameters of an opt target that nothing says how close to
@@ -1511,7 +1516,7 @@ class QDOBackend(SwitchableStore):
         if qf.tolerance_of(entry) is not None:
             return []
         specs = self.parameter_specs()
-        chased = {_target_parameter(t) for t in built} - {None}
+        chased = {p for t in built if (p := _target_parameter(t)) is not None}
         return sorted(p for p in chased if spec_tolerance(specs, p) is None)
 
     @staticmethod
@@ -1565,7 +1570,7 @@ class QDOBackend(SwitchableStore):
             folder = Path(source.get("folder", ""))
             if not folder.is_absolute():
                 folder = Path(self.project.root) / folder
-            details = self.write_details(folder, list(updates), source.get("settings"))
+            details = self.write_details(folder, list(updates))
         except Exception:  # noqa: BLE001 -- the study and its writer
             details = {}  # are recorded regardless
         with self.store_of(source.get("campaign") or ""):
@@ -1577,9 +1582,7 @@ class QDOBackend(SwitchableStore):
                 details,
             )
 
-    def write_details(
-        self, folder: Path, names: list[str], settings: dict | None = None
-    ) -> dict:
+    def write_details(self, folder: Path, names: list[str]) -> dict:
         """What to keep with each written design variable, read from the
         study's folder as it ran.
 
@@ -1669,8 +1672,6 @@ class QDOBackend(SwitchableStore):
         with self.store_of(campaign):
             return sources_text(self.store_file)
 
-    # -- running ---------------------------------------------------------
-
     # -- studies made from scratch, and what can be added to a file ------
 
     #: What a blank study is.
@@ -1720,9 +1721,6 @@ class QDOBackend(SwitchableStore):
     def item_choices(self, name: str) -> dict[tuple, list[dict]]:
         """What can be added where in a study file:
         ``{list path: [{"value", "label"}]}``."""
-        import importlib
-        import inspect
-
         if name == MINISTUDY:
             module = importlib.import_module(self.CAPACITANCE_MODULE)
             base = getattr(module, "CapacitanceMatrixStudy", None)
@@ -1807,7 +1805,7 @@ class QDOBackend(SwitchableStore):
         chained = (data.get("args") or {}).get("capacitance_matrix_studies")
         for n, one in enumerate(chained or []):
             args = (one.get("args") if isinstance(one, dict) else None) or {}
-            names = args.get("qiskit_component_names")
+            names = args.get("qiskit_component_names") or []
             options: dict[str, dict] = {}
             for fill_in in fills if isinstance(names, list) else []:
                 filled = [fill_in(str(x)) for x in names]
@@ -1929,6 +1927,28 @@ class QDOBackend(SwitchableStore):
             out.update(an.declare(entry["analysis"], units))
         return out
 
+    def analyses(self) -> list[dict]:
+        """The analyses a study can be given, for a form
+        (``engine/analysis.py``'s ``available``): those that ship with
+        QDesignOptimizer and those in the project's ``code_modules``."""
+        from ..engine.analysis import available
+
+        return available(
+            [SHIPPED_ANALYSES, *(getattr(self.project, "code_modules", ()) or ())]
+        )
+
+    def output_tolerances(self, task: str, campaign: str = "") -> dict[str, tuple]:
+        """``{parameter: (kind, value)}`` a study of ``task`` would be judged
+        with: its opt targets' own tolerances, else the project's specs."""
+        files, _ = self.generate(task, campaign)
+        specs = self.parameter_specs()
+        out = {
+            name: found
+            for name in specs
+            if (found := spec_tolerance(specs, name)) is not None
+        }
+        return {**out, **_own_tolerances(files.get(TARGETS) or "")}
+
     @uses_job_store
     def analyse(self, folder: Path, job) -> dict[str, Any]:
         """Run the study's analysis on its records (``iterations.json``),
@@ -1946,21 +1966,7 @@ class QDOBackend(SwitchableStore):
             if (found := spec_tolerance(specs, name)) is not None
         }
         # A target entry's own tolerance wins, as when a study is judged.
-        from . import qdo_files as qf
-
-        entries = (yaml.safe_load((folder / TARGETS).read_text("utf-8")) or {}).get(
-            "targets"
-        ) or []
-        for entry in entries:
-            try:
-                own = qf.tolerance_of(entry)
-                built = qf.entry_targets({**entry, "active": True}) if own else []
-            except Exception:  # noqa: BLE001
-                continue
-            for target in built:
-                name = _target_parameter(target)
-                if name:
-                    tolerances[name] = own
+        tolerances.update(_own_tolerances((folder / TARGETS).read_text("utf-8")))
         return an.analyse_folder(
             folder,
             job.analysis,
@@ -1984,7 +1990,7 @@ class QDOBackend(SwitchableStore):
             (yaml.safe_load(path.read_text("utf-8")) or {}) if path.exists() else {}
         )
         found = [
-            (f"{PARAMS}: {k}", x[1:], None)
+            (f"{PARAMS}: {k}", x[1:])
             for k, x in params.items()
             if isinstance(x, str) and x.startswith("=")
         ]
@@ -1999,7 +2005,7 @@ class QDOBackend(SwitchableStore):
         return {
             "expressions": [
                 (where, text, parameter_unit(where.split(": ", 1)[1], specs))
-                for where, text, _ in found
+                for where, text in found
             ],
             "p_units": {k: parameter_unit(k, specs) for k in base},
             "v_units": store_units(variables),
@@ -2103,19 +2109,14 @@ class QDOBackend(SwitchableStore):
     def before_step(self, job) -> None:
         self.project.before_step()
 
-    def _load_study(self, data: dict, p: dict | None = None, v: dict | None = None):
+    @staticmethod
+    def _load_study(data: dict, p: dict, v: dict):
         """A MiniStudy from its file data, ``=`` values filled in from
-        ``p`` and ``v`` (the project's parameter targets and the store of
-        the call's campaign when not given)."""
+        ``p`` (parameter targets) and ``v`` (design variables)."""
         from . import qdo_files as qf
 
         if has_expressions(data):
-            data = evaluate(
-                data,
-                self.project.parameter_targets() if p is None else p,
-                self.store_values() if v is None else v,
-                "ministudy",
-            )
+            data = evaluate(data, p, v, "ministudy")
         return qf.load_object(data)
 
     def _study_in(self, folder: Path):
@@ -2147,6 +2148,9 @@ class QDOBackend(SwitchableStore):
         targets = qf.build_targets(entries)
         variables = json.loads((folder / VARIABLES).read_text("utf-8"))
         params = yaml.safe_load((folder / PARAMS).read_text("utf-8")) or {}
+        settings = dict(job.settings)
+        if not targets and "iterations" in self.settings_keys():
+            settings["iterations"] = 1  # nothing tunes: the next would be the same
         with qdo_record.study_log(folder):
             # qiskit-metal logs its default Ansys setup (max_passes: 10)
             # when it makes one; say what this study really solves with.
@@ -2159,7 +2163,7 @@ class QDOBackend(SwitchableStore):
             kept = self._keep_pictures(folder)
             with qdo_record.ansys_pictures(folder / qdo_record.ANSYS):
                 analysis = self.project.solve(
-                    study, targets, folder, dict(job.settings), variables, params
+                    study, targets, folder, settings, variables, params
                 )
             kept += self._keep_convergence(folder, analysis, targets, params)
             kept += self._keep_layout(folder, getattr(analysis, "design", None))
@@ -2336,8 +2340,8 @@ class QDOBackend(SwitchableStore):
 
     def report_pictures(self, folder: Path) -> list[dict]:
         """The model as Ansys drew it in the last iteration, and the
-        junctions in the final GDS. A study that ran before studies kept
-        their layout gets it now, built from its last iteration's design
+        junctions in the final GDS. A study whose layout could not be kept
+        when it ran gets it now, built from its last iteration's design
         variables."""
         folder = Path(folder)
         build = getattr(self.project, "design", None)
@@ -2460,16 +2464,13 @@ class QDOBackend(SwitchableStore):
         if build is None:
             return None
         values = self.store_values(campaign or None)
-        files: list[Any] = getattr(self.project, "design_files", lambda: [])()
         # Kept until the store or a design file changes: a report after
         # another draws the same chip.
         key = (
             campaign,
             title,
             json.dumps(values, sort_keys=True, default=str),
-            tuple(
-                (str(p), Path(p).stat().st_mtime_ns) for p in files if Path(p).exists()
-            ),
+            self._design_stamp(),
         )
         kept = self.__dict__.get("_design_picture")
         if kept is not None and kept[0] == key:
@@ -2872,6 +2873,25 @@ def parameter_unit(parameter: str, specs: dict | None) -> str | None:
     return str(spec["unit"]) if spec.get("unit") is not None else None
 
 
+def _own_tolerances(text: str) -> dict[str, tuple[str, float]]:
+    """``{parameter: (kind, value)}`` of the opt targets (a file's text)
+    that set a tolerance of their own, switched on or off."""
+    from . import qdo_files as qf
+
+    out: dict[str, tuple[str, float]] = {}
+    for entry in (yaml.safe_load(text) or {}).get("targets") or []:
+        try:
+            own = qf.tolerance_of(entry)
+            built = qf.entry_targets({**entry, "active": True}) if own else []
+        except Exception:  # noqa: BLE001
+            continue
+        for target in built:
+            name = _target_parameter(target)
+            if name and own:
+                out[name] = own
+    return out
+
+
 def spec_tolerance(specs: dict | None, parameter: str):
     """A parameter's tolerance from the specs, as ``(kind, value)``, or
     None."""
@@ -3021,12 +3041,6 @@ def _passes(study) -> int | None:
     return max(passes) if passes else getattr(study, "nbr_passes", None)
 
 
-def _now() -> str:
-    from ..engine.state import now
-
-    return now()
-
-
 def _deviation_line(
     off: dict[str, tuple[float, bool]], absolute: set | None = None
 ) -> str:
@@ -3162,7 +3176,6 @@ def _write_iterations(folder: Path, results: list, entries) -> None:
     target entries name), its capacitance matrices -- for analyses and
     ``reanalyse``. Never fails the study."""
     from ..engine.analysis import ITERATIONS_FILE
-    from ..engine.state import finite as st_finite
 
     records = []
     for n, item in enumerate(results or [], 1):
@@ -3194,7 +3207,7 @@ def _write_iterations(folder: Path, results: list, entries) -> None:
     try:
         (Path(folder) / ITERATIONS_FILE).write_text(
             json.dumps(
-                st_finite(json.loads(json.dumps(records, default=_jsonable))),
+                st.finite(json.loads(json.dumps(records, default=_jsonable))),
                 indent=2,
             ),
             encoding="utf-8",
@@ -3289,8 +3302,6 @@ def _targets_of(data) -> list | None:
 def _returns_one_target(fn) -> bool:
     """Whether a helper is annotated to return one OptTarget (not a list
     of them: one Add makes one target)."""
-    import inspect
-
     annotation = inspect.signature(fn).return_annotation
     text = (
         annotation
@@ -3326,7 +3337,7 @@ def study_local_param(name: str, ministudy) -> bool:
     return name[: -len("_freq")] in {str(m) for m in modes}
 
 
-def _mode_problems(ministudy, params, store, known_params, variables):
+def _mode_problems(ministudy, params, known_params):
     """Modes a study names that no parameter target names.
 
     The project's modes are read exactly off its parameter targets, as
@@ -3337,10 +3348,8 @@ def _mode_problems(ministudy, params, store, known_params, variables):
     almost always a typo or a name cut short (``resonator_ATS`` for
     ``resonator_ATS1``), which nothing else would catch before the solve.
     Checked for the MiniStudy's ``modes`` and every chained study's
-    ``mode``. (``store`` and ``variables`` are not used: a design
-    variable's name does not say where its mode ends.)
+    ``mode``.
     """
-    del store, variables
     if not isinstance(ministudy, dict):
         return []
     args = ministudy.get("args") or {}
@@ -3400,8 +3409,9 @@ def mode_options(targets: dict) -> list[dict]:
 
     def freq(mode: str):
         value = targets.get(f"{mode}_freq")
-        number = isinstance(value, (int, float)) and not isinstance(value, bool)
-        return float(value) if number else None
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return float(value)
+        return None
 
     def order(mode: str):
         f = freq(mode)

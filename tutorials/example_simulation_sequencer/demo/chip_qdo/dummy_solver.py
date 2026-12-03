@@ -69,7 +69,7 @@ def _param(target) -> str:
     return f"{target.involved_modes[0]}_{target.target_param_type}"
 
 
-def _bounds(target, unit: str):
+def _bounds(target):
     lo, hi = 0.0, math.inf
     for key, value in (target.design_var_constraint or {}).items():
         number, _ = _number(value)
@@ -123,7 +123,7 @@ def solve(study, targets, folder, settings, variables, params):
         for target in targets:
             wanted = params[_param(target)]
             moved = _step(target, values, measured, wanted)
-            lo, hi = _bounds(target, units[target.design_var])
+            lo, hi = _bounds(target)
             values[target.design_var] = min(max(moved, lo), hi)
         results.append(
             {
@@ -155,6 +155,4 @@ def solve(study, targets, folder, settings, variables, params):
     return SimpleNamespace(
         optimization_results=results,
         save_path=str(save_path),
-        targets=list(targets),
-        params=dict(params),
     )

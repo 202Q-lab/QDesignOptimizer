@@ -37,7 +37,6 @@ from __future__ import annotations
 from typing import Any
 
 SHORT, OPEN, PORT = "short", "open", "port"
-STATES = (SHORT, OPEN, PORT)
 DEFAULT_OHM = 50
 
 _CHAINED = "capacitance_matrix_studies"
@@ -224,12 +223,7 @@ def markers(design, components: list[str], states: dict[str, list]) -> list[dict
     each, where it is, and how it ends (``joined`` when it meets
     another included component)."""
     included = set(components)
-    joined = {
-        (c["name"], p["name"]): p["joined"]
-        for c in inventory(design)
-        if c["name"] in included
-        for p in c["pins"]
-    }
+    partners = _partners(design)
     out = []
     for name in components:
         if name not in design.components:
@@ -239,7 +233,7 @@ def markers(design, components: list[str], states: dict[str, list]) -> list[dict
             middle = (info or {}).get("middle") if isinstance(info, dict) else None
             if middle is None:
                 continue
-            partner = joined.get((name, str(pin)), "")
+            inside = included.intersection(partners.get((name, str(pin)), []))
             state = (states.get(pin_key(name, pin)) or [SHORT])[0]
             out.append(
                 {
@@ -247,7 +241,7 @@ def markers(design, components: list[str], states: dict[str, list]) -> list[dict
                     "pin": str(pin),
                     "x": float(middle[0]),
                     "y": float(middle[1]),
-                    "state": "joined" if partner in included else state,
+                    "state": "joined" if inside else state,
                 }
             )
     return out

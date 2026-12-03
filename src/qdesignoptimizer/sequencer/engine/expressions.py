@@ -58,7 +58,7 @@ _BIN = {
     ast.Pow: _power,
     ast.Mod: operator.mod,
 }
-_UNARY = {ast.USub: operator.neg, ast.UAdd: operator.pos}
+_UNARY: dict[type, Callable] = {ast.USub: operator.neg, ast.UAdd: operator.pos}
 FUNCTIONS: dict[str, Callable] = {
     "abs": abs,
     "sqrt": math.sqrt,
@@ -307,7 +307,7 @@ class Expression:
             return 1.0, u.parse_unit(node.id)
         if isinstance(node, ast.Subscript):
             key = _subscript_key(node)
-            which = node.value.id
+            which = getattr(node.value, "id", "")
             try:
                 raw = ctx[which][key]
             except KeyError as exc:
@@ -413,8 +413,6 @@ class Expression:
 
 def _subscript_key(node: ast.Subscript):
     key = node.slice
-    if isinstance(key, ast.Index):  # pragma: no cover -- Python < 3.9
-        key = getattr(key, "value")  # ast.Index wraps the key
     return key.value if isinstance(key, ast.Constant) else None
 
 

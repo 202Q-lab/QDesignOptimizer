@@ -82,13 +82,6 @@ def _fit(**args):
     return {"function": "my_fits:fit", "args": args}
 
 
-def _value(project, job_id, value):
-    path = project.queue.folder(job_id) / "task.yaml"
-    data = yaml.safe_load(path.read_text("utf-8"))
-    data["value"] = value
-    path.write_text(yaml.safe_dump(data), "utf-8")
-
-
 def _done(project):
     (folder,) = project.queue.completed()
     return folder, json.loads((folder / "result.json").read_text("utf-8"))
@@ -406,12 +399,3 @@ def test_declarations_are_worked_out_again_when_a_study_starts(project):
     assert rec["values"]["n"]["value"] == 1
     kept = yaml.safe_load((folder / "job.yaml").read_text("utf-8"))
     assert "n" in kept["declared_outputs"] and "g" not in kept["declared_outputs"]
-
-
-def test_an_exact_requeue_leaves_out_what_the_run_read(project):
-    project.add(_task(project), analysis=_fit())
-    Runner(project).run()
-    folder, _ = _done(project)
-    (folder / "resolved" / "r.json").write_text("{}", "utf-8")
-    again = project.queue.requeue(folder, project.words, exact=True)
-    assert not (project.queue.folder(again) / "r.json").exists()

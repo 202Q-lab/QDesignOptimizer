@@ -2,14 +2,15 @@
 
 A design project holds::
 
-    <design>/ministudies/<name>.yaml     one MiniStudy, and nothing else
+    <design>/ministudies/<name>.yaml     one MiniStudy
     <design>/opt_targets/*.yaml          the project's opt targets
     (or one file, <design>/opt_targets.yaml)
     <design>/template_inputs.yaml        what the inputs are, in words
                                          (optional)
 
-**A ministudy template is the MiniStudy alone**, exactly as a queued
-``ministudy.yaml`` holds it (``class``, ``args``, ``extra``)::
+**A ministudy template is one MiniStudy**, as a queued
+``ministudy.yaml`` holds it (``class``, ``args``, ``extra``), with the
+values of its ``inputs:`` and, if any, its own ``opt_targets:``::
 
     class: qdesignoptimizer.design_analysis_types:MiniStudy
     args:
@@ -130,11 +131,11 @@ INPUTS = "inputs"
 LOCAL = "opt_targets"
 
 _MINISTUDY_HEADER = """\
-MiniStudy template: the MiniStudy alone. Queueing it fills in
+MiniStudy template. Queueing it fills in
   {name}  in any string -- the template's input; list the values it takes:
           inputs: {<name>: [1, 2]}  makes one study for each
   "=..."  an expression of p['<parameter target>'] and
-          v['<design variable>'], as they stand when queued
+          v['<design variable>'], worked out when the study starts
 and gives the study every opt target (../opt_targets/) whose modes are
 all modes of this MiniStudy; an  opt_targets:  list here is for its
 studies alone, used in place of the project's of the same name."""
@@ -408,8 +409,9 @@ def listed_inputs(
         except TemplateError:
             continue  # ``discover_templates`` says it
         if len(needed) == 1:
-            for value in inputs.get(*needed, ()):
-                listed.setdefault(str(value), *needed)
+            (name,) = needed
+            for value in inputs.get(name, ()):
+                listed.setdefault(str(value), name)
     found: dict[str, dict] = {}
     # The names first: a number may be one of theirs.
     for value, blank in sorted(listed.items(), key=lambda item: item[0].isdigit()):

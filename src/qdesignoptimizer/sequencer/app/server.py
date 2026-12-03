@@ -12,7 +12,7 @@ with no project named, the last ones open again; one named is added.
 
 ``build_app()`` builds the app (layout + callbacks) without starting a
 server, so it can be imported and smoke-tested. Port 8051 by default,
-so it does not collide with setup-analyzer's 8050.
+so it does not collide with another Dash app's (8050).
 """
 
 from __future__ import annotations
@@ -26,8 +26,8 @@ import flask
 from dash import Dash
 
 from ..engine.project import Project
-from ..engine.workspace import Workspace, user_home
-from . import layout, theme
+from ..engine.workspace import user_home
+from . import layout, study_fields, theme
 from .callbacks import (
     register_callbacks,
     register_editor_callbacks,
@@ -63,7 +63,6 @@ _INDEX = (
 def build_app(
     ref: str | list = "",
     project: Project | None = None,
-    workspace: Workspace | None = None,
     remember: Path | None = None,
 ) -> Dash:
     """Build the queue GUI for one project or several.
@@ -71,13 +70,12 @@ def build_app(
     Args:
         ref: A project's ``sequencer.py`` or folder, or a list of them.
         project: Injected project (tests); else opened from ``ref``.
-        workspace: Injected workspace (tests).
         remember: The file the connected project folders are kept in.
 
     Returns:
         The Dash app, not started.
     """
-    bridge = Bridge(ref, project=project, workspace=workspace, remember=remember)
+    bridge = Bridge(ref, project=project, remember=remember)
     app = Dash(
         __name__,
         title="QDesignOptimizer orchestrator",
@@ -92,6 +90,7 @@ def build_app(
     register_preview_callbacks(app, bridge)
     register_pins_callbacks(app, bridge)
     register_editor_callbacks(app, bridge)
+    study_fields.register(app)
     app.qdo_bridge = bridge  # type: ignore[attr-defined]
 
     @app.server.route(f"{REPORT_URL}/<token>/<path:name>")

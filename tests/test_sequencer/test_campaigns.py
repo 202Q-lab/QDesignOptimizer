@@ -52,11 +52,8 @@ def test_a_sub_campaign_needs_its_parent_and_can_share_its_store(project):
     project.new_campaign("tuneup_chip/q1_readout", own_store=False)
     with pytest.raises(QueueError, match="exists already"):
         project.new_campaign("tuneup_chip")
-    keys = [(c.key, c.own_store, c.parent) for c in project.campaigns()]
-    assert keys == [
-        ("tuneup_chip", True, ""),
-        ("tuneup_chip/q1_readout", False, "tuneup_chip"),
-    ]
+    keys = [(c.key, c.own_store) for c in project.campaigns()]
+    assert keys == [("tuneup_chip", True), ("tuneup_chip/q1_readout", False)]
     # No store of its own: the parent's.
     assert project.campaign_store("tuneup_chip/q1_readout") == project.campaign_store(
         "tuneup_chip"
@@ -125,7 +122,7 @@ def test_a_sequence_queues_its_studies_in_its_campaign(project):
     assert [project.job(i).campaign for i in ids] == ["mesh_sensitivity"] * 2
 
 
-def test_a_sequence_file_names_its_campaign(project, tmp_path):
+def test_a_sequence_file_names_its_campaign(tmp_path):
     from qdesignoptimizer.sequencer.engine.sequence import load_sequence
 
     path = tmp_path / "tune.yaml"
@@ -196,17 +193,19 @@ def test_the_gui_lists_campaigns_and_tags_their_studies(project):
     assert "made campaign tuneup_chip" in bridge.new_campaign("tuneup_chip", "Q?")
     bridge.new_campaign("tuneup_chip/q1", own_store=False)
     snap = bridge.snapshot()
-    assert [
-        (c["key"], c["depth"], c["own_store"], c["store"]) for c in snap["campaigns"]
-    ] == [
-        ("tuneup_chip", 0, True, "campaigns/tuneup_chip/store.json"),
-        ("tuneup_chip/q1", 1, False, "campaigns/tuneup_chip/store.json"),
+    assert [(c["key"], c["depth"]) for c in snap["campaigns"]] == [
+        ("tuneup_chip", 0),
+        ("tuneup_chip/q1", 1),
     ]
+    for key, own in (("tuneup_chip", True), ("tuneup_chip/q1", False)):
+        view = bridge.campaign_view(key)
+        assert view["own_store"] is own
+        assert view["store"] == "campaigns/tuneup_chip/store.json"
     assert [o["value"] for o in layout.campaign_options(snap)] == [
         "tuneup_chip",
         "tuneup_chip/q1",
     ]
-    assert "tuneup_chip" in str(layout.browser(snap, None))
+    assert "tuneup_chip" in str(layout.browser_parts(snap, None, ""))
 
     bridge.add("task", "A.calibrate", "tuneup_chip/q1")
     (row,) = bridge.snapshot()["rows"]
@@ -259,7 +258,7 @@ def test_the_gui_promotes_a_campaign(project):
 
 
 def test_promote_carries_up_only_what_the_campaign_changed(project):
-    """Review 2026-11-15: a campaign's copy of a value the parent changed
+    """A campaign's copy of a value the parent changed
     since must not overwrite the parent's newer value."""
     project.new_campaign("tuneup_chip")
     path = project.campaign_store("tuneup_chip")
@@ -278,7 +277,7 @@ def test_promote_carries_up_only_what_the_campaign_changed(project):
 
 
 def test_a_failed_promote_is_promoted_again(project, monkeypatch):
-    """Review round 4: the baseline moves only once the parent holds the
+    """The baseline moves only once the parent holds the
     values, so a commit that fails is not forgotten."""
     project.new_campaign("tuneup_chip")
     path = project.campaign_store("tuneup_chip")

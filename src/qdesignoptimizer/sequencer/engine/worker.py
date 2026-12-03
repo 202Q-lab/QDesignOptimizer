@@ -36,8 +36,9 @@ _RUNNER_LOG = "_qdo_sequencer_runner_log"
 #: with something long (a deep check builds the design), the last answer
 #: for the same arguments is returned instead of waiting.
 _POLLED = {"catalog_with_problems", "check_folder"}
-#: Plain attributes sent across once, when the worker starts (a backend
-#: without one sends None). Everything else is a method, called remotely.
+#: Plain attributes that read as None where a backend has none. Its other
+#: plain ones are sent too, all once, when the worker starts; its methods
+#: are called remotely.
 _STATIC = (
     "name",
     "words",
@@ -301,7 +302,7 @@ def _unpack(values: dict) -> dict:
     out = {}
     for name, blob in values.items():
         try:
-            out[name] = pickle.loads(blob) if isinstance(blob, bytes) else blob
+            out[name] = pickle.loads(blob)
         except Exception as exc:  # noqa: BLE001
             log.warning("the worker's %s cannot be read here (%s); left out", name, exc)
     return out

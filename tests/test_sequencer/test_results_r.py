@@ -49,7 +49,7 @@ def _task(project):
     return project.backend.catalog().tasks[0].key
 
 
-def _sequence(project, goal=GOAL, sweep_args=None, q3d_store=None):
+def _sequence(project, goal=GOAL, sweep_args=None):
     task = _task(project)
     return parse_sequence(
         {

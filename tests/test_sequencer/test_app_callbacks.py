@@ -92,8 +92,10 @@ def test_a_simulation_only_study_is_marked_in_the_queue_and_after(bridge):
 def test_the_add_callback_passes_why_and_simulation_only(bridge):
     app = build_app(project=bridge.project)
     add = _callback(app, "_add")
-    rev, msg, why, simonly = add(1, "task:A.calibrate", "", " check it ", ["on"], 0)
-    assert msg["ok"] and rev == 1 and why == "" and simonly == []
+    rev, msg, why, simonly, needs = add(
+        1, "task:A.calibrate", "", " check it ", ["on"], [], 0
+    )
+    assert msg["ok"] and rev == 1 and why == "" and simonly == [] and needs == []
     (job_id,) = bridge.project.queue.ids()
     job = bridge.project.job(job_id)
     assert job.why == "check it" and job.simulation_only
@@ -112,17 +114,19 @@ def test_stop_now_needs_a_running_runner(bridge):
 
 def test_the_campaign_set_callback_writes_the_store(bridge):
     app = build_app(project=bridge.project)
-    campaign_set = _callback(app, "_campaign_set")
+    set_value = _callback(app, "_set_value")
+    shown = {"kind": "values", "key": ""}
     name = sorted(bridge.project.store_values())[0]
     old = bridge.project.store_values()[name]
     token = _triggered('{"index":"::","type":"cset"}.n_clicks')
     try:
-        rev, msg = campaign_set([1], [name], [str(old)], [""], 0)
+        rev, msg, _ = set_value([1], [name], [str(old)], [""], 0, shown)
         assert msg["ok"] is False and rev is no_update  # no why: refused
-        rev, msg = campaign_set([1], [name], [str(old)], ["same again"], 0)
+        rev, msg, again = set_value([1], [name], [str(old)], ["same again"], 0, shown)
     finally:
         context_value.reset(token)
     assert msg["ok"] and rev == 1, msg
+    assert again != shown and again["kind"] == "values"  # its view drawn again
 
 
 # -- loops ---------------------------------------------------------------------
@@ -189,7 +193,7 @@ def test_the_loop_buttons_and_edit_go_through_the_bridge(loop_bridge):
         '{"action":"apply-step","index":"L01","type":"loopact"}.n_clicks'
     )
     try:
-        rev, msg, again = loop_act([1], 0, {"kind": "loop", "key": "L01"})
+        _, msg, again = loop_act([1], 0, {"kind": "loop", "key": "L01"})
     finally:
         context_value.reset(token)
     assert msg["ok"], msg
@@ -197,9 +201,9 @@ def test_the_loop_buttons_and_edit_go_through_the_bridge(loop_bridge):
     loop_save = _callback(app, "_loop_save")
     token = _triggered('{"index":"L01","type":"loopsave"}.n_clicks')
     try:
-        rev, msg = loop_save([1], "max_rounds: 4\n", 0)
+        _, msg = loop_save([1], "max_rounds: 4\n", 0)
         assert msg["ok"], msg
-        rev, msg = loop_save([1], "max_rounds: [\n", 0)
+        _, msg = loop_save([1], "max_rounds: [\n", 0)
         assert not msg["ok"] and "YAML" in msg["text"]
     finally:
         context_value.reset(token)
@@ -272,7 +276,7 @@ def test_a_loop_study_is_edited_for_the_next_rounds_in_the_gui(loop_bridge):
     save = _callback(app, "_loop_entry_save")
     token = _triggered('{"index":"L01::sweep","type":"lesave"}.n_clicks')
     try:
-        rev, msg, back = save(
+        _, msg, back = save(
             [1],
             [entry["settings"], entry["analysis"]],
             [

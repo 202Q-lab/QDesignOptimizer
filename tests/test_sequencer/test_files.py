@@ -99,7 +99,7 @@ def test_an_object_that_drops_its_argument_is_refused():
 
 
 def test_a_study_file_cannot_name_any_function(monkeypatch):
-    """Review 2026-11-10: a file's class:/ref:/helper: is imported and
+    """A file's class:/ref:/helper: is imported and
     called on every check, so it may only name allowed packages."""
     monkeypatch.setattr(qf, "ALLOWED_MODULES", {"qdesignoptimizer"})
     with pytest.raises(qf.CodecError, match="may not name"):
@@ -135,7 +135,7 @@ def test_a_set_is_written_sorted_and_read_back_as_a_list():
     ],
 )
 def test_the_allowlist_cannot_be_walked_out_of(ref):
-    """Review round 3: attribute chains walked from an allowed module
+    """Attribute chains walked from an allowed module
     into os / numpy."""
     pytest.importorskip("qdesignoptimizer")
     monkeypatch_free = {

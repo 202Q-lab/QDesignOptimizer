@@ -11,8 +11,8 @@ Lists are stepped together (point i takes entry i of every list). An
 entry may be an ``=`` expression with units (``expressions.py``), or a
 whole list one ``"=linspace(a, b, n)"`` with ``n`` a literal integer.
 The points are fixed when the study starts and each value is converted
-to the unit of its variable in the store; a bare number takes that
-unit. The runner solves one point after another (``runner.py``), each in
+to the unit of its variable in the store; a bare number for a
+variable with a unit is refused. The runner solves one point after another (``runner.py``), each in
 ``point_NN/`` of the study's folder, and keeps every point's record in
 ``points.json`` -- the records an analysis of the sweep reads.
 """
@@ -116,7 +116,7 @@ def problems(sweep: Any) -> list[str]:
 
 def count(sweep: dict) -> int:
     """How many points (the setting must check out)."""
-    var, entry = next(iter(sweep.items()))
+    entry = next(iter(sweep.values()))
     items, space = _items(entry)
     return space[2] if space else len(items)
 
@@ -210,8 +210,7 @@ def make_point(
     """``point_NN/`` of a started study: its files **as queued**
     (``inputs/``), so the point's own ``=`` values are filled in with the
     point's values when it is resolved, and its values file: the study's
-    values as resolved, with the point's on top. What a backend's
-    ``point_inputs`` does unless it has its own."""
+    values as resolved, with the point's on top."""
     if not values_file:
         raise ValueError("the backend names no file of a study's own values")
     study = Path(study)
@@ -235,14 +234,14 @@ def make_point(
         import yaml
 
         ran = yaml.safe_load((study / params_file).read_text("utf-8")) or {}
-        queued_path = source / params_file
-        queued = (
-            yaml.safe_load(queued_path.read_text("utf-8")) or {}
-            if queued_path.is_file()
+        as_queued = source / params_file
+        given = (
+            yaml.safe_load(as_queued.read_text("utf-8")) or {}
+            if as_queued.is_file()
             else {}
         )
         own = {
-            k: v for k, v in queued.items() if isinstance(v, str) and v.startswith("=")
+            k: v for k, v in given.items() if isinstance(v, str) and v.startswith("=")
         }
         (folder / params_file).write_text(
             yaml.safe_dump({**ran, **own}, sort_keys=False), encoding="utf-8"

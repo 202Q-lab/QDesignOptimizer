@@ -2,8 +2,7 @@
 //
 // Plain HTML5 drag and drop, no library: Dash serves every file in
 // app/assets/ on its own. Rows carry draggable="true" and data-step
-// (layout.queue_table); a recipe's task rows carry data-parent, so a
-// drop on them lands on the recipe.
+// (layout.queue_table).
 //
 // On drop this sends the new order of the written steps to the server
 // through the "drag-order" store; callbacks.py writes it with
@@ -24,13 +23,7 @@
   function rowOf(el) {
     var tr = el && el.closest ? el.closest("#queue-table tr") : null;
     if (!tr) { return null; }
-    if (tr.dataset.step) { return tr; }
-    if (tr.dataset.parent) {
-      return document.querySelector(
-        '#queue-table tr[data-step="' + CSS.escape(tr.dataset.parent) + '"]'
-      );
-    }
-    return null;
+    return tr.dataset.step ? tr : null;
   }
 
   function clearMark() {
@@ -74,8 +67,7 @@
     if (!tr) { return; }
     ev.preventDefault();
     var target = tr.dataset.step;
-    var after = below(tr, ev) || !!(ev.target.closest &&
-      ev.target.closest("tr[data-parent]"));
+    var after = below(tr, ev);
     var order = Array.prototype.map.call(
       document.querySelectorAll("#queue-table tr[data-step]"),
       function (row) { return row.dataset.step; }

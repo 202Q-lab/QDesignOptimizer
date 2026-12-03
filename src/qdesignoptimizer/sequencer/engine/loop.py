@@ -52,6 +52,7 @@ from typing import Any
 
 from . import state as st
 from .backend import SequenceEntry, SequenceSpec
+from .job import parse_completed
 
 log = logging.getLogger("qdesignoptimizer.sequencer.loop")
 
@@ -60,13 +61,12 @@ LOOP_FILE = "loop.json"
 
 RUNNING = "running"
 APPLYING = "applying step"
-WAITING = "waiting"
-CONVERGED = "converged"
+CONVERGED = "converged"  # in the file; people read "on target" (``shown``)
 UNRESOLVED = "unresolved"
 MAX_ROUNDS = "max rounds reached"
 STOPPED = "stopped"
 FAILED = "failed"
-#: Statuses that drive studies (one such loop per project at a time).
+#: Statuses of a loop in the queue, whose studies run.
 ACTIVE = (RUNNING, APPLYING)
 ENDED = (CONVERGED, UNRESOLVED, MAX_ROUNDS, STOPPED, FAILED)
 
@@ -107,7 +107,8 @@ def is_loop_id(text: str) -> bool:
 # -- the spec -------------------------------------------------------------
 
 
-def _entry_raw(entry: SequenceEntry, needs: list[str]) -> dict[str, Any]:
+def entry_raw(entry: SequenceEntry, needs: list[str]) -> dict[str, Any]:
+    """A sequence's study as its file's mapping, ``needs`` as given."""
     out: dict[str, Any] = {"name": entry.name, "task": entry.task}
     if entry.settings:
         out["settings"] = dict(entry.settings)
@@ -126,6 +127,16 @@ def _entry_raw(entry: SequenceEntry, needs: list[str]) -> dict[str, Any]:
     if entry.parameter_targets:
         out["parameter_targets"] = dict(entry.parameter_targets)
     return out
+
+
+def repeat_raw(loop: dict) -> dict[str, Any]:
+    """A parsed loop (``parse_repeat``'s) as its file's ``repeat:`` block."""
+    return {
+        "studies": [dict(e) for e in loop["entries"]],
+        **{
+            k: loop[k] for k in sorted(_REPEAT - {"studies"}) if loop.get(k) is not None
+        },
+    }
 
 
 def _set_problems(where: str, block: Any, need_range: bool) -> list[str]:
@@ -239,7 +250,7 @@ def parse_repeat(
     for entry in entries:
         if entry.name in first:
             continue
-        read = _reads(_entry_raw(entry, []))
+        read = _reads(entry_raw(entry, []))
         early = sorted(
             n for n in read if n in names and names.index(n) >= names.index(entry.name)
         )
@@ -249,7 +260,7 @@ def parse_repeat(
                 f"run: give it round-1 keys under first: {entry.name}"
             )
     loop = {
-        "entries": [_entry_raw(e, entry_needs.get(e.name, [])) for e in entries],
+        "entries": [entry_raw(e, entry_needs.get(e.name, [])) for e in entries],
         "until": until,
         "set": _normal_set(repeat.get("set")),
         "max_rounds": rounds,
@@ -325,18 +336,18 @@ def start(
     workspace=None,
     needs: list[str] | None = None,
 ) -> str:
-    """Start a loop from a study sequence with ``repeat:``. ``needs``:
-    studies (or loops) queued before it that every study of it waits for. Returns its id;
-    its first study is queued at once (or it waits for the loop that
-    runs in the project).
+    """Start a loop from a study sequence with ``repeat:``: its first
+    study goes to the end of the queue. ``needs``: studies (or loops)
+    queued before it that every study of it waits for. Returns its id.
 
     Raises:
-        LoopError: For a loop whose ``until`` output has no tolerance.
+        LoopError: For a sequence that is no loop, or a loop that could
+            not run (``check``'s problems).
     """
     if not spec.loop:
         raise LoopError(f"{spec.key} is not a loop (no repeat:)")
     loop = json.loads(json.dumps(spec.loop))
-    problems = _start_problems(project, loop, campaign)
+    problems, _ = check(project, loop, campaign)
     if problems:
         raise LoopError("; ".join(problems))
     with st.order_guard():
@@ -362,7 +373,6 @@ def start(
             "pending": None,
             "untaken": False,
             "flags": {},
-            "then": "",
             "needs": [x for x in needs or [] if x],
         }
         save(project, state)
@@ -370,16 +380,36 @@ def start(
     return loop_id
 
 
-def _start_problems(project, loop: dict, campaign: str = "") -> list[str]:
-    """What stops a loop from running (``check``'s problems)."""
-    return check(project, loop, campaign)[0]
+def tolerances_of(project, task: str, campaign: str = "") -> dict[str, Any]:
+    """``{output: tolerance}`` a study of ``task`` is judged with, as a
+    project writes them (``0.05``, ``{abs: ...}``): its own opt targets'
+    win over the project's specs, where the backend can say
+    (``output_tolerances``)."""
+    hook = getattr(project.backend, "parameter_specs", None)
+    specs = dict(hook() or {}) if hook else {}
+    out = {
+        name: spec["tolerance"]
+        for name, spec in specs.items()
+        if (spec or {}).get("tolerance") is not None
+    }
+    own = getattr(project.backend, "output_tolerances", None)
+    if own is not None and task:
+        try:
+            for name, (kind, value) in dict(own(task, campaign) or {}).items():
+                out[name] = value if kind == "rel" else {kind: value}
+        except Exception:  # noqa: BLE001 -- the study's own check says why
+            pass
+    return out
 
 
-def tolerance_of(project, output: str):
-    """The tolerance of ``output``'s parameter target, None for none."""
-    specs = getattr(project.backend, "parameter_specs", None)
-    specs = dict(specs() or {}) if specs else {}
-    return (specs.get(output) or {}).get("tolerance")
+def tolerance_text(tolerance) -> str:
+    """``5%``, or ``0.2 (absolute)``."""
+    if isinstance(tolerance, dict) and len(tolerance) == 1:
+        kind, value = next(iter(tolerance.items()))
+        return f"{value:g} (absolute)" if kind == "abs" else f"{value * 100:g}%"
+    if isinstance(tolerance, (int, float)):
+        return f"{tolerance * 100:g}%"
+    return str(tolerance)
 
 
 def declared(project, loop: dict, campaign: str = "") -> dict[str, dict[str, str]]:
@@ -415,11 +445,22 @@ def check(project, loop: dict, campaign: str = "") -> tuple[list[str], list[str]
     notes: list[str] = []
     until = loop.get("until") or {}
     output = until.get("output", "")
-    if tolerance_of(project, output) is None:
+    judged_after = next(
+        (
+            e["task"]
+            for e in loop.get("entries") or []
+            if e.get("name") == until.get("after")
+        ),
+        "",
+    )
+    tolerance = tolerances_of(project, judged_after, campaign).get(output)
+    if tolerance is None:
         problems.append(
             f"until's output {output!r} has no tolerance: give it one in the "
-            "project's parameter specs (PARAM_SPECS)"
+            "project's parameter specs (PARAM_SPECS) or its opt target"
         )
+    else:
+        notes.append(f"stops when {output} is within {tolerance_text(tolerance)}")
     # Each study as it would be queued: a setting its backend does not
     # take would stop the runner at that study, rounds later.
     allowed = set(project.backend.settings_keys()) | {"sweep", "timeout_hours"}
@@ -497,40 +538,24 @@ def check(project, loop: dict, campaign: str = "") -> tuple[list[str], list[str]
 def advance(project, workspace=None) -> bool:
     """Move every running loop of ``project`` on as far as it can go
     without a solve: queue its next study, judge a finished one, take a
-    step. Starts a waiting loop when none runs. Returns whether anything
-    changed (a study queued, a status changed)."""
+    step. Returns whether anything changed (a study queued, a status
+    changed)."""
     changed = False
     with st.order_guard():
-        # Twice at most: a loop that ends here lets a waiting one start.
-        for _ in range(2):
-            loops = all_loops(project)
-            active = [x for x in loops if x.get("status") in ACTIVE]
-            waiting = [x for x in loops if x.get("status") == WAITING]
-            if waiting:  # left by an older version: loops queue, not wait
-                state = waiting[0]
-                then = state.get("then") or ""
-                state["then"] = ""
-                if then:
-                    _begin(project, state, then)  # a button pressed meanwhile
-                else:
-                    state["status"], state["message"] = RUNNING, ""
-                save(project, state)
-                active.append(state)
+        for state in all_loops(project):
+            if state.get("status") not in ACTIVE:
+                continue
+            for _ in range(50):  # one transition a pass, until settled
+                before = json.dumps(state, sort_keys=True)
+                try:
+                    _drive(project, state, workspace)
+                except Exception as exc:  # noqa: BLE001 -- the loop says why
+                    log.exception("loop %s", state["id"])
+                    _end(state, FAILED, f"{type(exc).__name__}: {exc}")
+                if json.dumps(state, sort_keys=True) == before:
+                    break
                 changed = True
-            for state in active:
-                for _ in range(50):  # one transition a pass, until settled
-                    before = json.dumps(state, sort_keys=True)
-                    try:
-                        _drive(project, state, workspace)
-                    except Exception as exc:  # noqa: BLE001 -- the loop says why
-                        log.exception("loop %s", state["id"])
-                        _end(state, FAILED, f"{type(exc).__name__}: {exc}")
-                    if json.dumps(state, sort_keys=True) == before:
-                        break
-                    changed = True
-                    save(project, state)
-            if any(x.get("status") in ACTIVE for x in active):
-                break
+                save(project, state)
     return changed
 
 
@@ -551,11 +576,12 @@ def _until_index(state: dict) -> int:
 
 
 def _drive(project, state: dict, workspace) -> None:
-    """One transition of a running loop (see 6.3 of the plan)."""
+    """One transition of a running loop: queue its next study, or go on
+    from the one that has run; nothing while that one is still to run."""
+    if state["status"] not in ACTIVE:
+        return  # e.g. its write has just failed: Resume tries it again
     if state.get("pending"):
         _commit_pending(project, state)
-        return
-    if state["status"] not in ACTIVE:
         return
     if not state.get("current"):
         _queue_entry(project, state, workspace)
@@ -582,14 +608,22 @@ def _drive(project, state: dict, workspace) -> None:
         return
     if status in (st.RUNNING, st.COMMITTING):
         return
-    if status == st.STUDY_STOPPED or record.get("interrupted"):
-        # A crash or a stop, not a failure of the study: run it again.
+    timed_out = record.get("outcome") == st.TIMED_OUT
+    if status == st.STUDY_STOPPED or (record.get("interrupted") and not timed_out):
+        # A crash or a stop, not a failure of the study: run it again. One
+        # past its time limit has failed: run again by itself it could be
+        # cut off for ever. Resume solves it again, a sweep's solved points
+        # kept (``runs_cut_off``).
         project.queue.requeue(run, project.words, position=0)
         _place(project, workspace, project.queue.ids()[0], True)
         state["message"] = f"{current} was cut off: requeued"
         return
     retry = record.get("retry_with")
-    if retry and state["attempt"] <= int(state["spec"].get("analysis_retries", 1)):
+    if (
+        retry
+        and not timed_out
+        and state["attempt"] <= int(state["spec"].get("analysis_retries", 1))
+    ):
         state["attempt"] += 1
         state["retry"] = dict(retry)
         state["current"] = ""
@@ -638,9 +672,8 @@ def _entry_done(project, state: dict, run: Path, record: dict) -> None:
                 _end(state, FAILED, f"finally: {exc}")
                 return
             state["pending"] = {"kind": "finally", "values": values, "notes": notes}
-            state["then"] = CONVERGED
             return
-        _end(state, CONVERGED, "converged")
+        _end(state, CONVERGED, "on target")
         return
     if verdict == UNRESOLVED:
         _end(
@@ -691,14 +724,12 @@ def _end_of_step(project, state: dict) -> None:
             )
             return
         state["pending"] = {"kind": "set", "values": values, "notes": notes}
-    state["then"] = "next round"
-    if not block:
-        _after_step(state)
+        return
+    _after_step(state)
 
 
 def _after_step(state: dict) -> None:
     """Once the step's writes are in: the next round, or the end."""
-    state["then"] = ""
     if state.get("applying_to"):
         _end(state, state.pop("applying_to"), "step applied")
         return
@@ -735,7 +766,7 @@ def _commit_pending(project, state: dict) -> None:
     )
     state["pending"] = None
     if pending["kind"] == "finally":
-        _end(state, CONVERGED, "converged; " + _values_text(values))
+        _end(state, CONVERGED, "on target; " + _values_text(values))
         return
     _round(state)["step"] = {"values": values, "notes": pending.get("notes", {})}
     _after_step(state)
@@ -743,8 +774,7 @@ def _commit_pending(project, state: dict) -> None:
 
 def _end(state: dict, status: str, message: str) -> None:
     state["status"], state["message"] = status, message
-    state["current"] = "" if status not in ACTIVE else state.get("current", "")
-    state["then"] = ""
+    state["current"] = ""
 
 
 def _verdict(state: dict, record: dict) -> tuple[str, dict]:
@@ -795,6 +825,28 @@ def study_id(state: dict, entry: str) -> str:
     return f"{state['id']}-{entry}-r{state['round']}a{state['attempt']}{restart}"
 
 
+def runs_cut_off(project, job_id: str) -> list[Path]:
+    """The completed folders, newest first, of a loop's study, under this
+    id or an earlier one (a Resume or a restart makes it again as
+    ``x<n>``, ``study_id``), that were cut off: by their time limit, a
+    stop, or with their runner. One that failed is not among them: Resume
+    solves that one again from the start."""
+
+    def stem(one: str) -> str:
+        return re.sub(r"(x\d+)?(_r\d+)?$", "", one)
+
+    return [
+        run
+        for run in project.queue.runs_of_sequence(job_id.partition("-")[0])
+        if stem(parse_completed(run.name)[0]) == stem(job_id)
+        and (
+            (record := st.result_of(run)).get("interrupted")
+            or record.get("status") == st.STUDY_STOPPED
+            or record.get("outcome") == st.TIMED_OUT
+        )
+    ]
+
+
 def _queue_entry(project, state: dict, workspace) -> None:
     entry = dict(_entries(state)[state["index"]])
     name = entry["name"]
@@ -837,7 +889,7 @@ def _queue_entry(project, state: dict, workspace) -> None:
                 "entry": name,
                 "attempt": state["attempt"],
             },
-            position=0 if state.get("at_top") else state.pop("requeue_at", None),
+            position=state.pop("requeue_at", 0 if state.get("at_top") else None),
             files_override=override or None,
         )
     except Exception as exc:  # noqa: BLE001 -- the loop says why
@@ -893,8 +945,8 @@ def _evaluate(project, state: dict, block: dict) -> tuple[dict, dict]:
             raise LoopError(f"{name} is not in the store")
         if name in v and not _same_value(v[name], store[name]):
             raise LoopError(
-                f"{name} is {store[name]} in the store but {until_name(state)} ran "
-                f"with {v[name]}: something else wrote it; Resume after checking"
+                f"{name} is {store[name]} in the store but "
+                f"{state['spec']['until']['after']} ran with {v[name]}: something else wrote it; Resume after checking"
             )
         unit = unit_of.get(name) or ""
         raw = item["value"]
@@ -935,10 +987,6 @@ def _same_value(a, b) -> bool:
     return abs(x - y) <= 1e-9 * max(abs(x), abs(y), 1e-300)
 
 
-def until_name(state: dict) -> str:
-    return state["spec"]["until"]["after"]
-
-
 def _ran_with(project, run: Path) -> dict:
     name = getattr(project.backend, "values_file", None)
     if not name or not run.name:
@@ -971,10 +1019,10 @@ def act(project, loop_id: str, action: str, workspace=None) -> str:
         status = state["status"]
         if action == "stop-after-round":
             if status not in ACTIVE:
-                raise LoopError(f"{loop_id} is {status}, not running")
+                raise LoopError(f"{loop_id} is {shown(status)}, not running")
             state["flags"]["stop_after_round"] = True
             save(project, state)
-            return f"{loop_id} stops after this round if it is not met"
+            return f"{loop_id} stops after this round if it is not on target"
         allowed = {
             "resume": (STOPPED, FAILED),
             "more": (MAX_ROUNDS, UNRESOLVED),
@@ -982,7 +1030,8 @@ def act(project, loop_id: str, action: str, workspace=None) -> str:
         }[action]
         if status not in allowed:
             raise LoopError(
-                f"{loop_id} is {status}: {action} is for {', '.join(allowed)}"
+                f"{loop_id} is {shown(status)}: {action} is for "
+                f"{', '.join(shown(s) for s in allowed)}"
             )
         if action == "apply-step" and not state.get("untaken"):
             raise LoopError(f"{loop_id} has no step left untaken")
@@ -1001,11 +1050,8 @@ def act(project, loop_id: str, action: str, workspace=None) -> str:
 
 
 def _begin(project, state: dict, action: str) -> None:
-    """What a button does once the loop may run."""
-    status_before = (
-        state["status"] if state["status"] != WAITING else state.get("was", "")
-    )
-    state["was"] = ""
+    """What a button does."""
+    status_before = state["status"]
     if action == "more":
         state["spec"]["max_rounds"] = int(state["spec"]["max_rounds"]) + 1
         state["status"], state["message"] = (
@@ -1033,12 +1079,8 @@ def _begin(project, state: dict, action: str) -> None:
     if state.get("untaken"):
         _begin_step(project, state)
         return
-    state["attempt"] = 1
+    state["attempt"], state["current"] = 1, ""
     state.pop("retry", None)
-    current = state.get("current") or ""
-    if current and project.pending_state(current):
-        return  # still queued or running: it goes on from there
-    state["current"] = ""
     # The entry is queued again, fresh from the spec; if its id already
     # has a run that failed, a new id, so that run is not adopted again.
     # A successful one is adopted: judged again, not solved again.
@@ -1061,7 +1103,7 @@ def edit(project, loop_id: str, changes: dict) -> str:
     with st.order_guard():
         state = load(project, loop_id)
         if state["status"] == CONVERGED:
-            raise LoopError(f"{loop_id} has converged: it is not edited")
+            raise LoopError(f"{loop_id} is on target and has ended: it is not edited")
         bad = sorted(set(changes) - EDITABLE)
         if bad:
             raise LoopError(f"only {sorted(EDITABLE)} can be edited, not {bad}")
@@ -1077,48 +1119,31 @@ def edit(project, loop_id: str, changes: dict) -> str:
         for key in EDITABLE - {"entries"}:
             if key in changes:
                 spec[key] = changes[key]
-        repeat = {
-            "studies": [
-                {k: v for k, v in e.items() if k != "task"} | {"task": e["task"]}
-                for e in spec["entries"]
-            ],
-            **{
-                k: spec[k]
-                for k in (
-                    "until",
-                    "set",
-                    "max_rounds",
-                    "step_after_last_round",
-                    "analysis_retries",
-                    "first",
-                )
-            },
-            "finally": spec.get("finally") or {},
-        }
         from .sequence import SequenceError, parse_sequence
 
         try:
             parsed = parse_sequence(
-                {"version": 1, "name": state["label"], "repeat": repeat},
+                {"version": 1, "name": state["label"], "repeat": repeat_raw(spec)},
                 state["key"],
                 project.words,
             )
         except SequenceError as exc:
             raise LoopError("; ".join(exc.problems)) from exc
-        if int(parsed.loop["max_rounds"]) < int(state["round"]):
+        edited = parsed.loop or {}  # never None: it has a repeat:
+        if int(edited["max_rounds"]) < int(state["round"]):
             raise LoopError(
                 f"max_rounds cannot go below the round it is in ({state['round']})"
             )
-        problems = _start_problems(project, parsed.loop, state.get("campaign") or "")
+        problems, _ = check(project, edited, state.get("campaign") or "")
         if problems:
             raise LoopError("; ".join(problems))
-        state["spec"] = parsed.loop
+        state["spec"] = edited
         state.setdefault("edits", []).append({"at": st.now(), "changes": changes})
         save(project, state)
     return f"{loop_id} edited; applies from the next study it queues"
 
 
-def restart_round(project, loop_id: str) -> int:
+def restart_round(project, loop_id: str, workspace=None) -> int:
     """A code change, decided *restart*: the held study is removed and the
     round starts again at its first entry. Earlier rounds stand."""
     with st.order_guard():
@@ -1135,7 +1160,7 @@ def restart_round(project, loop_id: str) -> int:
             f"round {state['round']} restarted on new code",
         )
         save(project, state)
-    advance(project)
+    advance(project, workspace)
     return int(state["round"])
 
 
@@ -1144,14 +1169,14 @@ def restart_round(project, loop_id: str) -> int:
 
 def need_state(project, loop_id: str) -> str:
     """For ``needs: [L03]``: ``done`` once converged with its writes in;
-    ``queued`` while it runs or waits; else ``failed``."""
+    ``queued`` while it runs; else ``failed``."""
     try:
         state = load(project, loop_id)
     except LoopError:
         return "missing"
     if state["status"] == CONVERGED and not state.get("pending"):
         return "done"
-    if state["status"] in ACTIVE or state["status"] == WAITING:
+    if state["status"] in ACTIVE:
         return "queued"
     return "failed"
 
@@ -1164,6 +1189,11 @@ def results(project, loop_id: str) -> dict[str, str]:
     except LoopError:
         return {}
     return {f"{loop_id}.{k}": v for k, v in (state.get("latest") or {}).items()}
+
+
+def shown(status: str) -> str:
+    """A loop's status or a round's verdict as people read it."""
+    return {CONVERGED: "on target", "not met": "not on target"}.get(status, status)
 
 
 def summary(state: dict) -> str:
@@ -1181,7 +1211,7 @@ def summary(state: dict) -> str:
     )
     if judged:
         parts.append(_line(judged))
-    parts.append(state["status"])
+    parts.append(shown(state["status"]))
     return " · ".join(parts)
 
 
@@ -1190,7 +1220,9 @@ def summary(state: dict) -> str:
 ENTRIES_DIR = "entries"
 
 
-def _entry_dir(project, loop_id: str, name: str) -> Path:
+def entry_folder(project, loop_id: str, name: str) -> Path:
+    """Where a loop keeps its own copy of study ``name``'s files (and
+    the lease of whoever edits them for the next rounds)."""
     return loops_dir(project) / loop_id / ENTRIES_DIR / name
 
 
@@ -1203,7 +1235,7 @@ def editable_files(project) -> list[str]:
 
 
 def _entry_override(project, loop_id: str, name: str) -> dict[str, str]:
-    folder = _entry_dir(project, loop_id, name)
+    folder = entry_folder(project, loop_id, name)
     if not folder.is_dir():
         return {}
     return {
@@ -1261,14 +1293,14 @@ def set_entry_files(project, loop_id: str, name: str, files: dict[str, str]) -> 
     with st.order_guard():
         state = load(project, loop_id)
         if state["status"] == CONVERGED:
-            raise LoopError(f"{loop_id} has converged: it is not edited")
+            raise LoopError(f"{loop_id} is on target and has ended: it is not edited")
         _entry(state, name)
         bad = sorted(set(files) - set(editable_files(project)))
         if bad:
             raise LoopError(
                 f"{bad} cannot be edited here (the design values come from the store)"
             )
-        folder = _entry_dir(project, loop_id, name)
+        folder = entry_folder(project, loop_id, name)
         folder.mkdir(parents=True, exist_ok=True)
         for file_name, text in files.items():
             st.write_text(folder / file_name, text)
@@ -1283,12 +1315,6 @@ def set_entry_files(project, loop_id: str, name: str, files: dict[str, str]) -> 
     )
 
 
-def entry_folder(project, loop_id: str, name: str) -> Path:
-    """Where a loop keeps its own copy of study ``name``'s files (and
-    the lease of whoever edits them for the next rounds)."""
-    return _entry_dir(project, loop_id, name)
-
-
 def entry_lease(project, loop: dict) -> dict | None:
     """The live lease on the study a loop's job is of (``job.loop``):
     someone is editing it for the next rounds. None when no one is."""
@@ -1296,7 +1322,7 @@ def entry_lease(project, loop: dict) -> dict | None:
 
     if not loop or not loop.get("id") or not loop.get("entry"):
         return None
-    folder = _entry_dir(project, loop["id"], loop["entry"])
+    folder = entry_folder(project, loop["id"], loop["entry"])
     return read_lease(folder) if folder.is_dir() else None
 
 

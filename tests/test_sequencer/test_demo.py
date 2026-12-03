@@ -17,7 +17,7 @@ _DEMO = (
 )
 
 
-def test_the_demo_folder_opens_both_projects():
+def test_the_demo_folder_opens_every_project():
     found = [Path(f).parents[1].name for f in find_adapters(_DEMO)]
     assert found == ["chip_a", "chip_b", "chip_qdo"]
 
@@ -74,7 +74,7 @@ def test_the_qdo_demo_runs_a_sequence_on_the_dummy_solver(tmp_path):
 
 def test_the_qdo_demo_loop_tunes_r1s_linewidth(tmp_path):
     """chip_qdo's study_sequences/tune_R1_kappa_loop.yaml on the dummy
-    solver: kappa 0.5 MHz at 500 um (-17%), one step, then within 5%."""
+    solver: kappa 0.5 MHz at 500 um (-17%), two steps, then within 1%."""
     import shutil
 
     from qdesignoptimizer.sequencer.engine import loop as lp

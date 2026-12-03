@@ -1,5 +1,5 @@
 # A resonator's frequency, from an eigenmode-shaped study. The file is
-# the MiniStudy alone. inputs: lists what {branch} is, and makes it one
+# the MiniStudy and its inputs. inputs: lists what {branch} is, and makes it one
 # study per resonator: R1.frequency, R2.frequency. It takes the opt
 # targets of its mode from ../opt_targets/.
 inputs: {branch: [R1, R2]}

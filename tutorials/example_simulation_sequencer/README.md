@@ -41,6 +41,9 @@ From the repository root:
 python -m qdesignoptimizer.sequencer.app tutorials/example_simulation_sequencer/demo
 ```
 
+Projects you name are added to the ones connected before; with none
+named, those open again.
+
 Open <http://127.0.0.1:8051>. Top left is the **Shared queue** of every
 connected project (the queue, the studies on hold, the completed ones,
 the log); bottom left the **Projects** area, with the project worked on, one at a time (the picker's last entry,
@@ -107,6 +110,10 @@ The full list of hooks (all optional beyond `solve`,
 `parameter_targets`, `settings_keys`, `default_settings`, `before_step`)
 is the `QDOProject` protocol in
 `src/qdesignoptimizer/sequencer/backends/qdo.py`.
+
+When the chip's packages are in another Python environment than Dash,
+set `QDO_WORKER_PYTHON` to that environment's `python`: the GUI runs the
+chip's code there.
 
 ### Which value a study runs with
 
@@ -223,7 +230,8 @@ args:
   one used. The completed folder holds the value; `inputs/` the
   expression. Type a number over it to fix the value instead.
 - A file without placeholders named `<input>_<rest>.yaml` is the one
-  study `<input>.<rest>`: `Q1_qubit_resonator.yaml` is
+  study `<input>.<rest>`, when another template or
+  `template_inputs.yaml` gives that input: `Q1_qubit_resonator.yaml` is
   `Q1.qubit_resonator`. It is written out in full because its
   `jj_setup` is keyed by the junction's name, and keys are not filled in.
 - The solver settings (`nbr_passes`, `delta_f`) are set here and nowhere
@@ -256,8 +264,9 @@ capacitance study, the rest in an eigenmode solve, unless the target says
 `simulation:`. The eigenmode solve measures each mode's frequency and
 linewidth and the nonlinearities; a chained decay study measures one
 parameter, of its type, for its mode. The others are written into the
-study with `active: false`, and two switched-on targets that tune the
-same design variable are refused before anything runs. That is why
+study with `active: false`. Of two that tune the same design variable
+the first is switched on; a study with both switched on by hand is
+refused before anything runs. That is why
 `opt_targets/qubit_resonator.yaml` has the resonator linewidth twice:
 `Q1_resonator_kappa` is tuned in `Q1.resonator_kappa` (capacitance),
 `Q1_resonator_kappa_eigenmode` (`simulation: eigenmode`) in
@@ -443,17 +452,21 @@ Before the first Ansys run:
 
 **Report ...** under Completed (or `report` on the command line) makes
 a report of chosen completed studies; by default the latest of each
-study (a requeued copy counts as the same study), and you can tick any others to compare:
+study (a requeued copy counts as the same study), and you can tick any
+others to compare. It lists the latest 100; **Show all** lists the rest.
+
+Both reports start with the design: what it is for (the first heading
+and paragraph of the project's `README.md`), its picture, its design
+variables, where each mode's frequency sits, the table of its qubits and
+its loops. Then come the studies:
 
 - **brief**: one line per study, how many targets it had and its
   worst miss, and whether it wrote its values back;
-- in the **full** report (and its PDF), each design value's *Set by*
-  links to the study that decided it, further down with its settings,
-  targets, iterations and pictures (the model as Ansys drew it); that
-  study is added to the report when it was not chosen. A value a loop
-  set links to the loop's section;
-- **full**: first the **study flow**, a diagram of the chosen studies
-  in the order they ran. Each box gives the simulation a study ran (HFSS
+- **full**: each design value's *Set by* links to the study that decided
+  it, further down with its settings, targets, iterations and pictures;
+  that study is added to the report when it was not chosen. A value a
+  loop set links to the loop's section. The studies start with the
+  **study flow**, a diagram of them in the order they ran. Each box gives the simulation a study ran (HFSS
   eigenmode, Q3D capacitance), its passes and iterations, and each
   parameter it estimated with the design variable it tuned, how far it
   ended from its target and whether it was written back. An arrow from
@@ -465,7 +478,7 @@ study (a requeued copy counts as the same study), and you can tick any others to
   studies recorded only (the values each started from, what each wrote
   back), so the same studies always give the same diagram: as a picture
   (`study_flow.png`) and as a Mermaid diagram, which GitHub, VS Code and
-  Notion draw. Then, per study, what it was (task, campaign, sequence, settings,
+  Notion draw. Then, per study, what it was (campaign, sequence, settings,
   who queued it and why), every target per iteration, its design
   variables from first to final, its checks, and its pictures:
   - the model as Ansys drew it in the last iteration: the HFSS
@@ -477,10 +490,22 @@ study (a requeued copy counts as the same study), and you can tick any others to
     the design's own GDS options). Without a junction cell for the
     renderer to put in (its `path_filename` option), the close-up shows
     the pads with a dashed line where the junction goes, and says so;
-- **a table for Notion**: one row per qubit, with its simulated
-  frequency, anharmonicity, readout resonator, linewidth and dispersive
-  shift, and its designed Lj and Ej. Copy it as Markdown (Notion makes a
+- **a table for Notion**: one row per qubit, with its kind, its simulated
+  frequency, tuning range, anharmonicity, readout resonator, linewidth and
+  dispersive shift, and its designed Lj and Ej. Copy it as Markdown (Notion makes a
   table of it) or tab-separated (a spreadsheet, a Notion database).
+
+A mode's kind and the range it can be tuned over come from the project's
+optional `modes.yaml`, beside `design_variables.json`
+(`tunable_coupler_chip` has one):
+
+```yaml
+coupler_1to2:
+  kind: squid          # transmon, squid, ats, linc or resonator
+  asymmetry: 0         # squid: |Ej1 - Ej2| / (Ej1 + Ej2)
+qubit_1:
+  range: [3.9, 4.4]    # GHz, any kind
+```
 
 The table's last columns are for fabrication. Give each junction as it
 was made, as Ej (`12.5 GHz`), its normal resistance Rn (`8.1 kOhm`,
@@ -492,10 +517,12 @@ project's `fabrication.yaml`, so every report after uses it:
 
     python -m qdesignoptimizer.sequencer <project> report --fab qubit_1=8.1kOhm --show table
 
-Every report is also written to `out/reports/<when>/`: `report_brief.md`,
-`report.md`, `study_flow.png`, `table.md` and `table.tsv`, with the pictures it shows
-copied to its `pictures/` folder, so you can move or send the folder as
-a whole.
+Every report is also written to `out/reports/<when>/`: `report_brief.md`
+and `report.md`, each also as a PDF, the pictures of the design and the
+study flow, `table.md` and `table.tsv`, with the studies' pictures copied to
+its `pictures/` folder, so you can move or send the folder as a whole. The
+PDFs are printed by Edge, Chrome or Chromium; without one there are none.
+`QDO_PDF_BROWSER` names the browser to use (`none`: no PDFs).
 
 A study keeps what the pictures are made of in its folder under
 `out/completed/`:
@@ -505,10 +532,10 @@ A study keeps what the pictures are made of in its folder under
   before it is solved. Ansys's image export fails now and then; then
   that picture is missing and the study goes on.
 - `layout/final.gds` and `layout/jj_<component>.png`: the final layout
-  and the junction close-ups, made when the study ends. A study that ran
-  before studies kept these gets them when it is first reported on,
-  built from the design variables of its last iteration. Its Ansys
-  pictures can't be made after the fact.
+  and the junction close-ups, made when the study ends. Where that
+  failed they are made when the study is first reported on, from the
+  design variables of its last iteration. The Ansys pictures can't be
+  made after the fact.
 
 QDO's `DesignAnalysis` saves the Ansys pictures when given a folder,
 `ansys_pictures=...`. The sequencer gives it the study's folder, so a
@@ -525,10 +552,10 @@ its next one.
 The steps an agent should follow ship with the package: `python -m
 qdesignoptimizer.sequencer guide` prints them. A chip project's own
 `CLAUDE.md` points to it and adds that project's rules; this tutorial's
-[`CLAUDE.md`](CLAUDE.md) is an example to copy.
+`CLAUDE.md`, beside this file, is an example to copy.
 
-- Add: `add <study>` / `sequence <name>` (straight into the queue; with
-  `--hold` on hold). `--by claude` (or `QDO_SEQUENCER_AGENT=claude`) and
+- Add: `add <study>` (with `--hold`: on hold) or `sequence <name>`, at
+  the end of the queue. `--by claude` (or `QDO_SEQUENCER_AGENT=claude`) and
   `--why "..."` say who queued it and why: the GUI tags the study
   "by claude", with the reason on hover and in the editor.
 - Reorder: `move <id> --first`, `--last`, `--to 3`, `--before <id>`,
@@ -546,24 +573,27 @@ qdesignoptimizer.sequencer guide` prints them. A chip project's own
   kept out too. Park, Remove and queueing a held study wait for someone
   else's edit as well. A GUI save also checks that nothing changed the
   study since you pressed Edit, and refuses if something did.
-- **What a study needs.** A study that uses what another one writes
-  back lists it: `needs: [<id>, ...]` in its `job.yaml` (the *needs*
-  field in the GUI, `add <study> --needs <id>` on the command line). The
-  runner starts the first study that may start; one whose needs have
-  not all run successfully (a requeued copy, `<id>_r2`, counts) is
-  passed over. A need that is queued again, or on hold, is waited for
-  even if it succeeded before: the study runs on its new
-  result, not the old one. A study passed over stays where it is, and
+- **What a study waits for.** A study that uses what another one writes
+  back lists it: `needs: [<id>, ...]` in its `job.yaml` (**waits for** in
+  the GUI, a list to pick from, in the study settings and beside Add to
+  queue; `add <study> --needs <id>` on the command line). It can wait for
+  a study or for a loop, which then has to end on target, and a whole
+  sequence or loop can be made to wait when it is added. The
+  runner starts the first study that may start; one that waits for a
+  study that has not run successfully (a requeued copy, `<id>_r2`, counts)
+  is passed over. A study queued again, or on hold, is waited for even if
+  it succeeded before: what waits for it runs on its new result, not the
+  old one. A study passed over stays where it is, and
   the studies after it move up. With nothing at all left that may
-  start, the runner finishes and says which study waits for what (a
-  need on hold, or failed). The queue tags such a study "waits for ...".
+  start, the runner finishes and says which study waits for what (one
+  on hold, or failed). The queue tags such a study "waits for ...".
 - **A study being edited pauses the queue.** When the runner reaches a
   study someone is editing (open in the GUI's editor, being written
   from the command line, or a loop's study open in Edit for next
   rounds), it waits there: neither that study nor the ones after it
   start until the edit is done (Done editing, or the write ends). The
   studies before it run as usual.
-- A study sequence fills `needs` in itself: each study needs the
+- A study sequence fills `needs` in itself: each study waits for the
   earlier ones of its sequence that write back. An entry can say
   otherwise by number: `needs: [1]`, or `needs: []` for none.
 - **When the code changes.** The project names its code
@@ -575,7 +605,7 @@ qdesignoptimizer.sequencer guide` prints them. A chip project's own
   the new code. A study sequence that ran in part on the old code waits
   -- the rest of the queue moves up -- until you choose, in the GUI
   (its studies are tagged "code changed: continue or restart?") or with
-  `decide <sNN> continue|restart`: continue it on the new code, or
+  `decide s007 continue|restart`: continue it on the new code, or
   restart it: the whole sequence is queued again as a new sequence
   (`s008`, same name, each study noting `restarted_from: s007`) and the
   rest of the old one goes on hold; its results stay.
@@ -602,7 +632,12 @@ Beyond one study tuning its targets, a study can
   iterations, or a sweep's points) into named outputs with units, judged
   against the parameter target of the same name with its tolerance --
   `qdesignoptimizer.sequencer.analyses:anticrossing` fits the coupling g
-  and the crossing of two modes swept through each other;
+  and the crossing of two modes swept through each other. Pick it under
+  *analysis* in the study settings, with a field for each thing it asks
+  for. **Reanalyse** on the completed study runs its analysis again on the
+  saved results, without solving in Ansys. Its status stays what it was:
+  what waits for a failed study still waits, until it is queued again
+  (a sweep then reuses the points it has solved);
 - **read another study's results** in its parameter targets and sweep
   lists, `r['<study>']['<output>']`, with units tracked: a goal set
   relative to what was measured, e.g. a capacitance
@@ -628,7 +663,7 @@ sequence editor (Repeat as a loop) or as a file, and listed with
 - `coupled_transmon_chip/study_sequences/tune_Q1_kappa_loop.yaml`: Q1's
   readout kappa in Q3D, a few minutes a round. Started off target
   (`campaign set design_var_coupl_length_resonator_1_tee=600um --why
-  "..."`), it goes 0.555 MHz -> step to 805.5 um -> 1.026 MHz, converged.
+  "..."`), it goes 0.555 MHz -> step to 805.5 um -> 1.026 MHz, on target.
 
 ```bash
 python -m qdesignoptimizer.sequencer tutorials/example_simulation_sequencer/coupled_transmon_chip sequence tune_Q1_kappa_loop --why "try a loop"
@@ -639,16 +674,24 @@ python -m qdesignoptimizer.sequencer tutorials/example_simulation_sequencer/coup
 ```
 
 Each parameter target can have a tolerance and a unit beside its value
-(`PARAM_SPECS` in `parameter_targets.py`). Commands that go with these:
-`add --analysis / --values / --simulation-only`, `reanalyse`,
-`campaign set NAME=VALUE --why`, `run --keep / --notify`, `stop --now`,
-`remove`, `prune`, `export`. A study's settings may also set
+(`PARAM_SPECS` in `parameter_targets.py`). **Design variables** in the
+GUI shows the project's values, which study or person set each, and sets
+one by hand with the reason (`campaign set NAME=VALUE --why` on the
+command line).
+
+Only on the command line: `reanalyse --analysis <file>` (with other
+arguments than the study had), `add --values a.json b.json` (one study per
+file of values), `run --keep` (the runner stays on when the queue is
+empty and takes what is queued later, so Start need not be pressed again)
+and `run --notify` (a Windows notification for each failed study and when
+it finishes), `check-templates`, `wait`, `prune` and `export`. A study's settings may also set
 `timeout_hours`: past it the study is cut off and counts as failed. The details, for people
 and agents alike: `python -m qdesignoptimizer.sequencer guide`.
 
 ## Where things are kept
 
-- The queue, the studies on hold and the results: `<project>/out/` (`queue/`, `hold/`, `completed/`; git-ignored).
+- The queue, the studies on hold and the results: `<project>/out/` (`queue/`, `hold/`, `completed/`, `loops/`, and what was
+  taken out: `removed/`, `archive/`; git-ignored).
 - The store: `<project>/design_variables.json`, and its metadata
   `design_variables.meta.json` (which study wrote each value, and when).
   Commit both in a real project; this tutorial ignores them, as its
@@ -657,16 +700,16 @@ and agents alike: `python -m qdesignoptimizer.sequencer guide`.
   has one, its own store and metadata. Commit them: they are the lab log.
 - Reports: `<project>/out/reports/`; what fabrication gave:
   `<project>/fabrication.yaml` (commit it).
-- Machine-wide state (the runner lock, a multi-project queue order):
-  `%LOCALAPPDATA%\qdo_sequencer\`, or the folder `QDO_SEQUENCER_HOME`
-  names. Safe to delete while no runner is going.
+- Machine-wide state (the runner lock, a multi-project queue order, which
+  projects the GUI has connected): `%LOCALAPPDATA%\qdo_sequencer\`, or the
+  folder `QDO_SEQUENCER_HOME` names. Safe to delete while no runner is
+  going; the projects are then connected again by hand.
 
 ## Known limits
 
-- Edits are saved one file at a time. A change spread over two files
-  (the MiniStudy, then the opt targets) can be cut by the runner taking
-  the study in between; the GUI then says the second save came too
-  late.
+- `write` replaces one file at a time. Put the study on hold first
+  (`park`) for a change spread over two files, or the runner may take it in
+  between. (A study open in Edit in the GUI is not started.)
 - Write-backs and `campaign promote` hold a machine-wide lock on the
   store, so they never drop each other's values. A hand edit of the
   store in a text editor is not covered, and a value a study tunes
@@ -674,7 +717,7 @@ and agents alike: `python -m qdesignoptimizer.sequencer guide`.
 - A MiniStudy's `=` expressions and `prop_to` drop units without
   converting them: keep the variables that one expression combines in
   one unit. (A study's `parameter_targets.yaml` values and sweep lists
-  track and convert units: see below.)
+  track and convert units.)
 - Capacitance targets are matched to studies by qiskit-metal's
   conductor names (`<part>_<component>`). Without the built design, a
   component whose name ends another's can be mistaken for it (QDO then
@@ -693,16 +736,6 @@ and agents alike: `python -m qdesignoptimizer.sequencer guide`.
   tunes Q1's readout kappa (two rounds, a few minutes).
 - Loops have run in Ansys only on that small Q3D case; the Purcell
   filter loop (eigenmode sweeps, hours a round) has not run yet.
-
-## Open questions
-
-- **A reusable `solve`.** A base class doing QDO's loop (build the chip,
-  `DesignAnalysis`, `optimize_target` for each iteration), so that an
-  adapter is paths, template inputs and a meshing map, about 20 lines
-  instead of about 190. Open sub-questions: a `stop_when_converged`
-  setting (stop once every target is within tolerance), an
-  `after_iteration` hook for mode checks, and whether to recover from
-  Ansys dropping out.
 
 ## Notes on readout linewidth (kappa)
 

@@ -15,9 +15,9 @@ Ids, for the callbacks:
 * ``{"type": "fadd", "file": <name>, "path": <forms.key>}`` and its
   ``{"type": "fadd-choice", ...}`` -- add a new item (a capacitance
   study, an opt target) to a list;
-* ``{"type": "tload", "file": <name>}`` / ``tload-choice`` -- append an
-  opt-target template; ``{"type": "tsave", ...}`` / ``tsave-name`` --
-  save the opt targets alone as a template.
+* ``{"type": "tload", "file": <name>}`` / ``tload-choice`` -- append one
+  of the project's opt targets; ``{"type": "tsave", ...}`` / ``tsave-name``
+  -- add the study's opt targets to the project's.
 """
 
 from __future__ import annotations
@@ -330,7 +330,6 @@ FILE_FIELD_HELP = {
     # Opt targets
     "name": "The target's name, unique in the project.",
     "why": "Why this target is here (shown with it).",
-    "active": "Off: kept in the file but not used.",
     "target_param_type": "What it tunes: freq, kappa, nonlinearity, "
     "charge_line_limited_t1 or capacitance.",
     "involved_modes": "The mode (or two modes, for a nonlinearity or a "
@@ -344,8 +343,6 @@ FILE_FIELD_HELP = {
     "(a fraction, or {abs: ...} in the parameter's unit).",
     "only_in": "Only these studies take this target (keys or patterns: " "*.ro_bare).",
     "not_in": "Every study but these takes this target.",
-    "helper": "A QDO function that makes the target (its formula is QDO's).",
-    "args": "The helper's arguments.",
 }
 
 
@@ -404,7 +401,7 @@ def _picker(name: str, path: str, choice: dict) -> Any:
 def _field(item: forms.Field, name: str, editable: bool, ids=_IDS, choice=None) -> Any:
     ident = {"type": ids[0], "file": name, "path": forms.key(item.path)}
     if item.kind == "bool":
-        control: dcc.Checklist | dcc.Input = dcc.Checklist(
+        control: Any = dcc.Checklist(
             id=ident,
             options=[{"label": "", "value": _ON, "disabled": not editable}],
             value=_input_value(item),
@@ -580,16 +577,16 @@ def _target_templates(name: str, templates: list[str]) -> Any:
                 children=[
                     dcc.Input(
                         id={"type": "tsave-name", "file": name},
-                        placeholder="template name",
+                        placeholder="file name",
                         className="qs-input",
                         style={"width": "200px"},
                     ),
                     html.Button(
-                        "Save these targets as a template",
+                        "Add these targets to the project's",
                         id={"type": "tsave", "file": name},
                         className="qs-btn qs-btn-small",
-                        title="writes opt_targets/<name>.yaml: targets "
-                        "alone, to add to any study",
+                        title="writes those the project does not have yet "
+                        "to opt_targets/<file name>.yaml",
                         n_clicks=0,
                     ),
                 ],

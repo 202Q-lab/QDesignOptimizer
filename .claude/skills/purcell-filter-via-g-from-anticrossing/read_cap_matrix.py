@@ -1,5 +1,5 @@
 """Print the Q3D capacitance matrices of a completed sequencer study, and
-the calibrated coupling-capacitance target for the inner loop.
+the calibrated coupling-capacitance target (SKILL.md, step 5b).
 
 QDO keeps each iteration's matrices (fF, Maxwell form: mutual entries are
 negative) in the study's ``<chip>_<time>.npy``. Conductor names are Ansys's
@@ -10,10 +10,10 @@ largest self-capacitance.
 Usage:
     python read_cap_matrix.py <completed folder> [--iteration -1]
         [--pair <conductor A> <conductor B>]
-        [--g-sweep HZ --g-target HZ]
+        [--g-sweep HZ --g-target HZ] [--f0 HZ] [--var <design variable>]
 
 With --pair it prints that mutual entry; with --g-sweep/--g-target too,
-the inner loop's target:  C_target = C_AB * g_target / g_sweep
+that target:  C_target = C_AB * g_target / g_sweep
 (g follows the coupling capacitance about in proportion while the
 resonators' own capacitances barely move: PBC V10 measured g ~
 Cg**(1.25 +- 0.16), good for steps of ~20%). With --f0 it also prints
@@ -85,7 +85,7 @@ def main(argv=None) -> int:
         if args.g_sweep and args.g_target:
             target = c_ab * args.g_target / args.g_sweep
             print(
-                f"inner-loop target: {target:.4f} fF "
+                f"capacitance target: {target:.4f} fF "
                 f"(x {args.g_target / args.g_sweep:.4f} = g_target/g_sweep)"
             )
     return 0

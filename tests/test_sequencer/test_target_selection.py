@@ -1,6 +1,6 @@
 """What a study file may name, and which opt targets a study switches on.
 
-Second review of the port (2026-11-12): a ``Class.method`` reference got
+Second review of the port: a ``Class.method`` reference got
 past the allowlist; a MiniStudy chaining a capacitance study under an
 eigenmode solve switched on targets it never measures, and two that tune
 one variable; capacitance targets were taken by no study at all.
@@ -195,7 +195,7 @@ def _qb_res(jj_setup, ports):
 
 
 def test_nonlinearities_need_a_non_linear_junction_and_kappa_needs_ports():
-    """Third review: QDO runs EPR only for a non-linear junction, and its
+    """QDO runs EPR only for a non-linear junction, and its
     eigenmode kappa (f/Q) is a coupling only through ports."""
     entries = _entries() + [_CHI]
     on = {
@@ -248,12 +248,12 @@ def test_an_eigenmode_mode_needs_a_target_frequency():
 
     ministudy = {"args": {"modes": ["resonator_1"]}}
     known = {"resonator_1_kappa"}
-    (problem,) = _mode_problems(ministudy, {}, {}, known, {})
+    (problem,) = _mode_problems(ministudy, {}, known)
     assert "resonator_1_freq" in problem
     capacitance_only = {
         "args": {"modes": ["resonator_1"], "run_capacitance_studies_only": True}
     }
-    assert _mode_problems(capacitance_only, {}, {}, known, {}) == []
+    assert _mode_problems(capacitance_only, {}, known) == []
 
 
 def test_a_value_written_as_a_ref_is_one_that_reads_back():

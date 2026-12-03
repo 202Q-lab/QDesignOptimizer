@@ -11,7 +11,7 @@ from dash.exceptions import PreventUpdate
 
 from ..engine.job import numbers
 from . import form_layout, forms, layout, loop_forms, template_edit, template_inputs
-from .queue_state import HOLD_MARK, Bridge, GuiError, entry_data
+from .queue_state import COMPLETED_SHOWN, HOLD_MARK, Bridge, GuiError, entry_data
 
 #: The loop blocks drawn as rows (``loop_forms``), in the editor's order.
 LOOP_BLOCKS = ("set", "first", "finally")
@@ -29,7 +29,8 @@ def _loop_blocks(rows: dict, texts, only: str) -> tuple:
     """Block ``only``'s YAML (no_update when it is as it was) and its
     note; no_update for the other blocks (one shown as YAML is left
     alone)."""
-    out, notes = [], []
+    out: list[Any] = []
+    notes: list[Any] = []
     for block, before in zip(LOOP_BLOCKS, texts):
         if block != only:
             out.append(no_update)
@@ -120,16 +121,17 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         Output("snapshot", "data"),
         Input("poll", "n_intervals"),
         Input("rev", "data"),
+        Input("completed-shown", "data"),
         State("snapshot", "data"),
         State("dragging", "data"),
     )
-    def _poll(_n, _rev, old, dragging):
+    def _poll(_n, _rev, completed, old, dragging):
         # A redraw mid-drag would pull the row out from under the
         # pointer; the drop itself bumps ``rev`` and refreshes.
         if dragging and ctx.triggered_id == "poll":
             return no_update
         try:
-            snap = bridge.snapshot()
+            snap = bridge.snapshot(completed or COMPLETED_SHOWN)
         except Exception as exc:  # noqa: BLE001 -- shown, not raised
             snap = {
                 "error": f"{type(exc).__name__}: {exc}",
@@ -309,6 +311,47 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         return layout.section_titles(snap or {})
 
     @app.callback(
+        Output("completed-shown", "data"),
+        Input("btn-older", "n_clicks"),
+        State("completed-shown", "data"),
+        prevent_initial_call=True,
+    )
+    def _show_older(n, shown):
+        """50 more of the completed studies."""
+        if not n:
+            raise PreventUpdate
+        return (shown or COMPLETED_SHOWN) + 50
+
+    @app.callback(
+        Output("btn-older", "style"),
+        Input("snapshot", "data"),
+    )
+    def _older(snap):
+        snap = snap or {}
+        more = (snap.get("completed_total") or 0) > len(snap.get("completed") or [])
+        return {} if more else {"display": "none"}
+
+    @app.callback(
+        Output("add-needs", "options"),
+        Output("add-needs", "value"),
+        Output("add-note", "children"),
+        Input("snapshot", "data"),
+        Input("add-choice", "value"),
+        State("add-needs", "value"),
+        State("add-needs", "options"),
+    )
+    def _add_needs(snap, choice, picked, before):
+        """What the Add bar's pick can wait for, and what it does."""
+        options = layout.add_needs_options(snap or {}, choice)
+        there = {o["value"] for o in options}
+        kept = [n for n in picked or [] if n in there]
+        return (
+            no_update if options == before else options,
+            no_update if kept == (picked or []) else kept,
+            layout.add_note(choice),
+        )
+
+    @app.callback(
         Output("title-running", "children"),
         Output("running-table", "children"),
         Input("snapshot", "data"),
@@ -485,16 +528,15 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         Input({"type": "lrow", "index": ALL}, "n_clicks"),
         Input({"type": "loopentry", "index": ALL}, "n_clicks"),
         Input("btn-open-subjects", "n_clicks"),
+        Input("btn-open-values", "n_clicks"),
         State("new-project", "value"),
         *_EDIT_STATES,
-        State("pending-select", "data"),
         State("selected", "data"),
         State("tab-id", "data"),
         prevent_initial_call=True,
     )
     def _select(*args):
-        project, *edits, pending, current, tab = args[16:]
-        del pending  # asked again whenever the edits are still there
+        project, *edits, current, tab = args[17:]
         if not _clicked():
             return no_update, no_update, no_update, no_update, no_update
         trig = ctx.triggered_id
@@ -508,10 +550,11 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
                 "btn-open-new-fromtpl": "new-from-template",
                 "btn-open-report": "report",
                 "btn-open-subjects": "template-inputs",
+                "btn-open-values": "values",
             }.get(trig, "campaign")
             # The campaign picker: that campaign of the project worked on.
             key = f"{project or ''}::{args[8]}" if kind == "campaign" else ""
-            if kind == "template-inputs":
+            if kind in ("template-inputs", "values"):
                 key = project or ""
             target = {"kind": kind, "key": key}
         elif trig["type"] == "editmode":
@@ -557,6 +600,8 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         if dirty:
             # Moving away redraws the editor and drops these edits: ask.
             where = target["key"] or target["kind"].replace("-", " ")
+            if target["kind"] in ("values", "template-inputs"):  # a project's
+                where = layout.details_title(target)[0][1].children
             then = "stop editing" if same else f"open {where}"
             return (
                 no_update,
@@ -629,6 +674,24 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         if which == "none":
             return []
         return list(latest or [])
+
+    @app.callback(
+        Output("report-runs", "options"),
+        Output("report-latest", "data"),
+        Output("btn-report-older", "style"),
+        Input("btn-report-older", "n_clicks"),
+        prevent_initial_call=True,
+    )
+    def _report_older(n):
+        """Every completed study to choose from, what is ticked kept."""
+        if not n:
+            raise PreventUpdate
+        found = bridge.report_runs()
+        return (
+            layout.report_options(found["runs"]),
+            found["chosen"],
+            {"display": "none"},
+        )
 
     @app.callback(
         Output("report-modes", "data"),
@@ -707,9 +770,7 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
             project = (new_project or "") if multi else ""
             if multi and kind.startswith("new-") and not project:
                 return (
-                    layout.editor_message(
-                        "Pick the project first (next to the New buttons)."
-                    ),
+                    layout.editor_message("Pick the project first."),
                     None,
                 )
             if kind in ("new-study", "new-template", "new-blank", "new-from-template"):
@@ -748,16 +809,20 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
             if kind == "template-inputs":
                 data = bridge.inputs_view(key if multi else "")
                 return template_inputs.view(data), {"subj": data["rows"]}
+            if kind == "values":
+                return (
+                    layout.values_view(bridge.values_view(key if multi else "")),
+                    None,
+                )
             if kind == "loop":
                 return layout.loop_view(bridge.loop_view(key)), None
             if kind == "loopentry":
                 return layout.loop_entry_view(bridge.loop_entry_view(key)), None
             if kind == "campaign":
                 project, _, local = key.rpartition("::")
-                multi = not bridge.workspace.single
                 return (
                     layout.campaign_view(
-                        bridge.campaign_view(local, project if multi else ""), multi
+                        bridge.campaign_view(local, project if multi else "")
                     ),
                     None,
                 )
@@ -884,17 +949,20 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
     @app.callback(
         Output("rev", "data", allow_duplicate=True),
         Output("message", "data", allow_duplicate=True),
+        Output("selected", "data", allow_duplicate=True),
         Input({"type": "cset", "index": ALL}, "n_clicks"),
         State({"type": "cset-name", "index": ALL}, "value"),
         State({"type": "cset-value", "index": ALL}, "value"),
         State({"type": "cset-why", "index": ALL}, "value"),
         State("rev", "data"),
+        State("selected", "data"),
         prevent_initial_call=True,
     )
-    def _campaign_set(_clicks, names, values, whys, rev):
-        """One design value into a campaign's store, with a record."""
+    def _set_value(_clicks, names, values, whys, rev, selected):
+        """A design variable of a project or a campaign set, with a
+        record; its view drawn again with it."""
         if not _clicked() or not names:
-            return no_update, no_update
+            return no_update, no_update, no_update
         name, value, why = names[0], values[0], whys[0]
         project, _, key = ctx.triggered_id["index"].partition("::")
         try:
@@ -906,8 +974,9 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
                 "" if bridge.workspace.single else project,
             )
         except GuiError as exc:
-            return no_update, _msg(str(exc), False)
-        return (rev or 0) + 1, _msg(text)
+            return no_update, _msg(str(exc), False), no_update
+        again = {**(selected or {}), "redraw": (rev or 0) + 1}
+        return (rev or 0) + 1, _msg(text), again
 
     @app.callback(
         Output("rev", "data", allow_duplicate=True),
@@ -931,15 +1000,17 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         Output("message", "data", allow_duplicate=True),
         Output("add-why", "value"),
         Output("add-simonly", "value"),
+        Output("add-needs", "value", allow_duplicate=True),
         Input("btn-add", "n_clicks"),
         State("add-choice", "value"),
         State("add-campaign", "value"),
         State("add-why", "value"),
         State("add-simonly", "value"),
+        State("add-needs", "value"),
         State("rev", "data"),
         prevent_initial_call=True,
     )
-    def _add(_n, choice, campaign, why, simonly, rev):
+    def _add(_n, choice, campaign, why, simonly, needs, rev):
         """A study, or every study of a study sequence template, into the
         queue (in the picked campaign), with why. Edit a template in the
         editor."""
@@ -947,6 +1018,7 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
             return (
                 no_update,
                 _msg("pick something to add first", False),
+                no_update,
                 no_update,
                 no_update,
             )
@@ -958,10 +1030,11 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
                 campaign or "",
                 why=(why or "").strip(),
                 simulation_only="on" in (simonly or []),
+                needs=list(needs or []),
             )
-            return (rev or 0) + 1, _msg(text), "", []
+            return (rev or 0) + 1, _msg(text), "", [], []
         except GuiError as exc:
-            return (rev or 0) + 1, _msg(str(exc), False), no_update, no_update
+            return (rev or 0) + 1, _msg(str(exc), False), *[no_update] * 3
 
     @app.callback(
         Output("rev", "data", allow_duplicate=True),
@@ -992,29 +1065,30 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
                 "checks": layout.checks_list(form.get("checks")),
                 "on_failure": form.get("on_failure") or "abort",
                 "save": layout.save_from(form.get("save")),
-                "needs": [
-                    n.strip() for n in (form.get("needs") or "").split(",") if n.strip()
-                ],
+                "needs": list(form.get("needs") or []),
+                "analysis": form.get("analysis") or "",
                 "notes": form.get("notes") or "",
                 "campaign": form.get("campaign") or "",
             }
             text = bridge.save_job(selected["key"], fields)
         except (GuiError, ValueError) as exc:
             return no_update, _msg(str(exc), False), no_update, no_update
-        before = ((orig or {}).get("job") or {}).get("campaign") or ""
-        if fields["campaign"] != before:
-            # Another campaign, other design variables: the study is
-            # drawn again, so its tabs show that campaign's values --
-            # unless another tab has edits, which the redraw would drop.
+        was = (orig or {}).get("job") or {}
+        moved = fields["campaign"] != (was.get("campaign") or "")
+        if moved or fields["analysis"] != (was.get("analysis") or ""):
+            # Another campaign, other design variables; another analysis,
+            # other outputs: the study is drawn again with them -- unless
+            # another tab has edits, which the redraw would drop.
             dirty = _unsaved(
                 form_layout.current_values(ff, ff_ids, fo, fo_ids), [], [], orig
             )
             if not dirty:
                 return (rev or 0) + 1, _msg(text), no_update, dict(selected)
-            text += (
-                f"; {', '.join(dirty)} still show the old campaign's values: "
-                f"save them, then open the study again to see the new ones"
-            )
+            if moved:
+                text += (
+                    f"; {', '.join(dirty)} still show the old campaign's values: "
+                    f"save them, then open the study again to see the new ones"
+                )
         orig = dict(orig or {})
         orig["job"] = form
         return (rev or 0) + 1, _msg(text), orig, no_update
@@ -1245,9 +1319,9 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
             {**selected, "key": made} if made != key else no_update,
         )
 
-    def _requeue_one(name, rev, exact=False):
+    def _requeue_one(name, rev):
         try:
-            text = bridge.requeue(name, exact)
+            text = bridge.requeue(name)
         except GuiError as exc:
             return (rev or 0) + 1, _msg(str(exc), False), no_update
         return (rev or 0) + 1, _msg(text), {"kind": "queue", "key": _queued_key(text)}
@@ -1350,7 +1424,7 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
             if trig == "btn-stop":
                 return _msg(bridge.stop()), (rev or 0) + 1
             bridge.reload()
-            return _msg("catalog reloaded"), (rev or 0) + 1
+            return _msg("templates reloaded"), (rev or 0) + 1
         except GuiError as exc:
             return _msg(str(exc), False), (rev or 0) + 1
 
@@ -1389,9 +1463,9 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         count = len((snap or {}).get("rows") or [])
         return True, (
             f"{words.get('live', 'Run').capitalize()} the {count} queued "
-            f"{words.get('task', 'task')}(s), in order? This uses the real "
-            f"solver and writes the {words.get('store', 'store')} for "
-            f"those marked 'write back'."
+            f"{layout.plural(words.get('task', 'task'), count)}, in order? This "
+            f"uses the real solver, and those set to write back (when on target, "
+            f"or always) write the {words.get('store', 'store')}."
         )
 
     @app.callback(
@@ -1414,7 +1488,7 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         prevent_initial_call=True,
     )
     def _hide_inspect(_selected):
-        """Another study or template picked: its Inspect is closed."""
+        """Another study or template picked: its As JSON is closed."""
         return "", {"display": "none"}
 
     @app.callback(
@@ -1565,7 +1639,7 @@ def _unsaved(now: dict, fields, field_ids, orig) -> list[str]:
     dirty = sorted({k.split("|", 1)[0] for k, v in now.items() if before.get(k) != v})
 
     def differs(name, value) -> bool:
-        if name == "checks":  # listed in the order they were ticked
+        if name in ("checks", "needs"):  # in the order they were picked
             return sorted(value or []) != sorted(job.get(name) or [])
         return value != job.get(name)
 
@@ -1599,8 +1673,8 @@ def register_template_callbacks(app, bridge) -> None:
 
 
 def register_preview_callbacks(app, bridge) -> None:
-    """The pictures of what a study simulates, and a completed study's
-    convergence plot."""
+    """The pictures of what a study simulates, its folder, Validate, a
+    template's Rename, and the decision on a code change."""
 
     @app.callback(
         Output("preview-view", "children", allow_duplicate=True),
@@ -1618,25 +1692,9 @@ def register_preview_callbacks(app, bridge) -> None:
         if not pictures:
             return html.Div("this study runs no simulation", className="qs-small")
 
-        def one(data):
-            return html.Div(
-                [
-                    html.Img(
-                        src="data:image/png;base64," + data["png"],
-                        style={"width": "100%", "marginTop": "8px"},
-                    ),
-                    html.Div(data["caption"], className="qs-small"),
-                ]
-            )
-
         # One tab per solver run: the HFSS eigenmode model, then each
         # chained capacitance study, each drawn as that solver sees it.
-        return dcc.Tabs(
-            [
-                dcc.Tab(label=data.get("title", "study"), children=one(data))
-                for data in pictures
-            ]
-        )
+        return _pictures(pictures)
 
     # The queue's thumbnails. Two callbacks: the box opens at once, its
     # pictures follow (seconds, when they are drawn again).
@@ -1990,7 +2048,8 @@ def register_pins_callbacks(app, bridge) -> None:
 
 
 def register_editor_callbacks(app, bridge) -> None:
-    """+ New study, and the study sequence template editor."""
+    """+ New study, the template inputs, a study's type and sweep, loops
+    and the study sequence template editor."""
 
     @app.callback(
         Output("rev", "data", allow_duplicate=True),
@@ -2297,31 +2356,26 @@ def register_editor_callbacks(app, bridge) -> None:
         Output("loop-check", "children"),
         Output("loop-insert", "options"),
         Output({"type": "seq", "name": "loop_until_after"}, "options"),
+        Output({"type": "seq", "name": "loop_until_output"}, "options"),
         Input({"type": "seq", "name": ALL}, "value"),
         Input({"type": "seqrow", "field": ALL, "index": ALL}, "value"),
+        Input({"type": "seqrow", "field": ALL, "index": ALL}, "data"),
         State({"type": "seq", "name": ALL}, "id"),
-        State({"type": "seqrow", "field": ALL, "index": ALL}, "data"),
         State({"type": "seqrow", "field": ALL, "index": ALL}, "id"),
         State("seq-meta", "data"),
     )
-    def _loop_check(values, rvalues, ids, rdatas, rids, meta):
+    def _loop_check(values, rvalues, rdatas, ids, rids, meta):
         """A loop being made, checked as it is typed: what stops it, what
         each value gives, what its expressions can read."""
         form = {i["name"]: v for i, v in zip(ids or [], values or [])}
         rows = _rows_from(rvalues, rdatas, rids)
         names = [r["name"] for r in rows if r.get("name")]
         if not form.get("loop_on"):
-            return "", [], names
+            return "", [], names, no_update
         multi = not bridge.workspace.single
         try:
             result = bridge.loop_check(
-                {
-                    "key": form.get("key") or "",
-                    "name": form.get("name") or "",
-                    "campaign": form.get("campaign") or "",
-                    "studies": rows,
-                    "loop": layout.loop_from_form(form),
-                },
+                {"key": form.get("key") or "", **_sequence_form(form, meta, rows)},
                 (meta or {}).get("project") or "" if multi else "",
             )
         except GuiError as exc:
@@ -2329,7 +2383,13 @@ def register_editor_callbacks(app, bridge) -> None:
         # A loop that does not parse (an expression being typed) lists no
         # results: Insert result keeps what it listed.
         insert = result.get("insert") or (no_update if result.get("problems") else [])
-        return layout.loop_check_view(result), insert, names
+        # What it can stop on, with the tolerance it is judged with; the one
+        # picked stays listed.
+        outputs = result.get("outputs") or []
+        picked = form.get("loop_until_output")
+        if outputs and picked and picked not in [o["value"] for o in outputs]:
+            outputs = [*outputs, picked]
+        return layout.loop_check_view(result), insert, names, outputs or no_update
 
     # Insert result: at the cursor of the expression box last clicked
     # (assets/insert_at_cursor.js), then the picker is cleared.
@@ -2355,7 +2415,7 @@ def register_editor_callbacks(app, bridge) -> None:
         prevent_initial_call=True,
     )
     def _loop_rows_typed(values, ids, *texts):
-        """A loop's step, first round or when-converged rows, typed: the
+        """A loop's step, first round or once-on-target rows, typed: the
         YAML the editor saves, and what in them cannot be read."""
         trig = ctx.triggered_id
         if not isinstance(trig, dict):
@@ -2419,9 +2479,10 @@ def register_editor_callbacks(app, bridge) -> None:
         State({"type": "seqrow", "field": ALL, "index": ALL}, "id"),
         State("seq-add-task", "value"),
         State("seq-tasks", "data"),
+        State("analysis-choices", "data"),
         prevent_initial_call=True,
     )
-    def _seq_rows(_acts, _add, values, datas, ids, add_task, tasks):
+    def _seq_rows(_acts, _add, values, datas, ids, add_task, tasks, choices):
         trig = ctx.triggered_id
         if trig is None or (trig != "btn-seq-add" and not _clicked()):
             return no_update
@@ -2448,7 +2509,7 @@ def register_editor_callbacks(app, bridge) -> None:
                 m = n - 1 if action == "up" else n + 1
                 if 0 <= m < len(rows):
                     rows[n], rows[m] = rows[m], rows[n]
-        return layout.seq_rows(rows, tasks or [])
+        return layout.seq_rows(rows, tasks or [], choices)
 
     @app.callback(
         Output("rev", "data", allow_duplicate=True),
@@ -2494,20 +2555,7 @@ def register_editor_callbacks(app, bridge) -> None:
                 no_update,
             )
         catalog_key = f"{project}/{key}" if multi else key
-        data = {
-            "keep": meta.get("keep") or {},
-            "name": form.get("name") or "",
-            "why_ordered": form.get("why_ordered") or "",
-            "campaign": form.get("campaign") or "",
-            "defaults": {
-                "settings": form.get("d_settings") or "",
-                "checks": ", ".join(layout.checks_list(form.get("d_checks"))),
-                "save": layout.save_from(form.get("d_save")),
-                "on_failure": form.get("d_on_failure") or "abort",
-            },
-            "studies": _rows_from(rvalues, rdatas, rids),
-            "loop": layout.loop_from_form(form),
-        }
+        data = _sequence_form(form, meta, _rows_from(rvalues, rdatas, rids))
         overwrite = not meta.get("new") and not meta.get("from_code")
         # A file template whose file name was changed: renamed, then saved.
         rename_from = (meta.get("key") or "") if overwrite else ""
@@ -2522,6 +2570,25 @@ def register_editor_callbacks(app, bridge) -> None:
         except GuiError as exc:
             return no_update, _msg(str(exc), False), no_update
         return (rev or 0) + 1, _msg(text), {"kind": "sequence", "key": catalog_key}
+
+
+def _sequence_form(form: dict, meta: dict | None, rows: list[dict]) -> dict:
+    """The sequence editor's fields as ``Bridge.save_sequence`` and
+    ``loop_check`` take them."""
+    return {
+        "keep": (meta or {}).get("keep") or {},
+        "name": form.get("name") or "",
+        "why_ordered": form.get("why_ordered") or "",
+        "campaign": form.get("campaign") or "",
+        "defaults": {
+            "settings": form.get("d_settings") or "",
+            "checks": ", ".join(layout.checks_list(form.get("d_checks"))),
+            "save": layout.save_from(form.get("d_save")),
+            "on_failure": form.get("d_on_failure") or "abort",
+        },
+        "studies": rows,
+        "loop": layout.loop_from_form(form),
+    }
 
 
 def _rows_from(values, datas, ids) -> list[dict]:

@@ -26,7 +26,8 @@ def results_for(project, job) -> tuple[dict, dict]:
     ``{name: {output: {"value", "unit", "error"}}}`` of the latest
     successful run of every study it needs (by its name in
     ``needs_named``, and by its id); ``sources`` is ``{name: {"run":
-    folder name, "design_variables": {...}}}``."""
+    folder name, "design_variables": {...}, "swept": [...]}}`` (what
+    it swept, if it did)."""
     names = _names(project, job)
     values_file = getattr(project.backend, "values_file", None)
     results: dict[str, dict] = {}
@@ -83,7 +84,7 @@ def outputs_of(run: Path, words) -> dict[str, dict]:
     record = st.result_of(run)
     try:
         declared = load_job(run, words).declared_outputs
-    except Exception:  # noqa: BLE001 -- a run from before declarations
+    except Exception:  # noqa: BLE001 -- a job.yaml that cannot be read
         declared = {}
     # An analysis that did not hold (a reanalysis, say) is not a result.
     values = dict(record.get("values") or {}) if record.get("analysis_ok", True) else {}

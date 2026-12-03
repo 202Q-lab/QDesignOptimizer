@@ -1,4 +1,4 @@
-"""Moving a study in the run order (2026-11-16): ``Workspace.move``, the
+"""Moving a study in the run order: ``Workspace.move``, the
 command line's ``move`` (for an agent reordering the queue) and the
 machine-wide lock every order write is made under."""
 
@@ -80,7 +80,7 @@ def test_the_gui_arrows_move_through_the_same_path(project):
     assert project.queue.ids() == [a, c, b]
 
 
-def test_an_order_write_waits_for_another_process_s(project, monkeypatch):
+def test_an_order_write_waits_for_another_process_s(project):
     """The file lock is what keeps a command line move and a GUI move
     apart; here another holder is a second thread holding the file lock
     directly (another process would hold it the same way)."""

@@ -1,4 +1,4 @@
-"""The smaller findings of the port's second review (2026-11-12)."""
+"""Regressions in judging, units and reading files."""
 
 import math
 
@@ -99,7 +99,7 @@ def test_numbers_written_yaml_1_1_style_reach_qdo_as_numbers():
         }
     )
     assert study.delta_f == 1e-3 and study.nbr_passes == 15
-    # Digits that are names stay names (third review).
+    # Digits that are names stay names.
     assert study.qiskit_component_names == ["1", "Q"]
     assert study.port_list == [["Q", "2", 50]]
     assert study.design_name == "2025"

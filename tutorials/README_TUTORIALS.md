@@ -97,7 +97,7 @@ A scalability benchmark for the ANMod optimizer showcasing an abstract mathemati
 
 ## 4. `example_simulation_sequencer/`
 
-The studies of `examples_coupled_transmon_chip/` as a queue, with `qdesignoptimizer.sequencer`. A study is a folder of YAML files made from the project's templates when it is queued; studies run one at a time and a converged one writes its tuned design variables back for the next. See its `README.md`.
+The studies of `examples_coupled_transmon_chip/` as a queue, with `qdesignoptimizer.sequencer`. A study is a folder of YAML files made from the project's templates when it is queued; studies run one at a time and one that ends on target writes its tuned design variables back for the next. See its `README.md`.
 
 **You will learn:**
 - How to plug a QDO design into the sequencer with one adapter (`simulations/sequencer.py`)
@@ -109,3 +109,5 @@ The studies of `examples_coupled_transmon_chip/` as a queue, with `qdesignoptimi
 |---|---|---|
 | `demo/` | not needed | Tiny projects that "solve" in 5 s: try the queue, runner and GUI |
 | `coupled_transmon_chip/` | needed | The tutorial chip's studies as templates, a study sequence `tune_Q1` |
+| `tunable_coupler_chip/` | needed | The tunable-coupler chip, all five modes in one eigenmode solve |
+| `tunable_coupler_partitioned/` | needed | The same chip in three smaller solves, tuned in rounds |

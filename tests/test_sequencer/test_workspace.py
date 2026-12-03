@@ -14,7 +14,6 @@ from qdesignoptimizer.sequencer.engine.queue import QueueError
 from qdesignoptimizer.sequencer.engine.runner import Runner, RunRefused
 from qdesignoptimizer.sequencer.engine.workspace import (
     find_adapters,
-    open_workspace,
     user_home,
 )
 

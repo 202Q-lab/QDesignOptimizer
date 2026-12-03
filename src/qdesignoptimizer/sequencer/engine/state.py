@@ -4,7 +4,9 @@
 ``<out>/runner.lock``   one runner per project at a time
 ``<out>/runner.log``    everything the runner logged
 ``<out>/STOP``          present = stop once the current study is done
-``<study>/result.json`` one study's outcome (running / done / failed)
+``<out>/STOP_NOW``      present = cut off the study being solved
+``<study>/result.json`` one study's outcome (running / committing /
+                        done / failed / stopped)
 
 The runner writes them, atomically; the GUI, a shell or an agent over
 Remote Control read the same files, so closing the GUI never orphans a
@@ -82,14 +84,16 @@ def order_guard():
             lock.__exit__(None, None, None)
 
 
-#: Study statuses (``queued`` is never written: a folder in queue/ is).
-QUEUED, RUNNING, DONE, FAILED = "queued", "running", "done", "failed"
+#: Study statuses, in ``result.json`` (a queued study has none).
+RUNNING, DONE, FAILED = "running", "done", "failed"
 #: Written just before the store is written back, so a runner that dies
 #: there leaves a record the next one can settle against the store.
 COMMITTING = "committing"
 #: A sweep study stopped between its points (``stop``): it keeps the
 #: points it finished, is not a failure, and does not satisfy ``needs``.
 STUDY_STOPPED = "stopped"
+#: The outcome of a study cut off at its ``timeout_hours`` (status failed).
+TIMED_OUT = "timed_out"
 #: Runner statuses.
 IDLE, BUSY, FINISHED, STOPPED, ABORTED, ERROR = (
     "idle",
@@ -124,8 +128,13 @@ def stamp() -> str:
 
 
 def write_text(path: Path, text: str, seconds: float = 1.0) -> None:
-    """Write a text file atomically (temp file + ``os.replace``), as
-    ``write_json`` does: a reader never sees half of it."""
+    """Write a text file atomically (temp file + ``os.replace``): a
+    reader never sees half of it.
+
+    Windows refuses ``os.replace`` while a reader holds the target (the
+    GUI polls, the virus scanner looks), so it retries for ``seconds``;
+    on giving up the temp file is removed and the error raised.
+    """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(
@@ -133,6 +142,8 @@ def write_text(path: Path, text: str, seconds: float = 1.0) -> None:
     )
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(text)
+        # On disk before the rename: after a power cut the file is the
+        # old one or the new one, never an empty one.
         handle.flush()
         os.fsync(handle.fileno())
     deadline = time.monotonic() + seconds
@@ -151,35 +162,8 @@ def write_text(path: Path, text: str, seconds: float = 1.0) -> None:
 
 
 def write_json(path: Path, data: Any, seconds: float = 1.0) -> None:
-    """Write JSON atomically (temp file + ``os.replace``).
-
-    Windows refuses ``os.replace`` while a reader holds the target (the
-    GUI polls, the virus scanner looks), so it retries for ``seconds``;
-    on giving up the temp file is removed and the error raised.
-    """
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}-", suffix=".json")
-    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-        json.dump(data, handle, indent=2, default=_jsonable)
-        handle.write("\n")
-        # On disk before the rename: after a power cut the file is the
-        # old one or the new one, never an empty one.
-        handle.flush()
-        os.fsync(handle.fileno())
-    deadline = time.monotonic() + seconds
-    while True:
-        try:
-            os.replace(tmp, path)
-            return
-        except PermissionError:
-            if time.monotonic() > deadline:
-                try:
-                    os.unlink(tmp)
-                except OSError:
-                    pass
-                raise
-            time.sleep(0.05)
+    """Write JSON atomically (``write_text``)."""
+    write_text(path, json.dumps(data, indent=2, default=_jsonable) + "\n", seconds)
 
 
 def read_json(path: Path) -> Any | None:
@@ -299,8 +283,7 @@ class QueueBusy(QueueError, LockHeld):
 class RunnerLock:
     """A held runner lock; ``release_lock`` gives it back."""
 
-    def __init__(self, path: Path, handle):
-        self.path = path
+    def __init__(self, handle):
         self.handle = handle
 
 
@@ -370,13 +353,11 @@ def acquire_lock(out_dir: Path, wait: float = 1.0) -> RunnerLock:
             else "another process"
         )
         raise LockHeld(who)
-    return RunnerLock(path, handle)
+    return RunnerLock(handle)
 
 
-def release_lock(lock: RunnerLock | None) -> None:
-    """Give a held lock back (None is a no-op)."""
-    if lock is None:
-        return
+def release_lock(lock: RunnerLock) -> None:
+    """Give a held lock back."""
     _unlock(lock.handle)
     lock.handle.close()
 

@@ -26,8 +26,9 @@ its file and left out when the study is built.
 
 An opt-target entry also carries what is the sequencer's, not QDO's
 (``ENTRY_KEYS``): its ``name``, ``why``, ``active``, ``tolerance`` (how
-close counts as on target) and ``simulation`` (the kind of study it is
-tuned in). None of them reaches the OptTarget.
+close counts as on target), ``simulation`` (the kind of study it is
+tuned in), ``only_in``/``not_in`` (the templates it is for) and ``made_by``
+(the helper that made it). None of them reaches the OptTarget.
 """
 
 from __future__ import annotations
@@ -101,22 +102,20 @@ def _trusted(module_name: str) -> bool:
     )
 
 
-def _check_allowed(module_name: str, what: str, role: str | None = None) -> None:
-    roles = [role] if role else list(ROLE_MODULES)
-    allowed = set().union(*(ROLE_MODULES[r] for r in roles))
+def _check_allowed(module_name: str, what: str, role: str) -> None:
+    allowed = ROLE_MODULES[role]
     if module_name not in allowed and not _trusted(module_name):
         raise CodecError(
             f"{what} is in {module_name}, which a study file may not name "
-            f"{'as ' + role + ': ' if role else ''}"
+            f"as {role}: "
             f"(allowed: {sorted(allowed)}; a project adds its own "
             f"through QDOProject.code_modules)"
         )
 
 
-def ref_of(obj: Any, role: str | None = None) -> str:
+def ref_of(obj: Any, role: str) -> str:
     """``module:name`` of an importable top-level function or class,
-    refused unless it may be read back as an entry of kind ``role`` (any
-    kind when None)."""
+    refused unless it may be read back as an entry of kind ``role``."""
     qual = getattr(obj, "__qualname__", "")
     module = getattr(obj, "__module__", "")
     if not module or not qual or "<" in qual or "." in qual:
@@ -177,9 +176,7 @@ def encode(value: Any, where: str = "value") -> Any:
     Raises:
         CodecError: For something with no faithful file form.
     """
-    if value is None or isinstance(value, (bool, int, str)):
-        return value
-    if isinstance(value, float):
+    if value is None or isinstance(value, (bool, int, float, str)):
         return value
     if hasattr(value, "item") and not hasattr(value, "__len__"):
         return encode(value.item(), where)  # numpy scalar
@@ -648,13 +645,13 @@ def _formula(prop_to) -> str | None:
     the helper worked out from its arguments) is filled in as the value it
     had; then checked against the lambda on random values."""
     import ast
-    import inspect
     import random
 
     if prop_to is None or getattr(prop_to, "__name__", "") != "<lambda>":
         return None
     try:
-        tree = ast.parse(Path(inspect.getsourcefile(prop_to)).read_text("utf-8"))
+        source = inspect.getsourcefile(prop_to) or ""
+        tree = ast.parse(Path(source).read_text("utf-8"))
     except (OSError, TypeError, SyntaxError):
         return None
     line = prop_to.__code__.co_firstlineno

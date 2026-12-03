@@ -1,9 +1,8 @@
-"""Launching in the background; the picture of a study's components."""
+"""The picture of a study's components."""
 
 from __future__ import annotations
 
 import base64
-import time
 from types import SimpleNamespace
 
 import pytest
@@ -12,25 +11,6 @@ from qdesignoptimizer.sequencer.app.queue_state import Bridge, GuiError
 from qdesignoptimizer.sequencer.backends import qdo_preview
 
 from .helpers import make_project
-
-
-@pytest.fixture
-def bridge(tmp_path):
-    return Bridge(project=make_project(tmp_path))
-
-
-def _wait(bridge, key, seconds=30):
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        status = bridge.launch_status(key)
-        if status and status["state"] != "running":
-            return status
-        time.sleep(0.05)
-    raise AssertionError("the launch did not finish")
-
-
-# -- launching in the background -------------------------------------------
-
 
 # -- airbridges where the renderer puts them -------------------------------
 
@@ -112,8 +92,10 @@ def test_a_picture_shows_only_the_study_s_components_with_bridges():
     )
     picture = qdo_preview.render(design, study, title="line_in")
     assert picture["components"] == ["line_in"]
-    assert picture["missing"] == ["nosuch"]
-    assert picture["bridges"] >= 2  # a 2 mm line at 500 um
+    assert "not in the design: nosuch" in picture["caption"]
+    assert "airbridges as the " in picture["caption"]
+    bridges = int(picture["caption"].split("; ")[1].split(" ")[0])
+    assert bridges >= 2  # a 2 mm line at 500 um
     # Where the plot is in the picture, for the queue's thumbnail.
     left, top, right, bottom = picture["box"]
     assert 0 < left < right < 1 and 0 < top < bottom < 1

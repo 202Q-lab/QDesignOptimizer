@@ -7,16 +7,28 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 - `qdesignoptimizer.sequencer`: a queue of QDO studies run one at a time. A study is a
-  folder of editable YAML files made from a project's MiniStudy and opt-target templates;
-  converged studies write their tuned design variables back; study sequences queue a sequence of
-  studies; a Dash GUI (`python -m qdesignoptimizer.sequencer.app`) and a CLI
-  (`python -m qdesignoptimizer.sequencer`) drive it. Ported from the qiskit-metal
-  `qdo_sequencer` package.
+  folder of editable YAML files made from a project's MiniStudy and opt-target templates; one
+  that ends on target writes its tuned design variables back for the next. With it come study
+  sequences, loops (studies repeated until an output is on target), parameter sweeps, analyses
+  of a study's results, campaigns with their own design variables, and reports (Markdown, PDF).
+  A Dash GUI (`qdo-seq-gui`, or `python -m qdesignoptimizer.sequencer.app`) and a CLI
+  (`qdo-seq`, or `python -m qdesignoptimizer.sequencer`) drive it;
+  `python -m qdesignoptimizer.sequencer guide` prints how an agent works the queue.
 - Tutorial `tutorials/example_simulation_sequencer/`: demo projects that run without Ansys,
-  and the coupled-transmon chip set up for the sequencer.
+  and the coupled-transmon and tunable-coupler chips set up for the sequencer.
+- `qdesignoptimizer.estimation.initial_design`: first guesses of resonator lengths and junction
+  inductances from the target frequencies; `estimation.junction`: a transmon's or SQUID's
+  frequency from its junction's Ej, Lj or normal resistance.
+- `DesignAnalysis(ansys_pictures=...)` saves a picture of the model at every render in Ansys.
+
+### Fixed
+- Partitioned designs: each MiniStudy solves its own eigenmode design when several are in one
+  Ansys project.
+- `ANModOptimizer`: the minimization scales its variables, so that it no longer stops a few
+  percent from the target.
 
 ### Changed
-- New dependencies: `dash` (the sequencer GUI) and `psutil`.
+- New dependencies: `dash` (the sequencer GUI) and `mistune` (its PDF reports).
 
 
 ## [0.2.0] - 2026-10-07

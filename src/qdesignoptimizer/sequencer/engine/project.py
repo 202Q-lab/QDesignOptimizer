@@ -316,15 +316,7 @@ class Project:
     def runs_of(self, job_id: str) -> list[Path]:
         """The completed folders of a study and of its requeued copies
         (``<id>_rN``), oldest start first."""
-        same = re.compile(re.escape(job_id) + r"(_r\d+)?$")
-        return sorted(
-            (
-                p
-                for p in self.queue.completed()
-                if same.match(parse_completed(p.name)[0])
-            ),
-            key=started_key,
-        )
+        return sorted(self.queue.runs_of(job_id), key=started_key)
 
     def pending_state(self, job_id: str) -> str:
         """``queued``, ``running`` or ``hold`` when the study or a
@@ -453,7 +445,7 @@ class Project:
                 continue
             if unit.dimensionless or not isinstance(entry, list):
                 continue
-            bare = []
+            bare: list[Any] = []
             for x in entry:
                 if isinstance(x, bool):
                     continue
@@ -800,7 +792,12 @@ class Project:
         return files
 
     def _declared(
-        self, task: str, analysis: dict, settings: dict, campaign: str, files: dict
+        self,
+        task: str,
+        analysis: dict | None,
+        settings: dict,
+        campaign: str,
+        files: dict,
     ) -> dict:
         """The outputs a study with ``analysis`` gives, with units, from
         the backend (``declared_outputs``), to fix in its ``job.yaml``.
@@ -1018,20 +1015,15 @@ class Project:
         queue.add(job, files, self.words)
         return job.id
 
-    def _next_sequence_id(self) -> str:
-        """``s<NN>`` past every study sequence queued, on hold or
-        completed."""
-        return self.queue.next_sequence_id()
-
     def check_templates(
-        self, deep: bool = True, summaries: dict[str, list[str]] | None = None
+        self, summaries: dict[str, list[str]] | None = None
     ) -> dict[str, list[str]]:
         """Fill in every queueable study and check it, without queueing:
         ``{key: problems}`` ([] for one that would run).
 
         Each is generated into a scratch folder exactly as ``add`` would
         and checked the way the runner checks a study before it runs it
-        (``deep``: objects and the design built). A template that drifted
+        (objects and the design built). A template that drifted
         -- a name the design no longer has, a target that does not build
         -- shows up here, not when someone queues it.
         """
@@ -1054,7 +1046,7 @@ class Project:
                     found[spec.key] = [str(exc)]
                     continue
                 found[spec.key] = self.problems(
-                    job_id, deep=deep, folder=scratch.folder(job_id)
+                    job_id, deep=True, folder=scratch.folder(job_id)
                 )
                 summary = getattr(self.backend, "targets_summary", None)
                 if summaries is not None and summary is not None:
@@ -1075,7 +1067,7 @@ class Project:
     ) -> str:
         """Start a loop (a study sequence with ``repeat:``,
         ``engine/loop.py``). Returns its id (``L03``); its first study is
-        queued at the top at once, or it waits for the loop running here.
+        queued at the end of the queue.
 
         Raises:
             QueueError: For an unknown study, or a loop that cannot judge
@@ -1157,12 +1149,21 @@ class Project:
         with st.order_guard():
             ids: list[str] = []
             try:
-                sequence_id = self._next_sequence_id()
+                sequence_id = self.queue.next_sequence_id()
                 for n, (entry, (files, by), default, outs) in enumerate(
                     zip(spec.entries, generated, defaults, declared), 1
                 ):
                     spec_t = catalog.task(entry.task)
                     assert spec_t is not None  # unknown tasks were refused above
+                    # What it uses: by default every earlier study of the
+                    # sequence that writes back.
+                    uses = (
+                        entry.needs
+                        if entry.needs is not None
+                        else tuple(
+                            k for k, e in enumerate(spec.entries[: n - 1], 1) if e.save
+                        )
+                    )
                     job = Job(
                         id=self.queue.new_id(entry.task, sequence_id, spec.key),
                         task=entry.task,
@@ -1172,26 +1173,13 @@ class Project:
                         declared_outputs=outs,
                         needs_named={
                             spec.entries[k - 1].name: ids[k - 1]
-                            for k in (entry.needs or [])
+                            for k in uses
                             if spec.entries[k - 1].name
                         },
                         checks=list(entry.checks or []),
                         save=entry.save or False,
                         on_failure=entry.on_failure or "abort",
-                        # What it uses: by default every earlier study of the
-                        # sequence that writes back.
-                        needs=[
-                            ids[k - 1]
-                            for k in (
-                                entry.needs
-                                if entry.needs is not None
-                                else [
-                                    k
-                                    for k, e in enumerate(spec.entries[: n - 1], 1)
-                                    if e.save
-                                ]
-                            )
-                        ]
+                        needs=[ids[k - 1] for k in uses]
                         # Studies queued before the sequence (another
                         # sequence's, a loop) it waits for: every entry.
                         + [x for x in needs or [] if x],
@@ -1248,24 +1236,23 @@ class Project:
             raw = yaml.safe_load(Path(spec.source).read_text(encoding="utf-8"))
             if isinstance(raw, dict):
                 return raw
-        studies = []
-        for entry in spec.entries:
-            item: dict[str, Any] = {self.words.task: entry.task}
-            if entry.settings:
-                item["settings"] = dict(entry.settings)
-            if entry.checks is not None:
-                item["checks"] = list(entry.checks)
-            if entry.save is not None:
-                item["save"] = entry.save
-            if entry.on_failure:
-                item["on_failure"] = entry.on_failure
-            if entry.notes:
-                item["notes"] = entry.notes
-            studies.append(item)
-        raw = {"name": spec.label, "why_ordered": spec.why_ordered, "studies": studies}
+        from .loop import entry_raw, repeat_raw
+
+        out: dict[str, Any] = {"name": spec.label, "why_ordered": spec.why_ordered}
+        if spec.loop:
+            out["repeat"] = repeat_raw(spec.loop)
+        else:
+            out["studies"] = studies = []
+            for entry in spec.entries:
+                item = {k: v for k, v in entry_raw(entry, []).items() if v != ""}
+                if entry.needs is not None:  # [] waits for nothing
+                    item["needs"] = list(entry.needs)
+                if entry.on_failure:
+                    item["on_failure"] = entry.on_failure
+                studies.append(item)
         if spec.campaign:
-            raw["campaign"] = spec.campaign
-        return raw
+            out["campaign"] = spec.campaign
+        return out
 
     def sequence_from_code(self, key: str) -> bool:
         """Whether study sequence ``key`` is built in the adapter's code

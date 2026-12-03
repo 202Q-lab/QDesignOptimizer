@@ -10,7 +10,7 @@ and the like are skipped), so a parent folder opens every design in it.
 
 Every study stays in its own project's ``out/queue/<id>/`` and moves to
 that project's ``out/completed/``: a project is complete on its own and
-opens alone exactly as before. What several projects share:
+opens alone too. What several projects share:
 
 * **the order** -- ``<state>/order.json``, a list of ``<project>/<id>``;
   every reorder also writes each project's own ``order.json``, so a
@@ -19,7 +19,7 @@ opens alone exactly as before. What several projects share:
   where ``<state>`` is a folder per set of projects under the user's
   ``qdo_sequencer`` folder (``QDO_SEQUENCER_HOME`` overrides it).
 
-One project alone keeps everything in its ``out/``, as it always did.
+One project alone keeps everything in its ``out/``.
 Either way a runner also takes the machine lock (``<home>/runner.lock``),
 so two runners -- two GUIs, a GUI and a shell -- never solve at once.
 
@@ -190,7 +190,7 @@ class Workspace:
 
     @classmethod
     def of(cls, project: Project, ref: str = "") -> Workspace:
-        """One project, as before: everything in its ``out/``."""
+        """One project: everything in its ``out/``."""
         return cls([project], [ref] if ref else [])
 
     # -- names -----------------------------------------------------------

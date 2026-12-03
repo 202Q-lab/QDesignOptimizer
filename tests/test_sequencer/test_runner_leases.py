@@ -1,4 +1,4 @@
-"""Which queued study the runner starts (2026-11-16): the first that may
+"""Which queued study the runner starts: the first that may
 start. At one being edited the queue pauses until the edit is done; one
 whose ``needs`` have not all run successfully is passed over and the
 studies after it move up."""

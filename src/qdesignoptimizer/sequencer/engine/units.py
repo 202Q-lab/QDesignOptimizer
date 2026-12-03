@@ -7,8 +7,8 @@ quotients of them with optional integer powers (``Hz/um``, ``um^2``,
 ``1/s``). ``""`` is dimensionless. A quantity outside an expression is
 written ``<number>[ ]<unit>`` (``8177um``, ``"110.33 um"``).
 
-What uses it: parameter specs (a parameter's unit), and later the
-declared outputs of analyses and the unit tracking of expressions.
+What uses it: parameter specs (a parameter's unit), the declared
+outputs of analyses and the unit tracking of expressions.
 """
 
 from __future__ import annotations
@@ -123,7 +123,7 @@ def _join(a: str, op: str, b: str) -> str:
     return f"{a}{op}{b}"
 
 
-_FACTOR = re.compile(r"^\s*([A-Za-zµ]+|1)\s*(?:(?:\^|\*\*)\s*(-?\d+))?\s*$")
+_FACTOR = re.compile(r"^\s*([A-Za-zµ]+|1)\s*(?:\^\s*(-?\d+))?\s*$")
 
 
 def parse_unit(text: str | None) -> Unit:

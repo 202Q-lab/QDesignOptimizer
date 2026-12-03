@@ -294,9 +294,9 @@ def _gds_renderer(design):
 
 
 def junctions(design) -> list[dict]:
-    """Each junction of the design: ``{"component", "name", "x", "y",
-    "ends", "length_um", "width_um"}`` -- its line's middle and ends,
-    its length and width, all in um."""
+    """Each junction of the design: ``{"component", "x", "y", "ends",
+    "length_um", "width_um"}`` -- its line's middle and ends, its length
+    and width, all in um."""
     import math
 
     table = design.qgeometry.tables.get("junction")
@@ -313,7 +313,6 @@ def junctions(design) -> list[dict]:
         out.append(
             {
                 "component": str(names.get(row["component"], row["component"])),
-                "name": str(row["name"]),
                 "x": (x0 + x1) / 2 * unit,
                 "y": (y0 + y1) / 2 * unit,
                 "ends": [(x0 * unit, y0 * unit), (x1 * unit, y1 * unit)],

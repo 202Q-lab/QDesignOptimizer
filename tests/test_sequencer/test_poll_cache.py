@@ -1,4 +1,4 @@
-"""The GUI's 2-second poll (2026-11-16): a study is read again only when
+"""The GUI's 2-second poll: a study is read again only when
 its own files change, so the poll stays cheap with a long queue."""
 
 from __future__ import annotations
