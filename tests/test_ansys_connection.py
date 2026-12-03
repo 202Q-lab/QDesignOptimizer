@@ -315,6 +315,45 @@ def test_repeated_iterations_with_scattering_studies(ansys, design):
             assert solved.mesh_link == ("eig", "Setup : LastAdaptive")
 
 
+def make_analysis_with_all_study_types(design):
+    return make_analysis(
+        design,
+        capacitance_matrix_studies=[CapacitanceMatrixStudy([]) for _ in range(2)],
+        scattering_parameters_studies=[scattering_study(mode) for mode in MODES],
+    )
+
+
+def check_iteration_with_all_study_types(analysis, ansys):
+    eig, *others = run_iteration(analysis, ansys)
+    assert eig[:5] == eigenmode()
+    assert [(s.design, s.kind, s.setup) for s in others] == [
+        ("Design_q3d", "Matrix", "Setup"),
+        ("Design_q3d", "Matrix", "Setup"),
+        ("eig_scattering", "HfssDriven", "Setup_QDO"),
+        ("eig_scattering", "HfssDriven", "Setup_QDO"),
+    ]
+    scattering = others[2:]
+    assert [float(s.freq.removesuffix("GHz")) for s in scattering] == ansys.freqs
+    assert {s.mesh_link for s in scattering} == {("eig", "Setup : LastAdaptive")}
+
+
+def test_repeated_iterations_with_all_study_types(ansys, design):
+    analysis = make_analysis_with_all_study_types(design)
+    for i in range(3):
+        ansys.freqs = [6.0 - 0.1 * i, 7.0 - 0.1 * i]
+        check_iteration_with_all_study_types(analysis, ansys)
+
+
+def test_switching_capacitance_studies_only_on_and_off(ansys, design):
+    analysis = make_analysis_with_all_study_types(design)
+    for _ in range(2):
+        check_iteration_with_all_study_types(analysis, ansys)
+        analysis.mini_study.run_capacitance_studies_only = True
+        solved = run_iteration(analysis, ansys)
+        assert [(s.design, s.kind) for s in solved] == [("Design_q3d", "Matrix")] * 2
+        analysis.mini_study.run_capacitance_studies_only = False
+
+
 def test_same_air_bridges_in_eigenmode_and_scattering_design(ansys, design):
     """HFSS refuses to reuse the eigenmode mesh if the geometries differ."""
     AirBridge(design, "bridge")
