@@ -270,7 +270,7 @@ def make_design_analysis(mini_study):
     analysis.render_qiskit_metal = MagicMock()
     analysis.setup = MagicMock()
     analysis.optimization_results = []
-    analysis.plot_settings = None
+    analysis.plot_settings = {}  # no progress figures
     analysis.design_analysis_version = "test"
     analysis.save_path = None
     analysis.update_design_variables = False
@@ -362,7 +362,6 @@ class TestWorkflow:
 
     def test_figure_stays_open_after_plotting_the_progress(self, study):
         analysis = make_design_analysis(make_mini_study(study))
-        analysis.plot_settings = {}
         for _ in range(2):
             analysis.optimize_target({}, {})
             assert plt.get_figlabels() == [f"Scattering study for {RESONATOR}"]
@@ -378,6 +377,26 @@ class TestWorkflow:
             if save_figures
             else []
         )
+
+    @pytest.mark.parametrize("plot_settings", [None, {}])
+    def test_no_figures_without_plot_settings(self, study, plot_settings):
+        analysis = make_design_analysis(make_mini_study(study))
+        analysis.plot_settings = plot_settings
+        del analysis.run_epr  # use the real method
+        analysis.mini_study.jj_setup = {"jj": {}}
+        analysis.extracted_junctions_for_epr()
+        analysis.pinfo = analysis.eig_solver = MagicMock()
+        analysis._update_optimized_params_epr = MagicMock()
+        with (
+            patch("qdesignoptimizer.design_analysis.epr") as epr,
+            patch("qdesignoptimizer.design_analysis.save_optimization_results"),
+            patch("qdesignoptimizer.design_analysis.deepcopy", lambda value: value),
+        ):
+            analysis.optimize_target({}, {})
+        epr_plot = epr.QuantumAnalysis.return_value.plot_hamiltonian_results
+        has_figures = plot_settings is not None
+        assert epr_plot.called == plt.show.called == has_figures
+        assert bool(plt.get_fignums()) == has_figures
 
     def test_figure_is_saved_without_save_path(self, study, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)

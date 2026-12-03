@@ -204,7 +204,8 @@ class DesignAnalysis:
         opt_targets (List[OptTarget]): List of target physical parameters to optimize and their design variable relationships.
         save_path (str): Location to save optimization results.
         update_design_variables (bool): Whether to automatically update design files with optimized values.
-        plot_settings (dict): Configuration for progress visualization plots.
+        plot_settings (dict): Configuration for progress visualization plots. If None, no figures
+            are created at all, e.g. for automatic optimizations.
         meshing_map (List[MeshingMap]): Custom mesh refinement configurations for specific components.
         minimization_tol (float): tolerance used to terminate the solution of an optimization step.
         is_part_of_partitioned_optimization (bool): Whether the optimization is a partition of part of
@@ -564,7 +565,8 @@ class DesignAnalysis:
                     cos_trunc=self.mini_study.cos_trunc,
                     fock_trunc=self.mini_study.fock_trunc,
                 )
-                self.epra.plot_hamiltonian_results()
+                if self.plot_settings is not None:
+                    self.epra.plot_hamiltonian_results()
                 freqs = self.epra.get_frequencies(numeric=True)
                 chis = self.epra.get_chis(numeric=True)
                 participation_ratio = (
@@ -832,7 +834,7 @@ class DesignAnalysis:
             updated_design_vars_input (dict): Manual design variable overrides
             system_optimized_params (dict): Manual system parameter overrides
             save_figures (bool): If True, save the progress figures and, for each iteration, the
-                figures of the scattering studies as png files
+                figures of the scattering studies as png files. Needs plot_settings.
 
         Note:
             Assumes modes are simulated in the same order as target frequencies for correct assignment.
@@ -960,7 +962,7 @@ class DesignAnalysis:
             )
 
         # After plot_progress, which closes all open figures
-        if simulate_eigenmodes:
+        if simulate_eigenmodes and self.plot_settings is not None:
             prefix = self.save_path or time.strftime("%Y%m%d-%H%M%S")
             iteration = len(self.optimization_results)
             for scattering_study in self.mini_study.scattering_parameters_studies:

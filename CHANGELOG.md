@@ -22,6 +22,8 @@ All notable changes to this project will be documented in this file.
   - `CapacitanceMatrixStudy` and the decay studies based on it: the defaults are size 2 and
     threshold `"300um"` instead of size 5 and `"400um"`. Set `hfss_wire_bond_size=5` and
     `hfss_wire_bond_threshold="400um"` to reproduce earlier results.
+- `DesignAnalysis(plot_settings=None)` creates no figures at all, e.g. for automatic optimizations.
+  Before, the figure of the EPR analysis was still created.
 - The default `minimization_tol` is 1e-17 instead of 1e-12
 - `DesignAnalysis.overwrite_parameters` updates the file which was passed to `create_chip_base` as
   `design_variables_file`, instead of always `design_variables.json`
