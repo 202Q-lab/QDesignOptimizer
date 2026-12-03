@@ -27,7 +27,7 @@ args:
       resonator_name: "second_cpw_name_tee_{branch}_"
       waveguide_name: "prime_cpw_name_tee_{branch}_"
       impedance_ohm: 50
-      resonator_type: lambda_4
+      resonator_type: lambda_2  # open at both ends: the tee and the qubit
       qiskit_component_names: ["name_resonator_{branch}_", "name_tee_{branch}_"]
       open_pins:
       - ["name_resonator_{branch}_", start]

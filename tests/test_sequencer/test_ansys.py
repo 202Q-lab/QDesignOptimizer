@@ -97,7 +97,7 @@ def test_a_loop_tunes_a_kappa_in_q3d(tmp_path):
     """A small loop in Ansys: the tutorial's
     study_sequences/tune_Q1_kappa_loop.yaml -- Q1's readout kappa (Q3D),
     measured and stepped until within 10% of 1 MHz. Starting at 600 um
-    (kappa about 0.55 MHz), one step of sqrt(target / measured) brings
+    (kappa about 0.28 MHz), one step of sqrt(target / measured) brings
     it in."""
     from qdesignoptimizer.sequencer.engine import loop as lp
 
@@ -123,9 +123,9 @@ def test_a_loop_tunes_a_kappa_in_q3d(tmp_path):
         rounds = state["history"]
         assert len(rounds) >= 2 and rounds[0]["verdict"] == "not met"
         first = rounds[0]["until"]["value"]
-        assert 0.3 < first < 0.8  # MHz at 600 um
+        assert 0.15 < first < 0.4  # MHz at 600 um
         step = rounds[0]["step"]["values"][var]
-        assert 700 < float(step.replace("um", "").strip()) < 950
+        assert 950 < float(step.replace("um", "").strip()) <= 1200
         assert rounds[-1]["verdict"] == lp.CONVERGED
         assert str(project.store_values()[var]).replace(" ", "") == step.replace(
             " ", ""

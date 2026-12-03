@@ -26,6 +26,9 @@ All notable changes to this project will be documented in this file.
   Ansys project.
 - `ANModOptimizer`: the minimization scales its variables, so that it no longer stops a few
   percent from the target.
+- Tutorial `examples_coupled_transmon_chip`: the capacitance study of a readout resonator's kappa
+  (`main_kappa_target_resonator.ipynb`) treated the half-wave resonators as quarter-wave ones and
+  gave twice their kappa.
 
 ### Changed
 - New dependencies: `dash` (the sequencer GUI) and `mistune` (its PDF reports).

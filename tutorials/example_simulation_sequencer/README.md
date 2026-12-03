@@ -663,7 +663,7 @@ sequence editor (Repeat as a loop) or as a file, and listed with
 - `coupled_transmon_chip/study_sequences/tune_Q1_kappa_loop.yaml`: Q1's
   readout kappa in Q3D, a few minutes a round. Started off target
   (`campaign set design_var_coupl_length_resonator_1_tee=600um --why
-  "..."`), it goes 0.555 MHz -> step to 805.5 um -> 1.026 MHz, on target.
+  "..."`), it measures 0.28 MHz and steps to about 1140 um.
 
 ```bash
 python -m qdesignoptimizer.sequencer tutorials/example_simulation_sequencer/coupled_transmon_chip sequence tune_Q1_kappa_loop --why "try a loop"
@@ -752,6 +752,9 @@ wrong value has consequences:
 
 In QDO the eigenmode kappa (f/Q) counts every port and loss in the
 model; the capacitance decay study counts only the named waveguide. A
-disagreement between the two can be real leakage. Check whether QDO's
+disagreement between the two can be real leakage, or the wrong
+`resonator_type`: `lambda_2` is a resonator open at both ends (as on the
+coupled-transmon chip), `lambda_4` one shorted at one end, with twice the
+kappa for the same capacitance. Check whether QDO's
 `nonlin` chi is the full or the half dispersive shift (pyEPR's is
 believed to be the full one) before using these numbers.
