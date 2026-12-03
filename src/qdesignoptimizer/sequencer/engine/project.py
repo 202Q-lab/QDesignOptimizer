@@ -38,6 +38,7 @@ from .job import (
     parse_completed,
     slug_name,
 )
+from .kept_code import changed_design, keep_now
 from .lease import LeaseHeld, check_free, drop_lease, lease_guard
 from .loading import load_backend
 from .queue import HOLD, FolderQueue, QueueError, _rename, started_key
@@ -197,10 +198,17 @@ class Project:
         changed = updates if changed is None else changed
         settle()
         hook = getattr(self.backend, "note_commit", None)
-        if hook is not None and changed:
+        ask = getattr(self.backend, "value_codes", None)
+        if hook is None:
+            return dict(changed)
+        codes = dict(ask(key)) if ask is not None and changed else {}
+        # Each with the code it was worked out with, not today's.
+        for code in sorted({codes.get(k, "") for k in changed}):
+            some = {k: v for k, v in changed.items() if codes.get(k, "") == code}
             source = {
                 "study": "",
                 "task": "",
+                **({"code": code} if code else {}),
                 "promoted_from": key,
                 "folder": cp.folder_of(self.root, key)
                 .relative_to(self.root)
@@ -209,7 +217,7 @@ class Project:
             }
             if parent:
                 source["campaign"] = parent
-            hook(dict(changed), {k: before.get(k) for k in changed}, source)
+            hook(some, {k: before.get(k) for k in some}, source)
         return dict(changed)
 
     def set_values(
@@ -221,7 +229,9 @@ class Project:
         Only values the store has; a new value keeps the dimension of the
         old one (``8245.95um`` for a length, not ``7GHz``) and is written
         in its unit, which the studies' own values and limits are in.
-        Returns what changed.
+        A value that stays the same is recorded too when it was worked out
+        with other code than today's: it was found to hold still. Returns
+        what changed.
 
         Raises:
             QueueError: For a bad campaign, a name the store does not
@@ -260,12 +270,20 @@ class Project:
                 number = units.convert(number, new, old)
                 values[name] = f"{number:.10g}{space}{old.name}"
         updates = {k: v for k, v in values.items() if before.get(k) != v}
-        if not updates:
-            return {}
-        changed = self.commit(updates, key)
-        changed = updates if changed is None else changed
-        self.note_values(key, changed, before, why, by)
-        return dict(changed)
+        ask = getattr(self.backend, "value_codes", None)
+        codes = dict(ask(key)) if ask is not None and len(updates) < len(values) else {}
+        outdated = changed_design(self, codes.values())
+        held = {
+            k: v
+            for k, v in values.items()
+            if k not in updates and codes.get(k, "") in outdated
+        }
+        changed = {}
+        if updates:
+            wrote = self.commit(updates, key)
+            changed = dict(updates if wrote is None else wrote)
+        self.note_values(key, {**changed, **held}, before, why, by)
+        return {**changed, **held}
 
     def note_values(
         self, key: str, changed: dict, before: dict, why: str = "", by: str = ""
@@ -274,9 +292,11 @@ class Project:
         outside a study; ``before``: the values until then."""
         hook = getattr(self.backend, "note_commit", None)
         if hook is not None and changed:
+            code = keep_now(self)
             source = {
                 "study": "",
                 "task": "",
+                **({"code": code} if code else {}),
                 "set_by": by,
                 "why": why,
                 "folder": "",

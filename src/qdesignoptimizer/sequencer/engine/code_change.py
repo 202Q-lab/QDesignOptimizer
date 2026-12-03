@@ -1,9 +1,10 @@
 """When a project's code changes while a study sequence is half run.
 
 A project names its code (``code_files()`` on the backend: for QDO the
-chip's ``design.py``, ``names.py``, its ``sequencer.py`` ...). Every run
-records the version of that code it ran with (``code`` in result.json, a
-hash of the files' contents).
+chip's ``design.py``, ``names.py``, its ``sequencer.py`` ... and the files
+these import). Every run records the version of that code it ran with
+(``code`` in result.json, a hash of the files' contents; the files
+themselves are in ``out/code/<version>/``, see ``kept_code.py``).
 
 * A study on its own just runs on the code there is when it starts: the
   runner reloads the project's code before the next study whenever it
@@ -63,6 +64,16 @@ def code_hashes(project) -> dict[str, str]:
     """``{file: short hash of its contents}`` of a project's code. A file
     is read again only when its size or time changed, or it changed in
     the last 2 s."""
+    out = _hashes(project)
+    if out != project.__dict__.get("_code_last"):
+        # An edited file may import others now: the list is asked again,
+        # or the code would seem to change a second time later on.
+        project.__dict__.pop("_code_files", None)
+        out = project.__dict__["_code_last"] = _hashes(project)
+    return dict(out)
+
+
+def _hashes(project) -> dict[str, str]:
     cache: dict[str, tuple] = project.__dict__.setdefault("_code_cache", {})
     out = {}
     for path in code_files(project):

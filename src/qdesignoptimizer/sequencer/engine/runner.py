@@ -76,6 +76,7 @@ from .code_change import (
     version_of,
 )
 from .job import ON_TARGET, JobError, load_job, parse_completed
+from .kept_code import keep, keep_versions
 from .lease import describe, read_lease
 from .project import Project
 from .queue import INPUTS, QueueError, load_job_from
@@ -347,7 +348,14 @@ class Runner:
         return aborted
 
     def _source(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-        self, job_id: str, task, sequence: dict, folder, settings=None, campaign=""
+        self,
+        job_id: str,
+        task,
+        sequence: dict,
+        folder,
+        settings=None,
+        campaign="",
+        code="",
     ) -> dict:
         root = Path(self.backend.out_dir).parent
         try:
@@ -362,6 +370,7 @@ class Runner:
             "folder": where,
             "settings": dict(settings or {}),
             **({"campaign": campaign} if campaign else {}),
+            **({"code": code} if code else {}),
             "written": st.now(),
         }
 
@@ -395,6 +404,7 @@ class Runner:
                     folder,
                     job.settings,
                     job.campaign,
+                    st.result_of(Path(folder)).get("code") or "",
                 ),
             )
         except Exception:  # noqa: BLE001 -- logged; the write stands
@@ -412,7 +422,13 @@ class Runner:
             sequence, settings, campaign = {}, {}, ""
         source = {
             **self._source(
-                record.get("id", path.name), task, sequence, path, settings, campaign
+                record.get("id", path.name),
+                task,
+                sequence,
+                path,
+                settings,
+                campaign,
+                record.get("code") or "",
             ),
             "recovered": True,
         }
@@ -520,9 +536,23 @@ class Runner:
 
     def _reload_if_changed(self, project) -> bool:
         """Reload a project's code before its next study if it changed
-        since it was loaded. False if it does not load: nothing of that
-        project may run until it does (``self.state.message`` says why);
-        it is tried again once the files change again."""
+        since it was loaded, and keep a copy of it (``kept_code``). False
+        if it does not load: nothing of that project may run until it does
+        (``self.state.message`` says why); it is tried again once the files
+        change again."""
+        for _ in range(5):
+            if not self._reload(project):
+                return False
+            try:
+                if keep(project, self._code[self.workspace.name_of(project)]):
+                    break
+            except Exception as exc:  # noqa: BLE001 -- studies run without
+                log.warning("no copy of the code is kept: %s", exc)
+                break
+            # Saved between the load and the copy: load that instead.
+        return True
+
+    def _reload(self, project) -> bool:
         name = self.workspace.name_of(project)
         now = code_hashes(project)
         before = self._code.setdefault(name, now)
@@ -921,6 +951,11 @@ class Runner:
         )
         self.state.save(out)
         version = version_of(self._code.get(self.workspace.name_of(self.project), {}))
+        try:
+            ran_with = keep_versions(self.project)
+        except Exception as exc:  # noqa: BLE001 -- the study runs without
+            log.warning("%s: the package versions are not recorded: %s", shown, exc)
+            ran_with = {}
         record = {
             "id": job_id,
             self.backend.words.task: job.task,
@@ -930,6 +965,7 @@ class Runner:
             **({"simulation_only": True} if job.simulation_only else {}),
             **({"loop": dict(job.loop)} if job.loop else {}),
             **({"code": version} if version else {}),
+            **({"versions": ran_with} if ran_with else {}),
             "status": st.RUNNING,
             "started": st.now(),
             # The same instant without the local-time ambiguity of the

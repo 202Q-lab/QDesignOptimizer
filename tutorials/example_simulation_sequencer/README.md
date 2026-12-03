@@ -598,10 +598,11 @@ qdesignoptimizer.sequencer guide` prints them. A chip project's own
   otherwise by number: `needs: [1]`, or `needs: []` for none.
 - **When the code changes.** The project names its code
   (`code_files()` in `sequencer.py`; by default the `.py` files among
-  `design_files()` and `sequencer.py` itself). Before each study the
-  runner reloads it if it changed, and every study records the version it
-  used (`code` in `result.json`); the GUI reloads too, and clears
-  pre-renders drawn with the old code. A study on its own just runs on
+  `design_files()` and `sequencer.py` itself); the files these import are
+  found, but a data file the design reads (a GDS, a table) must be named
+  there. Before each study the runner reloads it if it changed, and every
+  study records the version it used (`code` in `result.json`); the GUI
+  reloads too, and clears pre-renders drawn with the old code. A study on its own just runs on
   the new code. A study sequence that ran in part on the old code waits
   -- the rest of the queue moves up -- until you choose, in the GUI
   (its studies are tagged "code changed: continue or restart?") or with
@@ -609,6 +610,15 @@ qdesignoptimizer.sequencer guide` prints them. A chip project's own
   restart it: the whole sequence is queued again as a new sequence
   (`s008`, same name, each study noting `restarted_from: s007`) and the
   rest of the old one goes on hold; its results stay.
+- **The code each study ran with is kept**, one copy per version, in
+  `out/code/<version>/`, and `result.json` has the versions of
+  QDesignOptimizer and qiskit-metal (with the git commit, and the changes
+  not committed, of one used from a git folder). A completed study shows
+  what changed in the code since, line by line (or `code <study>`). A
+  study in a report and a design variable say "design code changed since"
+  when the chip they come from was drawn by other code than today's; only
+  the files `design_files()` names, and what they import, count for that,
+  and an edit of comments alone does not. Nothing is run again by itself.
 - Wait: `wait <id> ...` returns once each has run and prints its
   status, folder, outputs and what it wrote back (exit 0 done, 1 failed
   or on hold, 2 unknown, 3 `--timeout`). An agent runs it in the

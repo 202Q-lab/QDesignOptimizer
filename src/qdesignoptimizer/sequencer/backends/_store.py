@@ -171,8 +171,8 @@ def _record_writes(path, updates, previous, source, details) -> None:
     for name, value in updates.items():
         item = data.get(name) or {}
         latest = item.get("latest") or {}
-        same_run = latest.get("folder") == source.get("folder") and (
-            latest.get("study") == source.get("study")
+        same_run = all(
+            latest.get(k) == source.get(k) for k in ("folder", "study", "code")
         )
         if same_run and latest.get("value") == value:
             continue
@@ -220,6 +220,18 @@ def sources_text(store: Path) -> dict[str, str]:
         if name in current and current[name] != latest.get("value"):
             text = f"edited since; last written by {text}"
         out[name] = text
+    return out
+
+
+def codes(store: Path) -> dict[str, str]:
+    """``{value name: the version of the project's code it was set with}``
+    of the values that are still what was written then."""
+    current = read_json(store)
+    out = {}
+    for name, item in read_meta(store).items():
+        latest = (item or {}).get("latest") or {}
+        if latest.get("code") and current.get(name) == latest.get("value"):
+            out[name] = str(latest["code"])
     return out
 
 
@@ -302,6 +314,11 @@ class SwitchableStore:
                 }
             )
         return {"name": name, "purpose": purpose, "variables": variables}
+
+    def value_codes(self, campaign: str = "") -> dict[str, str]:
+        """The version of the project's code each value of the store was
+        set with, for those that say (``codes``)."""
+        return codes(self.store_for(campaign))
 
     def store_for(self, campaign: str = "") -> Path:
         """The store of campaign ``campaign`` ("" for the project)."""

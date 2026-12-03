@@ -52,6 +52,7 @@ from ..engine.backend import (
     TaskSpec,
     Words,
 )
+from ..engine.imports import imported
 from ..engine.job import dump_yaml
 from ..engine.resolve import fill
 from ..engine.sequence import load_sequence_dir
@@ -171,9 +172,10 @@ class FakeBackend(SwitchableStore):
         return {"seconds"}
 
     def code_files(self) -> list[Path]:
-        """``code.py`` in the project, when there is one (tests)."""
+        """``code.py`` in the project, when there is one, with what it
+        imports (tests)."""
         path = self.root / "code.py"
-        return [path] if path.exists() else []
+        return sorted(imported([path]).files) if path.exists() else []
 
     def reload(self) -> None:
         self.calls.append(("reload", ""))

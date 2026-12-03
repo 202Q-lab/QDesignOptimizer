@@ -2159,6 +2159,48 @@ def _points_table(points: list) -> Any:
     )
 
 
+#: Lines of a file's changes shown; the command ``code`` prints them all.
+CODE_LINES = 400
+
+
+def _code_view(code: dict) -> Any:
+    """What changed in the project's code since a study ran: a line, and
+    when opened the changed lines and where its own copy is."""
+
+    def line(text: str) -> Any:
+        # Green or red behind what was added or taken away.
+        colour = {"+": "#2e6b3a", "-": "#7d3535"}.get(text[:1])
+        style = {"background": colour} if colour else {}
+        return html.Div(text or " ", style=style)
+
+    parts: list[Any] = []
+    if code.get("versions"):
+        parts.append(html.Div(f"Ran with {code['versions']}", className="qs-small"))
+    if code.get("folder"):
+        parts.append(
+            html.Div(f"The code it ran with: {code['folder']}", className="qs-small")
+        )
+    for change in code.get("changes") or []:
+        text = change["diff"].splitlines()
+        more = len(text) - CODE_LINES
+        note = " (comments or layout only)" if change["text_only"] else ""
+        parts += [
+            html.Div([html.B(change["file"]), f" {change['what']}{note}"]),
+            html.Pre(
+                [line(t) for t in text[:CODE_LINES]]
+                + ([line(f"... {more} more lines")] if more > 0 else []),
+                className="qs-pre",
+                style={"maxHeight": "320px"},
+            ),
+        ]
+    summary = f"Code: {code['summary']}"
+    return html.Details(
+        [html.Summary(html.B(summary) if code.get("design") else summary), *parts],
+        className="qs-small",
+        style={"margin": "6px 0"},
+    )
+
+
 def _result_view(data: dict) -> Any:
     res = data.get("result") or {}
     lines = [
@@ -2178,6 +2220,8 @@ def _result_view(data: dict) -> Any:
             className="qs-muted",
         ),
     ]
+    if data.get("code"):
+        lines.append(_code_view(data["code"]))
     if data.get("points"):
         lines.append(_points_table(data["points"]))
     analysis = (data.get("job") or {}).get("analysis") or {}

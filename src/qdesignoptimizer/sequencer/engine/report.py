@@ -59,6 +59,7 @@ from typing import Any
 import yaml
 
 from . import flow as fl
+from . import kept_code as kc
 from . import pdf
 from . import state as st
 from .analysis import numbers
@@ -267,10 +268,18 @@ def _collect(workspace, keys: list[str]) -> list[dict]:
                 "simulation": simulation,
                 "ran_with": ran_with,
                 "loop": loop,
+                "code": result.get("code") or "",
+                "versions": result.get("versions") or {},
                 "_loop_state": loop_state,
                 "_backend": backend,
+                "_project": project,
             }
         )
+    for project in {id(r["_project"]): r["_project"] for r in out}.values():
+        mine = [r for r in out if r["_project"] is project]
+        changed = kc.changed_design(project, [r["code"] for r in mine])
+        for run in mine:
+            run["code_changed"] = changed.get(run["code"]) or []
     return out
 
 
@@ -674,6 +683,7 @@ def designs(runs: list[dict]) -> list[dict]:
             made = dict(hook(key[1]) or {})
         except Exception:  # noqa: BLE001 -- the report goes on without
             continue
+        _mark_variables(run.get("_project"), made.get("variables") or [])
         out.append(
             {
                 **made,
@@ -683,6 +693,37 @@ def designs(runs: list[dict]) -> list[dict]:
             }
         )
     return out
+
+
+def _mark_variables(project, variables: list[dict]) -> None:
+    """Note on each design value that was set with other design code than
+    today's which files changed (``code_changed``)."""
+    if project is None:
+        return
+    codes = {
+        v["name"]: str((v.get("written_by") or {}).get("code") or "")
+        for v in variables
+        if not v.get("edited")
+    }
+    changed = kc.changed_design(project, codes.values())
+    for variable in variables:
+        files = changed.get(codes.get(variable["name"], ""))
+        if files:
+            variable["code_changed"] = files
+
+
+def _code_lines(runs: list[dict]) -> list[str]:
+    """Which studies ran with other design code than today's."""
+    old = [r for r in runs if r.get("code_changed")]
+    if not old:
+        return []
+    files = sorted({f for r in old for f in r["code_changed"]})
+    who = "All of them" if len(old) == len(runs) else ", ".join(r["id"] for r in old)
+    return [
+        "",
+        f"**The design's code changed since:** {who} ran with another version of "
+        f"{', '.join(files)} than today's.",
+    ]
 
 
 def table_picture_name(n: int) -> str:
@@ -967,6 +1008,7 @@ def brief(
     lines.append(
         markdown_table(["Study", "Started", "Status", "Result", "Written"], rows)
     )
+    lines += _code_lines(runs)
     return "\n".join(lines) + "\n"
 
 
@@ -994,6 +1036,7 @@ def full(
     if runs:
         lines += ["", f"{level} Studies", ""]
         lines.append("How the design got here: the studies, in the order they ran.")
+        lines += _code_lines(runs)
     if flow and runs:
         lines += ["", f"{sub} Study flow", "", FLOW_TEXT]
         if flow_image:
@@ -1054,6 +1097,8 @@ def full(
             ("Why", run["why"]),
             ("Notes", run["notes"]),
             ("Folder", str(run["folder"])),
+            ("Software", kc.versions_text(run.get("versions") or {})),
+            ("Code", kc.mark(run.get("code_changed") or [])),
             ("No final layout", (run.get("simulation") or {}).get("layout", "")),
         ]
         lines += [f"- **{name}:** {_one_line(v)}" for name, v in facts if v]
@@ -1368,6 +1413,8 @@ def _loop_row(variable: dict, made: dict, backend, links: dict[str, str]) -> lis
     note = f"{how}, {when}" if when else how
     if variable.get("edited"):
         note = f"edited since; {note}"
+    if variable.get("code_changed"):
+        note += f"; {kc.mark(variable['code_changed'])}"
     return [
         _short_name(variable["name"]),
         _quantity(variable.get("value")),
@@ -1433,6 +1480,8 @@ def _set_by(variable: dict, links: dict[str, str] | None = None) -> str:
     note = ", ".join(p for p in (who, when) if p)
     if variable.get("edited"):
         note = f"edited since; {note}"
+    if note and variable.get("code_changed"):
+        note += f"; {kc.mark(variable['code_changed'])}"
     return f"*{note}*" if note else ""
 
 

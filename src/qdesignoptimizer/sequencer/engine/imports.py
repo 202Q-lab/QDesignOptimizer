@@ -1,0 +1,208 @@
+"""The files a Python file imports, and those they import.
+
+Read from the ``import`` lines, nothing is run: an import inside a
+function counts before the function was ever called, and the answer is
+the same in the GUI, the runner and the command line. An import whose
+name is worked out while the code runs is not found.
+"""
+
+from __future__ import annotations
+
+import ast
+import importlib
+import importlib.util
+import sys
+import sysconfig
+import time
+from functools import lru_cache
+from pathlib import Path
+from typing import Iterable, NamedTuple
+
+#: Recorded as packages (``packages.py``) and not followed, also when they
+#: are not installed but on the path: a project's own code is what it adds.
+PACKAGES = ("qdesignoptimizer", "qiskit_metal", "pyEPR")
+
+#: ``{file: ((its time and size), its imports)}``.
+_read: dict[Path, tuple[tuple[int, int], list[tuple[int, str, tuple[str, ...]]]]] = {}
+
+
+class Imported(NamedTuple):
+    """What some files import."""
+
+    #: The files themselves and the ones they import, of no package, each
+    #: with the name it is imported by: ``design.py``, ``lab/pads.py``.
+    files: dict[Path, str]
+    #: The installed packages they import (``numpy``, ``qiskit_metal``).
+    packages: set[str]
+
+
+def imported(starts: Iterable[str | Path]) -> Imported:
+    """The files ``starts`` import, directly or through another, with the
+    ``starts``. The standard library and installed packages are not
+    followed."""
+    importlib.invalidate_caches()
+    #: Each file, with the folder it is imported from (None: not known).
+    files: dict[Path, Path | None] = {}
+    packages: set[str] = set()
+    tops: dict[str, tuple[list[Path], Path | None] | None] = {}
+    todo: list[tuple[Path, Path | None]] = [(Path(p).resolve(), None) for p in starts]
+    while todo:
+        path, root = todo.pop()
+        if path in files:
+            files[path] = files[path] or root
+            continue
+        files[path] = root
+        for level, module, names in _imports(path):
+            if level:
+                parts = module.split(".") if module else []
+                folders = list(path.parents)[level - 1 : level]
+                todo += [(p, root) for p in _modules(folders, None, parts, names)]
+                continue
+            top, *parts = module.split(".")
+            if top in sys.stdlib_module_names:
+                continue
+            if top not in tops:
+                tops[top] = None if top in PACKAGES else _own(top)
+            found = tops[top]
+            if found is None:
+                if top in PACKAGES or _installed(top):
+                    packages.add(top)
+                continue
+            inside, own = found
+            above = inside[0].parent if inside else own.parent if own else None
+            todo += [
+                (p, above.resolve() if above else None)
+                for p in _modules(inside, own, parts, names)
+            ]
+    return Imported({p: _name(p, root) for p, root in files.items()}, packages)
+
+
+def _name(path: Path, root: Path | None) -> str:
+    if root is not None and root in path.parents:
+        return path.relative_to(root).as_posix()
+    return path.name
+
+
+def _imports(path: Path) -> list[tuple[int, str, tuple[str, ...]]]:
+    """A file's imports, ``(level, module, names)``; [] for one that is
+    not Python or does not read."""
+    if path.suffix != ".py":
+        return []
+    try:
+        stat = path.stat()
+        stamp = (stat.st_mtime_ns, stat.st_size)
+        known = _read.get(path)
+        # A file written just now may change again under the same time.
+        recent = time.time() - stat.st_mtime < 2.0
+        if known is not None and known[0] == stamp and not recent:
+            return known[1]
+        tree = ast.parse(path.read_bytes())
+    except (OSError, SyntaxError, ValueError):
+        return []
+    found: list[tuple[int, str, tuple[str, ...]]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found += [(0, a.name, ()) for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            names = tuple(a.name for a in node.names)
+            found.append((node.level, node.module or "", names))
+        elif isinstance(node, ast.Call):
+            # import_module("name") and __import__("name")
+            what = node.func
+            name = getattr(what, "attr", "") or getattr(what, "id", "")
+            first = node.args[0] if node.args else None
+            if (
+                name in ("import_module", "__import__")
+                and isinstance(first, ast.Constant)
+                and isinstance(first.value, str)
+                and first.value
+                and not first.value.startswith(".")
+            ):
+                found.append((0, first.value, ()))
+    _read[path] = (stamp, found)
+    return found
+
+
+def _modules(
+    folders: list[Path], own: Path | None, parts: list[str], names: tuple[str, ...]
+) -> list[Path]:
+    """The files that importing ``<package>.<parts>`` and ``names`` from it
+    reads, the package being in ``folders`` with its ``own`` file."""
+    out = [own] if own else [folder / "__init__.py" for folder in folders]
+    for part in parts:
+        module, folders = _in(folders, part)
+        out += module
+    for name in names:
+        out += _in(folders, name)[0]
+    return [p.resolve() for p in out if p.is_file()]
+
+
+def _in(folders: list[Path], name: str) -> tuple[list[Path], list[Path]]:
+    """The file of a module ``name`` in ``folders`` (none for a package
+    without ``__init__.py``), and the folders its own modules are in."""
+    inside = []
+    for folder in folders:
+        package = folder / name / "__init__.py"
+        if package.is_file():
+            return [package], [folder / name]
+        if (folder / f"{name}.py").is_file():
+            return [folder / f"{name}.py"], []
+        if (folder / name).is_dir():
+            inside.append(folder / name)
+    return [], inside
+
+
+def _spec(top: str):
+    try:
+        return importlib.util.find_spec(top)
+    except Exception:  # noqa: BLE001 -- not importable: not found
+        return None
+
+
+@lru_cache(maxsize=1)
+def _libraries() -> list[Path]:
+    found = {sysconfig.get_paths().get(k) for k in ("stdlib", "purelib", "platlib")}
+    try:
+        import site
+
+        found |= {site.getusersitepackages(), *site.getsitepackages()}
+    except Exception:  # noqa: BLE001 -- some environments have none
+        pass
+    # The environment's own folder is no library: a project may be in it.
+    return [
+        Path(p).resolve()
+        for p in found
+        if p and Path(p).resolve() != Path(sys.prefix).resolve()
+    ]
+
+
+def _in_library(path: Path) -> bool:
+    path = path.resolve()
+    return any(library in path.parents for library in _libraries())
+
+
+def _places(spec) -> list[Path]:
+    """The file and folders of a top-level module."""
+    origin = spec.origin if spec.has_location else None
+    inside = [Path(p) for p in spec.submodule_search_locations or []]
+    return ([Path(origin)] if origin else []) + inside
+
+
+def _installed(top: str) -> bool:
+    spec = _spec(top)
+    return spec is not None and any(_in_library(p) for p in _places(spec))
+
+
+def _own(top: str) -> tuple[list[Path], Path | None] | None:
+    """The folders and the file of a top-level module of the user's own;
+    None for an installed, built-in or missing one."""
+    spec = _spec(top)
+    if spec is None:
+        return None
+    places = _places(spec)
+    if not places or any(_in_library(p) for p in places):
+        return None
+    origin = Path(spec.origin) if spec.has_location and spec.origin else None
+    if origin is not None and origin.suffix != ".py":
+        return None
+    return [Path(p) for p in spec.submodule_search_locations or []], origin

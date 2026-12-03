@@ -92,7 +92,9 @@ from ..engine.backend import (
     values_for,
 )
 from ..engine.expressions import Expression
+from ..engine.imports import imported
 from ..engine.job import ON_TARGET, dump_yaml, is_custom, numbers
+from ..engine.packages import versions
 from ..engine.sequence import load_sequence_dir
 from . import qdo_conductors, qdo_record
 from ._store import (
@@ -245,7 +247,9 @@ class QDOProject(Protocol):
     # ``code_modules``: extra top-level modules a study file may name;
     # ``code_files() -> [path]``: the chip's code, whose change reloads it
     #   and holds a half run study sequence (else the ``.py`` files among
-    #   ``design_files()`` and the adapter's own);
+    #   ``design_files()`` and the adapter's own). The files these import
+    #   are found; a data file the design reads (a layout, a table) is not:
+    #   name it here. A copy is kept for every version studies ran with;
     # ``design(variables)``: the qiskit-metal design built with them (the
     #   store's when None), to check names and draw studies;
     # ``design_files() -> [path]``: what ``design`` is built from: a change
@@ -655,7 +659,37 @@ class QDOBackend(SwitchableStore):
         run study sequence for a decision (``engine/code_change.py``):
         the project's ``code_files()`` if it has one, else the Python
         files among its ``design_files()`` and the file of its adapter
-        class (``sequencer.py``)."""
+        class (``sequencer.py``); and every file of the user's own that
+        these import."""
+        return sorted(str(p) for p in imported(self._named_code()).files)
+
+    def design_code(self) -> list[str]:
+        """Of ``code_files``, those the chip is built from: the Python
+        files among ``design_files()`` with what they import, and the files
+        named that are no Python (a layout the design reads). All of them
+        for a project without ``design_files()``."""
+        named = self._named_code()
+        design = [
+            p
+            for p in getattr(self.project, "design_files", lambda: [])()
+            if str(p).endswith(".py")
+        ]
+        if not design:
+            return self.code_files()
+        data = [p for p in named if not str(p).endswith(".py")]
+        return sorted(str(p) for p in imported([*design, *data]).files)
+
+    def code_names(self) -> dict[str, str]:
+        """``{file: the name it is imported by}`` of ``code_files``."""
+        return {str(p): n for p, n in imported(self._named_code()).files.items()}
+
+    def code_packages(self) -> dict[str, dict]:
+        """The versions of the packages the project's code is run with
+        (``packages.versions``)."""
+        return versions(imported(self._named_code()).packages)
+
+    def _named_code(self) -> list[str]:
+        """The code files the project names, without what they import."""
         hook = getattr(self.project, "code_files", None)
         if hook is not None:
             files = list(hook())

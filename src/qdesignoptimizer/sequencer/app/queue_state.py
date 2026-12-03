@@ -31,6 +31,7 @@ from urllib.parse import quote
 import yaml
 
 from ..engine import campaign as cp
+from ..engine import kept_code as kc
 from ..engine import state as st
 from ..engine.backend import outside, values_for
 from ..engine.campaign import problems_of as campaign_problems
@@ -1507,13 +1508,15 @@ class Bridge:
         except JobError:
             job = None
         raw = job.to_raw(project.words) if job else {}
+        result = st.result_of(folder) if kind == "completed" else {}
         return {
             "kind": kind,
             "key": key,
             "folder": str(folder),
             "job": raw,
             "files": files,
-            "result": st.result_of(folder) if kind == "completed" else {},
+            "result": result,
+            "code": _code_of(project, result),
             "points": _points_of(folder) if kind == "completed" else [],
             "settings_keys": sorted(project.backend.settings_keys()),
             "optimization": project.words.optimization,
@@ -3577,9 +3580,44 @@ def _value_sources(project, name: str, campaign: str = "") -> dict:
     if hook is None:
         return {}
     try:
-        return dict((hook(name, campaign=campaign) if campaign else hook(name)) or {})
+        found = dict((hook(name, campaign=campaign) if campaign else hook(name)) or {})
     except Exception:  # noqa: BLE001 -- the column is left out
         return {}
+    ask = getattr(project.backend, "value_codes", None)
+    if ask is None or name != getattr(project.backend, "values_file", ""):
+        return found
+    try:
+        codes = dict(ask(campaign or ""))
+        real = getattr(project, "_project", project)
+        changed = kc.changed_design(real, codes.values())
+    except Exception:  # noqa: BLE001 -- the mark is left out
+        return found
+    return {
+        k: f"{text}; {kc.mark(changed[codes[k]])}" if codes.get(k) in changed else text
+        for k, text in found.items()
+    }
+
+
+def _code_of(project, result: dict) -> dict[str, Any]:
+    """The code a completed study ran with and what changed in it since
+    (``kept_code``); {} for a study that did not record it."""
+    version = str(result.get("code") or "")
+    if not version:
+        return {}
+    try:
+        found = kc.changes(project, version)
+    except Exception:  # noqa: BLE001 -- the study is shown without
+        return {}
+    return {
+        "version": version,
+        "summary": kc.summary(found),
+        "design": any(c.design and not c.text_only for c in found or []),
+        "changes": [c._asdict() for c in found or []],
+        "versions": kc.versions_text(result.get("versions") or {}),
+        "folder": (
+            str(kc.folder_of(project, version)) if kc.is_kept(project, version) else ""
+        ),
+    }
 
 
 def _store_sources(target, campaign: str = "") -> dict:

@@ -142,6 +142,7 @@ is the example to copy; `demo/chip_qdo` a small one.
 | Run a completed study again | `requeue <completed folder name, or its id>` |
 | Wait for results | `wait <id> [<id> ...] [--timeout S]` |
 | Sequences waiting because the code changed | `decide` (lists them) |
+| What changed in the code since a study ran | `code <folder or id>` |
 | A report of completed studies (brief, full, Notion table) | `report [<id> ...] [--all] [--show brief\|full\|table\|tsv]` |
 
 `write` says afterwards whether the study can still run (exit 2 and the
@@ -408,14 +409,21 @@ repeat:
 
 ## When the project's code changes
 
-If the chip's code changes (`design.py`, `names.py`, ...) the runner
-reloads it before its next study, and records the code version each study
-used (`code` in `result.json`). A study sequence that ran in part on the
-old code is held back ("code changed: continue or restart?" in the GUI)
-until it is decided: `decide s007 continue` (the rest runs on the new
-code) or `decide s007 restart` (the whole sequence is queued again as a
-new one, `s008`, the rest of the old one goes on hold). A loop is decided the
-same way (`decide L01 continue|restart`); restart starts its current
+If the chip's code changes (`design.py`, `names.py`, ... and the files
+they import) the runner reloads it before its next study, and records the
+code version each study used (`code` in `result.json`). A copy of that
+code is in `out/code/<version>/`. `code <study>` shows what changed since
+the study ran (`--against <study>`: between two of them). Where it says
+"design code changed since" (a study, a report, the design variables), the
+value was worked out on a chip drawn by other code: check that the change
+leaves it valid, or run the study again. Data files the design reads are
+not found like its imports: the adapter's `code_files()` must name them.
+
+A study sequence that ran in part on the old code is held back ("code
+changed: continue or restart?" in the GUI) until it is decided:
+`decide s007 continue` (the rest runs on the new code) or
+`decide s007 restart` (the whole sequence is queued again as a new one,
+`s008`, the rest of the old one goes on hold). A loop is decided the same way (`decide L01 continue|restart`); restart starts its current
 round again, earlier rounds stand. That decision is the person's unless
 they told you otherwise: tell them what changed and ask.
 

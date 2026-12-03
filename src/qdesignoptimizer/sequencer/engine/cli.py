@@ -37,6 +37,8 @@
     python -m qdesignoptimizer.sequencer <sequencer.py> prune --older-than DAYS [--yes]
         (old completed studies to out/archive/; nothing is deleted)
     python -m qdesignoptimizer.sequencer <sequencer.py> export <folder or id> [--to CSV]
+    python -m qdesignoptimizer.sequencer <sequencer.py> code <folder or id> [--against <folder or id>]
+        (what changed in the project's code since a study ran)
     python -m qdesignoptimizer.sequencer <sequencer.py> requeue <completed folder name>
     python -m qdesignoptimizer.sequencer <sequencer.py> park <id>     (on hold; unpark <id> queues it)
     python -m qdesignoptimizer.sequencer <sequencer.py> move <id> --first | --last | --to N
@@ -78,6 +80,7 @@ from typing import Any
 
 import yaml
 
+from . import kept_code as kc
 from . import state as st
 from .code_change import (
     CONTINUE,
@@ -339,6 +342,18 @@ def main(argv: list[str] | None = None) -> int:
     p_export.add_argument(
         "--to", default=None, help="the CSV file (else in the study's folder)"
     )
+    p_code = sub.add_parser(
+        "code",
+        help="what changed in the project's code since a completed study ran, "
+        "and where the copy it ran with is",
+    )
+    p_code.add_argument("study", help="a completed folder or a study id")
+    p_code.add_argument(
+        "--against",
+        default=None,
+        metavar="STUDY",
+        help="compare with the code of this completed study, not today's",
+    )
     p_reanalyse = sub.add_parser(
         "reanalyse",
         help="run a completed study's analysis again, without solving",
@@ -428,6 +443,8 @@ def _command(args, workspace: Workspace) -> int:
             return _prune(args, workspace)
         if args.command == "export":
             return _export(args, workspace)
+        if args.command == "code":
+            return _code(args, workspace)
         if args.command == "sequence":
             if Path(args.sequence).is_file():
                 if not workspace.single:
@@ -754,6 +771,31 @@ def _export(args, workspace: Workspace) -> int:
     except OSError as exc:
         raise _BadFile(f"{target} cannot be written: {exc}") from exc
     print(f"wrote {len(rows)} rows to {target}")
+    return 0
+
+
+def _code(args, workspace: Workspace) -> int:
+    """The code a completed study ran with, against today's or another's."""
+    project, path = _completed(workspace, args.study)
+    result = st.result_of(path)
+    version = str(result.get("code") or "")
+    print(f"{path.name} ran with code {version or '(not recorded)'}")
+    if kc.is_kept(project, version):
+        print(f"  kept in {kc.folder_of(project, version).resolve()}")
+    if result.get("versions"):
+        print(f"  {kc.versions_text(result['versions'])}")
+    other = None
+    if args.against:
+        theirs, folder = _completed(workspace, args.against)
+        if theirs is not project:
+            raise QueueError("they are studies of two projects")
+        other = str(st.result_of(folder).get("code") or "")
+        print(f"against {folder.name}: code {other or '(not recorded)'}")
+    found = kc.changes(project, version, other)
+    print(kc.summary(found))
+    for change in found or []:
+        note = " (comments or layout only)" if change.text_only else ""
+        _print_utf8(f"\n--- {change.file}: {change.what}{note}\n{change.diff}\n")
     return 0
 
 
