@@ -23,6 +23,8 @@ from typing import Any
 
 import yaml
 
+from .forms import unreadable
+
 #: The blocks, and the fields of each one's rows.
 FIELDS = {
     "set": ("var", "value", "lo", "hi"),
@@ -97,7 +99,8 @@ def rows(block: str, text: str) -> list[dict[str, str]] | None:
 
 def text(block: str, items: list[dict[str, Any]]) -> tuple[str, list[str]]:
     """A block's text from its rows (rows left blank are skipped), and
-    what in them cannot be read."""
+    what in them cannot be read: then a text no form saves
+    (``forms.UNREAD``), so that no row is lost."""
     problems: list[str] = []
     data: dict[str, Any] = {}
     for n, row in enumerate(items, 1):
@@ -111,15 +114,18 @@ def text(block: str, items: list[dict[str, Any]]) -> tuple[str, list[str]]:
             value = _load(row.get("value", ""))
             if value is None and row.get("value"):
                 problems.append(f"row {n}: the value is not valid YAML")
-                value = row.get("value", "")
+            if row["key"] in data.get(row["study"], {}):
+                problems.append(f"row {n}: {row['study']} has {row['key']} already")
             data.setdefault(row["study"], {})[row["key"]] = value
             continue
         var = row.get("var", "")
         if not var:
             problems.append(f"row {n}: name the design variable")
             continue
+        if var in data:
+            problems.append(f"row {n}: {var} has a row already")
         item: dict[str, Any] = {"value": read(row.get("value", ""))}
         if block == "set" and (row.get("lo") or row.get("hi")):
             item["range"] = [read(row.get("lo", "")), read(row.get("hi", ""))]
         data[var] = item
-    return _dump(data), problems
+    return unreadable("; ".join(problems)) if problems else _dump(data), problems

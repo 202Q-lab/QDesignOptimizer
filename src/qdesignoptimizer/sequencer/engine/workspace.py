@@ -37,7 +37,7 @@ from typing import Iterable
 
 from . import state as st
 from .project import Project, open_project
-from .queue import QueueError, keep_listed, started_key
+from .queue import QueueError, check_id, keep_listed, started_key
 
 ADAPTER = "sequencer.py"
 #: In a set of projects' state folder: ``{name: its out/ folder}``, so a
@@ -207,9 +207,11 @@ class Workspace:
         """The project and its own id for a key.
 
         Raises:
-            QueueError: For an unknown project or an ambiguous bare id.
+            QueueError: For an unknown project, an ambiguous bare id or
+                an empty one.
         """
         key = str(key)
+        check_id(key.rpartition("/")[2])
         if "/" in key:
             name, local = key.split("/", 1)
             if name not in self.projects:

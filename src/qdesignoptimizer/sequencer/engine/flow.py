@@ -39,7 +39,7 @@ def graph(runs: list[dict]) -> dict[str, Any]:
     before the runs, then the runs in the order they started; ``edges``
     as ``{"source", "target", "variables"}``, sorted; ``left_out`` the
     ids of the runs not shown (``superseded``)."""
-    ordered = sorted(runs, key=_order_key)
+    ordered = sorted(runs, key=order_key)
     dropped = superseded(ordered)
     left_out = [r["id"] for r in ordered if id(r) in dropped]
     ordered = [r for r in ordered if id(r) not in dropped]
@@ -60,7 +60,7 @@ def graph(runs: list[dict]) -> dict[str, Any]:
         tuned.discard("")
         ran_with = run.get("ran_with") or {}
         for name in sorted(set(ran_with) | tuned):
-            source = _source(name, ran_with.get(name), ordered[:index])
+            source = _source(name, ran_with.get(name), run, ordered[:index])
             if source is None:
                 # From the store as it was, or changed by hand: only the
                 # ones this run tunes are worth an arrow.
@@ -110,7 +110,7 @@ def superseded(ordered: list[dict]) -> set[int]:
                 continue
             ran_with = other.get("ran_with") or {}
             if any(
-                _source(name, value, ordered[:position]) is run
+                _source(name, value, other, ordered[:position]) is run
                 for name, value in ran_with.items()
             ):
                 used = True
@@ -630,12 +630,12 @@ def _model_picture(run: dict) -> str | None:
     return None
 
 
-def _order_key(run: dict) -> tuple[bool, str, str]:
+def order_key(run: dict) -> tuple[bool, str, float, str]:
     """Runs in the order they started; one without a start time by when
     it finished, and one with neither last (never first: it would look
     like the source of every later study's values)."""
     when = str(run.get("started") or run.get("finished") or "")
-    return (not when, when, str(run["id"]))
+    return (not when, when, float(run.get("started_at") or 0), str(run["id"]))
 
 
 def _num(value: Any) -> str:
@@ -645,14 +645,24 @@ def _num(value: Any) -> str:
         return str(value)
 
 
-def _source(name: str, value: Any, before: list[dict]) -> dict | None:
-    """The last run before that wrote ``name``, when ``value`` is what
-    it wrote."""
+def _source(name: str, value: Any, of: dict, before: list[dict]) -> dict | None:
+    """The run before ``of`` that wrote the ``value`` of ``name`` it ran
+    with: the last to write it to the same store (the project's, or its
+    campaign's), else one that wrote the same value to another store of
+    the project since (the campaign began from it, or it was promoted)."""
+    since = []
     for run in reversed(before):
         committed = run.get("committed") or {}
-        if name in committed:
-            return run if _same(committed[name], value) else None
-    return None
+        if name not in committed or run.get("project") != of.get("project"):
+            continue
+        same = _same(committed[name], value)
+        if (run.get("campaign") or "") != (of.get("campaign") or ""):
+            since += [run] if same else []
+        elif same:
+            return run
+        else:
+            break
+    return since[0] if since else None
 
 
 def _same_study(a: dict, b: dict) -> bool:

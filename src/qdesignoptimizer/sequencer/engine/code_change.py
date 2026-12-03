@@ -369,8 +369,9 @@ def _retarget_needs(project, sequence: str, renamed: dict[str, str]) -> list[str
                 source.write_file(
                     job_id, JOB_FILE, dump_yaml(job.to_raw(project.words))
                 )
-            except Exception:  # noqa: BLE001 -- taken meanwhile, or unreadable
-                pass
+            except Exception:  # noqa: BLE001 -- taken meanwhile, or held open
+                if folder.is_dir():
+                    skipped.append(job_id)
             finally:
                 release_lease(folder, holder)
     return skipped

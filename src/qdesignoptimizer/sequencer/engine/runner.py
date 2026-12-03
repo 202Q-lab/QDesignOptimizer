@@ -63,6 +63,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 from . import state as st
 from .backend import StepResult
@@ -720,11 +721,15 @@ class Runner:
 
     def _reusable_points(self, folder: Path, job, version: str) -> dict:
         """Points an earlier run of this study already solved, with the
-        same files as resolved and the same code: ``{values: record}``.
+        same files as queued and resolved, the same settings and code:
+        ``{values: record}``. Files are compared by what they hold: a
+        study made again has another date in its files' comments.
         A requeued sweep (a stopped one, one cut off with its runner), or
         a loop's that Resume made again, then solves only the points it
         lacks."""
         import re
+
+        import yaml
 
         from . import sweep as sw
         from .loop import runs_cut_off
@@ -736,23 +741,37 @@ class Runner:
         if job.loop:
             runs += [r for r in runs_cut_off(self.project, job.id) if r not in runs]
         names = [f.name for f in self.backend.files()]
-        here = Path(folder) / "resolved"
+        # As queued too: an "=" value of a swept variable is worked out
+        # point by point, and may read the same at the store's value.
+        parts = [(d, n) for d in ("resolved", "inputs") for n in names]
 
-        def text(path: Path) -> str | None:
-            return path.read_text("utf-8") if path.is_file() else None
+        def held(path: Path) -> Any:
+            text = path.read_text("utf-8") if path.is_file() else None
+            if text is not None and path.suffix in (".yaml", ".yml", ".json"):
+                try:
+                    return yaml.safe_load(text)
+                except yaml.YAMLError:
+                    pass  # compared as text
+            return text
 
-        mine = {n: text(here / n) for n in names}
+        def settings(one) -> dict:
+            apart = (SWEEP, TIMEOUT)  # which points, and for how long
+            return {k: v for k, v in one.settings.items() if k not in apart}
+
+        mine = {(d, n): held(Path(folder) / d / n) for d, n in parts}
         found: dict[str, dict] = {}
         for run in runs:  # newest first
             if run == Path(folder) or not (run / sw.POINTS_FILE).is_file():
                 continue
             if (st.result_of(run).get("code") or "") != (version or ""):
                 continue
-            if any(text(run / "resolved" / n) != mine[n] for n in names):
+            if any(held(run / d / n) != mine[d, n] for d, n in parts):
                 continue
             try:
+                if settings(load_job(run, self.project.words)) != settings(job):
+                    continue
                 earlier = json.loads((run / sw.POINTS_FILE).read_text("utf-8"))
-            except (OSError, ValueError):
+            except (OSError, ValueError, JobError):
                 continue
             for record in earlier:
                 if record.get("status") != st.DONE:
@@ -872,8 +891,7 @@ class Runner:
         )
         return result, stopped
 
-    @staticmethod
-    def _take_analysis(record: dict, result: StepResult, analysed: dict) -> list:
+    def _take_analysis(self, record: dict, result: StepResult, analysed: dict) -> list:
         """Put an analysis' outputs into the study's record and result;
         the failures it adds (none when it held)."""
         from .analysis import numbers
@@ -884,7 +902,7 @@ class Runner:
         record["judged"] = dict(analysed.get("judged") or {})
         if analysed.get("retry_with"):
             record["retry_with"] = dict(analysed["retry_with"])
-        result.outputs.update(numbers(values))
+        result.outputs.update(numbers(values, self.backend))
         result.files.extend(str(p) for p in analysed.get("pictures") or [])
         message = str(analysed.get("message") or "")
         if not analysed.get("ok", False):

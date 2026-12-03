@@ -522,8 +522,12 @@ def test_save_as_template_keeps_a_templates_own_targets_out_of_the_projects(
         "1_freq": 0.5,
         "1_fine": 0.01,
     }
-    # The original template renamed or gone, they are still not the project's.
-    bridge.rename_template("R1.res", "res2")
+    # The original template renamed (by hand: the GUI refuses while a study of
+    # it waits) or gone, they are still not the project's.
+    with pytest.raises(GuiError, match="waiting to run"):
+        bridge.rename_template("R1.res", "res2")
+    templates = qdo.root / "ministudies"
+    (templates / "res.yaml").rename(templates / "res2.yaml")
     bridge.save_as_template("hold", f"@hold/{study}", "mine2")
     assert _targets_of(bridge, "R1.mine2").keys() == {"1_freq", "1_fine"}
     assert _opt(qdo) == _OPT and len(list((qdo.root / "opt_targets").iterdir())) == 1

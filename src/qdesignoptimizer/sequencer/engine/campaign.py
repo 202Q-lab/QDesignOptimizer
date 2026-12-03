@@ -195,6 +195,17 @@ def create(
     if (folder / README).exists():
         raise CampaignError(f"campaign {key!r} exists already")
     folder.mkdir(parents=True, exist_ok=True)
+    if copy_of is not None and Path(copy_of).is_file():
+        copy_of = Path(copy_of)
+        shutil.copyfile(copy_of, folder / copy_of.name)
+        # From the copy, not the parent's store again: a commit to the
+        # parent in between must not make the two differ.
+        shutil.copyfile(folder / copy_of.name, folder / BASE_FILE)
+        meta = _meta_of(copy_of)
+        if meta.is_file():
+            shutil.copyfile(meta, _meta_of(folder / copy_of.name))
+    # Last: with it the folder is a campaign. One without its own store
+    # yet would write to its parent's.
     title = key.rpartition("/")[2].replace("_", " ")
     (folder / README).write_text(
         f"# {title[:1].upper() + title[1:]}\n\n"
@@ -205,15 +216,6 @@ def create(
         "(the answer, and whether its values were promoted)\n",
         encoding="utf-8",
     )
-    if copy_of is not None and Path(copy_of).is_file():
-        copy_of = Path(copy_of)
-        shutil.copyfile(copy_of, folder / copy_of.name)
-        # From the copy, not the parent's store again: a commit to the
-        # parent in between must not make the two differ.
-        shutil.copyfile(folder / copy_of.name, folder / BASE_FILE)
-        meta = _meta_of(copy_of)
-        if meta.is_file():
-            shutil.copyfile(meta, _meta_of(folder / copy_of.name))
     return folder
 
 
@@ -223,7 +225,8 @@ def _meta_of(store: Path) -> Path:
 
 def _title(readme: Path) -> str:
     try:
-        for line in readme.read_text(encoding="utf-8").splitlines():
+        # Whatever wrote it: PowerShell's Add-Content adds no UTF-8.
+        for line in readme.read_text("utf-8", errors="replace").splitlines():
             if line.startswith("# "):
                 return line[2:].strip()
     except OSError:

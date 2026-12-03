@@ -53,6 +53,7 @@ from .sweep import count as sweep_count
 from .sweep import expressions as sweep_expressions
 from .sweep import point_dir
 from .sweep import problems as sweep_problems
+from .sweep import timeout_problems
 
 #: ``check_templates``' entry for problems of the templates
 #: themselves, which belong to no one study.
@@ -218,12 +219,14 @@ class Project:
         of campaign ``key`` ("" for the project's), recorded like a
         study's write (who, why, when) in ``design_variables.meta.json``.
         Only values the store has; a new value keeps the dimension of the
-        old one (``8245.95um`` for a length, not ``7GHz``). Returns what
-        changed.
+        old one (``8245.95um`` for a length, not ``7GHz``) and is written
+        in its unit, which the studies' own values and limits are in.
+        Returns what changed.
 
         Raises:
             QueueError: For a bad campaign, a name the store does not
-                have, or a value of another dimension.
+                have, or a value that is no quantity (``8245,95um``) or
+                one of another dimension, where the old one is a quantity.
         """
         from . import units
 
@@ -237,22 +240,38 @@ class Project:
         if missing:
             where = f"campaign {key!r}'s" if key else "the project's"
             raise QueueError(f"not in {where} store: {missing}")
+        values = dict(values)
         for name, value in values.items():
             try:
                 _, old = units.parse_quantity(before[name])
-                _, new = units.parse_quantity(value)
             except units.UnitError:
                 continue  # not a quantity: the backend's own check decides
+            try:
+                number, new = units.parse_quantity(value)
+            except units.UnitError as exc:
+                raise QueueError(f"{name} (now {before[name]}): {exc}") from exc
             if not old.same_dimension(new):
                 raise QueueError(
                     f"{name}: {value!r} is not of the dimension of "
                     f"{before[name]!r} ({old.describe()})"
                 )
+            if old.name != new.name:
+                space = " " if " " in str(before[name]).strip() else ""
+                number = units.convert(number, new, old)
+                values[name] = f"{number:.10g}{space}{old.name}"
         updates = {k: v for k, v in values.items() if before.get(k) != v}
         if not updates:
             return {}
         changed = self.commit(updates, key)
         changed = updates if changed is None else changed
+        self.note_values(key, changed, before, why, by)
+        return dict(changed)
+
+    def note_values(
+        self, key: str, changed: dict, before: dict, why: str = "", by: str = ""
+    ) -> None:
+        """Record who wrote ``changed`` into the store of campaign ``key``
+        outside a study; ``before``: the values until then."""
         hook = getattr(self.backend, "note_commit", None)
         if hook is not None and changed:
             source = {
@@ -266,7 +285,6 @@ class Project:
             if key:
                 source["campaign"] = key
             hook(dict(changed), {k: before.get(k) for k in changed}, source)
-        return dict(changed)
 
     def job(self, job_id: str) -> Job:
         """The parsed ``job.yaml`` of a queued study."""
@@ -379,6 +397,7 @@ class Project:
                 f"unknown setting(s) {bad}; allowed: "
                 f"{sorted(self.backend.settings_keys())}"
             )
+        problems.extend(timeout_problems(job.settings))
         if job.campaign:
             problems.extend(cp.problems_of(self.root, job.campaign))
             if not problems and self.campaign_store(job.campaign) is None:
@@ -446,6 +465,7 @@ class Project:
             if unit.dimensionless or not isinstance(entry, list):
                 continue
             bare: list[Any] = []
+            other: list[Any] = []
             for x in entry:
                 if isinstance(x, bool):
                     continue
@@ -453,14 +473,22 @@ class Project:
                     bare.append(x)
                 elif isinstance(x, str) and not x.startswith("="):
                     try:
-                        if units.parse_quantity(x)[1].dimensionless:
+                        given = units.parse_quantity(x)[1]
+                        if given.dimensionless:
                             bare.append(x)  # "8100" in quotes: no unit either
+                        elif not given.same_dimension(unit):
+                            other.append(x)
                     except units.UnitError:
                         continue
             if bare:
                 problems.append(
                     f"sweep: {var}: {bare[0]} has no unit, and the store gives "
                     f"{var} in {unit.name}: write {bare[0]}{unit.name}"
+                )
+            if other:
+                problems.append(
+                    f"sweep: {var}: {other[0]} is not of the dimension of "
+                    f"{store[var]} ({unit.describe()})"
                 )
         return problems
 
@@ -615,6 +643,7 @@ class Project:
         dest.queue_dir.mkdir(parents=True, exist_ok=True)
         with st.order_guard():
             try:
+                dest.clear_stray(job_id)
                 _rename(source.folder(job_id), dest.folder(job_id))
             except FileNotFoundError as exc:
                 # Claimed by the runner between the check and the rename.
@@ -881,7 +910,7 @@ class Project:
         record["values"] = dict(analysed.get("values") or {})
         record["judged"] = dict(analysed.get("judged") or {})
         record["retry_with"] = analysed.get("retry_with")
-        record.setdefault("outputs", {}).update(numbers(record["values"]))
+        record.setdefault("outputs", {}).update(numbers(record["values"], self.backend))
         record["files"] = list(record.get("files") or []) + [
             p
             for p in analysed.get("pictures") or []
@@ -1285,6 +1314,13 @@ class Project:
         except OSError as exc:
             raise QueueError(f"{path.name} could not be renamed: {exc}") from exc
         return target
+
+    def sequence_text(self, key: str) -> str:
+        """The file of study sequence template ``key`` as it is ("" when
+        it has none)."""
+        folder = self.sequence_dir
+        path = folder / f"{key}.yaml" if folder and key else None
+        return path.read_text("utf-8") if path and path.is_file() else ""
 
     def save_sequence(self, key: str, raw: dict, overwrite: bool = False) -> Path:
         """Write a study sequence template (``study_sequences/<key>.yaml``).

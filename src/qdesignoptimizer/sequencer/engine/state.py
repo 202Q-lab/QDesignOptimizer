@@ -127,16 +127,23 @@ def stamp() -> str:
     return time.strftime("%Y-%m-%dT%H-%M-%S")
 
 
-def write_text(path: Path, text: str, seconds: float = 1.0) -> None:
+def write_text(
+    path: Path, text: str, seconds: float = 1.0, new_folder: bool = True
+) -> None:
     """Write a text file atomically (temp file + ``os.replace``): a
     reader never sees half of it.
 
     Windows refuses ``os.replace`` while a reader holds the target (the
     GUI polls, the virus scanner looks), so it retries for ``seconds``;
     on giving up the temp file is removed and the error raised.
+
+    ``new_folder`` False: FileNotFoundError when the folder is gone. A
+    study's folder moves as it is queued, held and started, and must not
+    be made anew where it was.
     """
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    if new_folder:
+        path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(
         dir=path.parent, prefix=f".{path.stem}-", suffix=path.suffix
     )
@@ -161,9 +168,12 @@ def write_text(path: Path, text: str, seconds: float = 1.0) -> None:
             time.sleep(0.05)
 
 
-def write_json(path: Path, data: Any, seconds: float = 1.0) -> None:
+def write_json(
+    path: Path, data: Any, seconds: float = 1.0, new_folder: bool = True
+) -> None:
     """Write JSON atomically (``write_text``)."""
-    write_text(path, json.dumps(data, indent=2, default=_jsonable) + "\n", seconds)
+    text = json.dumps(data, indent=2, default=_jsonable) + "\n"
+    write_text(path, text, seconds, new_folder)
 
 
 def read_json(path: Path) -> Any | None:

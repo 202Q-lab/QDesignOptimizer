@@ -97,7 +97,8 @@ def anticrossing(
     mean at the crossing), ``bracketed``. Holds only when bracketed: the
     crossing inside the window with two points or more on each side, and
     no point clearly below the fitted 2g; otherwise ``retry_with`` is the
-    same window re-centred on the fitted crossing.
+    same window re-centred on the fitted crossing. A point that lacks a
+    mode other points have is left out: its pair could be another one.
     """
     import math
 
@@ -108,35 +109,50 @@ def anticrossing(
     # YAML 1.1 reads 7.0e9 as text.
     near = float(near) if near is not None else None
     drop_lowest = int(drop_lowest)
-    rows, unit = [], ""
-    for record in records:
-        if record.get("status", "done") != "done":
-            continue
-        params = record.get("parameters") or {}
-        freqs = sorted(
-            float(v)
-            for k, v in params.items()
-            if str(k).endswith("_freq")
-            and isinstance(v, (int, float))
-            and not isinstance(v, bool)
+    solved = [
+        (
+            record,
+            sorted(
+                float(v)
+                for k, v in (record.get("parameters") or {}).items()
+                if str(k).endswith("_freq")
+                and isinstance(v, (int, float))
+                and not isinstance(v, bool)
+                and math.isfinite(v)
+            ),
         )
+        for record in records
+        if record.get("status", "done") == "done"
+    ]
+    modes = max((len(freqs) for _, freqs in solved), default=0)
+    lacking = sum(len(freqs) < modes for _, freqs in solved)
+    left_out = f"; {lacking} left out: a mode's frequency missing" if lacking else ""
+    rows, unit = [], ""
+
+    def swept(record):
+        value = (record.get("values") or {}).get(var)
+        if value is None:
+            value = (record.get("design_variables") or {}).get(var)
+        return value
+
+    for record, freqs in solved:
+        if len(freqs) < modes:
+            continue
         if near is not None:
             pair = sorted(sorted(freqs, key=lambda f: abs(f - near))[:2])
         else:
             pair = freqs[drop_lowest : drop_lowest + 2]
         if len(pair) != 2:
             continue
-        value = (record.get("values") or {}).get(var)
-        if value is None:
-            value = (record.get("design_variables") or {}).get(var)
-        at, given = parse_quantity(value)
+        at, given = parse_quantity(swept(record))
         unit = given.name
         rows.append((at, pair[0], pair[1]))
     rows.sort()
     if len(rows) < 4:
         return {
             "ok": False,
-            "message": f"{len(rows)} points with a pair of modes; need 4 or more",
+            "message": f"{len(rows)} points with a pair of modes; need 4 or more"
+            + left_out,
         }
     x = np.array([r[0] for r in rows])
     y = np.array([r[2] - r[1] for r in rows])
@@ -185,15 +201,23 @@ def anticrossing(
     message = (
         f"g {g / 1e6:.3f} ± {errors[2] / 1e6:.3f} MHz, Lc {xc:.2f} ± "
         f"{errors[1]:.2f} {unit}, {len(rows)} points, rms residual "
-        f"{noise / 1e6:.3f} MHz"
+        f"{noise / 1e6:.3f} MHz{left_out}"
     )
     result: dict = {"outputs": outputs, "ok": not problems, "message": message}
     if problems:
         result["message"] = "; ".join(problems) + "; " + message
         if math.isfinite(xc):
-            centre = (x.min() + x.max()) / 2
+            # every point of it, those left out too
+            window = sorted(
+                parse_quantity(value)[0]
+                for record in records
+                if (value := swept(record)) is not None
+            )
+            centre = (window[0] + window[-1]) / 2
             result["retry_with"] = {
-                "sweep": {var: [f"{xc + (v - centre):.6g} {unit}".strip() for v in x]}
+                "sweep": {
+                    var: [f"{xc + (v - centre):.6g} {unit}".strip() for v in window]
+                }
             }
     if plot:
         result["figures"] = {"anticrossing.png": _plot(x, rows, y, s, xc, g, var, unit)}

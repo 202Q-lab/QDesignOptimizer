@@ -1,3 +1,4 @@
+import math
 from copy import deepcopy
 from typing import List
 
@@ -133,9 +134,10 @@ class ANModOptimizer:
             all_design_var_updated[name] = min_result.x[idx] * scale[idx]
 
         for idx, name in enumerate(design_var_names_to_minimize):
-            if (
-                all_design_var_updated[name] == bounds_for_targets[idx][0]
-                or all_design_var_updated[name] == bounds_for_targets[idx][1]
+            # close, not equal: the value was divided by its scale and back
+            if any(
+                math.isclose(all_design_var_updated[name], bound, rel_tol=1e-9)
+                for bound in bounds_for_targets[idx]
             ):
                 log.warning(
                     f"The optimized value for the design variable {name}: {all_design_var_updated[name]} is at the bounds. Consider changing the bounds or making the initial design closer to the optimal one."

@@ -53,7 +53,7 @@ def test_what_is_written_back_needs_a_tolerance(tiny):
     for save, refused in ((True, True), ("always", False), (False, False)):
         job_id = project.add("X.freq", save=save)
         _edit_targets(project, job_id, without)
-        said = " ".join(project.problems(project.queue.folder(job_id), deep=True))
+        said = " ".join(project.problems(job_id, deep=True))
         assert ("resonator_x_freq' has no tolerance" in said) is refused, said
 
 

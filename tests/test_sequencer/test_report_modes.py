@@ -79,12 +79,13 @@ def test_a_given_range_is_drawn_as_given(tmp_path):
 
 def test_the_picture_places_every_target_and_the_report_shows_it(tmp_path):
     made = qdo_report.table([_qdo_run(tmp_path)], {})
-    png = base64.b64decode(made["picture"]["png"])
+    picture = made["picture"]
+    png = base64.b64decode(picture["png"])
     assert png[:4] == b"\x89PNG"
     folder = tmp_path / "report"
     folder.mkdir()
-    assert rp.save_table_picture(made, folder / rp.TABLE_PNG)
-    made["picture_src"] = rp.TABLE_PNG
+    assert rp.save_table_picture(picture, folder / rp.TABLE_PNG)
+    made["pictures"] = [{**picture, "title": "Frequencies", "src": rp.TABLE_PNG}]
     lines, _ = rp._head([], [], made, None)
     text = "\n".join(lines)
     # the picture comes first, the table after the design variables

@@ -11,7 +11,14 @@ from dash.exceptions import PreventUpdate
 
 from ..engine.job import numbers
 from . import form_layout, forms, layout, loop_forms, template_edit, template_inputs
-from .queue_state import COMPLETED_SHOWN, HOLD_MARK, Bridge, GuiError, entry_data
+from .queue_state import (
+    COMPLETED_SHOWN,
+    HOLD_MARK,
+    NOTHING,
+    Bridge,
+    GuiError,
+    entry_data,
+)
 
 #: The loop blocks drawn as rows (``loop_forms``), in the editor's order.
 LOOP_BLOCKS = ("set", "first", "finally")
@@ -74,10 +81,8 @@ def _solve_type_parts(
     out: dict[str, str] = {}
     iterations = "setting:iterations"
     if kind == layout.SWEEP_TYPE:
-        sweep, _, _ = layout.sweep_compose(rows, variables)
-        out["setting:sweep"] = layout._setting_text(  # pylint: disable=protected-access
-            sweep or None
-        )
+        sweep, problems, _ = layout.sweep_compose(rows, variables)
+        out["setting:sweep"] = layout.sweep_setting(rows, sweep, problems)
         shown = {"sweep"}
     elif kind == layout.SINGLE_TYPE:
         out["setting:sweep"] = ""
@@ -164,12 +169,15 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         Output("rev", "data", allow_duplicate=True),
         Output("message", "data", allow_duplicate=True),
         Output("selected", "data", allow_duplicate=True),
-        Input({"type": "loopact", "action": ALL, "index": ALL}, "n_clicks"),
+        Input(
+            {"type": "loopact", "action": ALL, "index": ALL, "where": ALL}, "n_clicks"
+        ),
         State("rev", "data"),
         State("selected", "data"),
+        *_EDIT_STATES,
         prevent_initial_call=True,
     )
-    def _loop_act(_clicks, rev, selected):
+    def _loop_act(_clicks, rev, selected, *edits):
         """A loop's button: Stop after this round, Resume, One more round,
         Apply step."""
         if not _clicked():
@@ -179,25 +187,18 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
             text = bridge.loop_act(trig["index"], trig["action"])
         except GuiError as exc:
             return (rev or 0) + 1, _msg(str(exc), False), no_update
-        # An open loop view is drawn again with what changed.
-        again = (
-            {**selected, "redraw": (selected.get("redraw") or 0) + 1}
-            if (selected or {}).get("kind") == "loop"
-            and selected.get("key") == trig["index"]
-            else no_update
-        )
+        # An open loop view is drawn again with what changed, unless that
+        # would wipe what was typed there.
+        again = no_update
+        if ((selected or {}).get("kind"), (selected or {}).get("key")) == (
+            "loop",
+            trig["index"],
+        ):
+            if _edited(*edits):
+                text += "; the view below is from before (it has unsaved edits)"
+            else:
+                again = {**selected, "redraw": (selected.get("redraw") or 0) + 1}
         return (rev or 0) + 1, _msg(text), again
-
-    @app.callback(
-        Output("selected", "data", allow_duplicate=True),
-        Input({"type": "lback", "index": ALL}, "n_clicks"),
-        prevent_initial_call=True,
-    )
-    def _loop_back(_clicks):
-        """Back to the loop from a study edited for the next rounds."""
-        if not _clicked():
-            raise PreventUpdate
-        return {"kind": "loop", "key": ctx.triggered_id["index"]}
 
     @app.callback(
         Output("rev", "data", allow_duplicate=True),
@@ -213,10 +214,11 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         State({"type": "leraw", "name": ALL}, "value"),
         State({"type": "leraw", "name": ALL}, "id"),
         State("rev", "data"),
+        State({"type": "ledrawn", "index": ALL}, "data"),
         prevent_initial_call=True,
     )
-    def _loop_entry_save(
-        _clicks, sets, set_ids, texts, text_ids, ff, ff_ids, raws, raw_ids, rev
+    def _loop_entry_save(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        _clicks, sets, set_ids, texts, text_ids, ff, ff_ids, raws, raw_ids, rev, drawn
     ):
         """Edit for next rounds: a loop study's settings, analysis and
         files (their forms' edits written in) kept for every later study
@@ -228,7 +230,11 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         try:
             files = _entry_texts(texts, text_ids, ff, ff_ids, raws, raw_ids)
             text = bridge.loop_entry_save(
-                key, fields.get("settings") or "", fields.get("analysis") or "", files
+                key,
+                fields.get("settings") or "",
+                fields.get("analysis") or "",
+                files,
+                drawn[0],
             )
         except GuiError as exc:
             return no_update, _msg(str(exc), False), no_update
@@ -285,20 +291,26 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
     @app.callback(
         Output("rev", "data", allow_duplicate=True),
         Output("message", "data", allow_duplicate=True),
+        Output({"type": "loopedit", "index": ALL}, "value"),
+        Output({"type": "loopdrawn", "index": ALL}, "data"),
         Input({"type": "loopsave", "index": ALL}, "n_clicks"),
-        State("loop-edit", "value"),
+        State({"type": "loopedit", "index": ALL}, "value"),
+        State({"type": "loopdrawn", "index": ALL}, "data"),
         State("rev", "data"),
         prevent_initial_call=True,
     )
-    def _loop_save(_clicks, text, rev):
-        """Edit: the loop's values from the YAML in its view."""
+    def _loop_save(_clicks, texts, drawn, rev):
+        """Edit: the loop's values from the YAML in its view, which then
+        shows them as they are."""
         if not _clicked():
             raise PreventUpdate
+        key = ctx.triggered_id["index"]
         try:
-            msg = bridge.loop_edit(ctx.triggered_id["index"], text or "")
+            msg = bridge.loop_edit(key, texts[0] or "", drawn[0] or "")
+            now = bridge.loop_view(key)["edit_yaml"]
         except GuiError as exc:
-            return no_update, _msg(str(exc), False)
-        return (rev or 0) + 1, _msg(msg)
+            return no_update, _msg(str(exc), False), [no_update], [no_update]
+        return (rev or 0) + 1, _msg(msg), [now], [now]
 
     @app.callback(
         Output("title-queue", "children"),
@@ -342,7 +354,9 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
     )
     def _add_needs(snap, choice, picked, before):
         """What the Add bar's pick can wait for, and what it does."""
-        options = layout.add_needs_options(snap or {}, choice)
+        if (snap or {}).get("error"):  # nothing was read: nothing has changed
+            return no_update, no_update, layout.add_note(choice)
+        options = layout.add_needs_options(snap or {}, choice, picked)
         there = {o["value"] for o in options}
         kept = [n for n in picked or [] if n in there]
         return (
@@ -491,11 +505,16 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         Input({"type": "disconnect", "index": ALL}, "n_clicks"),
         State("connect-path", "value"),
         State("rev", "data"),
+        *_EDIT_STATES,
         prevent_initial_call=True,
     )
-    def _connect(_n, _submit, _x, path, rev):
+    def _connect(_n, _submit, _x, path, rev, *edits):
         if not _clicked():
             return no_update, no_update, no_update, no_update
+        dirty = _edited(*edits)
+        if dirty:  # the editor is emptied below
+            text = f"unsaved edits in {', '.join(dirty)}: save or discard them first"
+            return no_update, _msg(text, False), no_update, no_update
         try:
             if isinstance(ctx.triggered_id, dict):
                 text = bridge.disconnect(ctx.triggered_id["index"])
@@ -529,6 +548,7 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         Input({"type": "loopentry", "index": ALL}, "n_clicks"),
         Input("btn-open-subjects", "n_clicks"),
         Input("btn-open-values", "n_clicks"),
+        Input({"type": "lback", "index": ALL}, "n_clicks"),
         State("new-project", "value"),
         *_EDIT_STATES,
         State("selected", "data"),
@@ -536,7 +556,7 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         prevent_initial_call=True,
     )
     def _select(*args):
-        project, *edits, current, tab = args[17:]
+        project, *edits, current, tab = args[18:]
         if not _clicked():
             return no_update, no_update, no_update, no_update, no_update
         trig = ctx.triggered_id
@@ -584,6 +604,7 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
                 "hrow": "hold",
                 "lrow": "loop",
                 "loopentry": "loopentry",
+                "lback": "loop",  # from its study edited for the next rounds
             }[trig["type"]]
             target = {"kind": kind, "key": trig["index"]}
         hidden = {"display": "none"}
@@ -591,9 +612,13 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
             (current or {}).get("kind"),
             (current or {}).get("key"),
         )
-        if same and trig_type(trig) != "editmode":
-            # The study already open: stay as it is, editing or not.
-            return no_update, None, no_update, hidden, ""
+        again = same and trig_type(trig) != "editmode"
+        if again:
+            if target["kind"] == "report" or target["kind"].startswith("new-"):
+                # What was typed or made there is not stored yet.
+                return no_update, None, no_update, hidden, ""
+            # Drawn again, as it is now (editing or not).
+            target = {**current, "redraw": (current.get("redraw") or 0) + 1}
         if target == current:
             return no_update, None, no_update, hidden, ""
         dirty = _edited(*edits)
@@ -603,6 +628,8 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
             if target["kind"] in ("values", "template-inputs"):  # a project's
                 where = layout.details_title(target)[0][1].children
             then = "stop editing" if same else f"open {where}"
+            if again:
+                then = "see it as it is now"
             return (
                 no_update,
                 target,
@@ -645,17 +672,23 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
 
     @app.callback(
         Output("message", "data", allow_duplicate=True),
+        Output("edit-seen", "data"),
         Input("poll", "n_intervals"),
         Input("selected", "data"),
         State("tab-id", "data"),
+        State("edit-seen", "data"),
         prevent_initial_call=True,
     )
-    def _keep_editing(_n, selected, tab):
+    def _keep_editing(_n, selected, tab, kept):
         """Renew this tab's lease of the study in Edit mode (so an agent
         or another tab leaves it alone), or drop it once it is no longer
         edited in this tab."""
-        why = bridge.keep_editing(selected, tab or "")
-        return _msg(why, False) if why else no_update
+        why = bridge.keep_editing(selected, tab or "", kept)
+        seen = bridge.seen(tab or "")
+        return (
+            _msg(why, False) if why else no_update,
+            no_update if seen == kept else seen,
+        )
 
     @app.callback(
         Output("report-runs", "value"),
@@ -709,28 +742,33 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
     @app.callback(
         Output("report-out", "children"),
         Output("message", "data", allow_duplicate=True),
+        Output("report-drawn", "data"),
         Input("btn-make-report", "n_clicks"),
         State("report-runs", "value"),
         State("report-fab", "value"),
         State("report-kind", "value"),
-        State("new-project", "value"),
+        State("report-project", "data"),
         State("report-modes", "data"),
+        State("report-drawn", "data"),
         prevent_initial_call=True,
     )
-    def _make_report(n, keys, fabrication, kind, project, modes):
+    def _make_report(n, keys, fabrication, kind, project, modes, drawn):
         if not n:
             raise PreventUpdate
         try:
             made = bridge.make_report(
                 list(keys or []),
                 fabrication or "",
-                "" if bridge.workspace.single else (project or ""),
+                project or "",
                 modes=None if modes is None else list(modes),
+                drawn=drawn,
             )
         except GuiError as exc:
-            return no_update, _msg(str(exc), False)
-        return layout.report_output(made, kind or "brief"), _msg(
-            f"report written to {made['folder']}"
+            return no_update, _msg(str(exc), False), no_update
+        return (
+            layout.report_output(made, kind or "brief"),
+            _msg(f"report written to {made['folder']}"),
+            made.get("drawn", no_update),
         )
 
     @app.callback(
@@ -748,14 +786,16 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         Input("new-project", "value"),
         Input("work-campaign", "value"),
         State("snapshot", "data"),
+        *_EDIT_STATES,
     )
-    def _details(selected, new_project, work_campaign, snap):
+    def _details(selected, new_project, work_campaign, snap, *edits):
         if new_project == layout.CONNECT:
             raise PreventUpdate
         # Redrawn on selection only -- never on a poll, a save or a
         # create/delete (those update their own pane), any of which
         # would wipe a half-typed edit in another tab. The one exception:
-        # picking the project redraws a New view, which is made for it.
+        # picking the project redraws a New view, which is made for it
+        # (a sequence begun stays, and is saved in the project it names).
         if not selected:
             return layout.details(None, {}), None
         kind, key = selected.get("kind"), selected.get("key") or ""
@@ -764,6 +804,11 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         picked_only = "selected.data" not in ctx.triggered_prop_ids
         if picked_only and not str(kind).startswith("new-"):
             return no_update, no_update
+        if picked_only and kind == "new-sequence" and _edited(*edits):
+            return no_update, no_update
+        drawn = ((edits[_ORIG] if edits else None) or {}).get("form")
+        if picked_only and kind == "new-campaign" and drawn == kind:
+            return no_update, no_update  # the same form for every project
         snap = snap or {}
         try:
             multi = not bridge.workspace.single
@@ -788,7 +833,7 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
                     None,
                 )
             if kind == "new-campaign":
-                return layout.new_campaign_view(), None
+                return layout.new_campaign_view(), {"form": kind}
             if kind == "report":
                 return layout.report_view(bridge.report_view(project)), None
             if kind in ("sequence", "new-sequence"):
@@ -1030,7 +1075,7 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
                 campaign or "",
                 why=(why or "").strip(),
                 simulation_only="on" in (simonly or []),
-                needs=list(needs or []),
+                needs=[n.rpartition("/")[2] for n in needs or []],
             )
             return (rev or 0) + 1, _msg(text), "", [], []
         except GuiError as exc:
@@ -1051,10 +1096,11 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         State({"type": "ff", "file": ALL, "path": ALL}, "id"),
         State({"type": "fo", "file": ALL, "key": ALL, "part": ALL}, "value"),
         State({"type": "fo", "file": ALL, "key": ALL, "part": ALL}, "id"),
+        State("tab-id", "data"),
         prevent_initial_call=True,
     )
     def _save_job(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-        n, selected, values, ids, orig, rev, ff, ff_ids, fo, fo_ids
+        n, selected, values, ids, orig, rev, ff, ff_ids, fo, fo_ids, tab=None
     ):
         if not n or not selected or selected.get("kind") not in ("queue", "hold"):
             return no_update, no_update, no_update, no_update
@@ -1070,7 +1116,8 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
                 "notes": form.get("notes") or "",
                 "campaign": form.get("campaign") or "",
             }
-            text = bridge.save_job(selected["key"], fields)
+            with bridge.saving_from(tab):
+                text = bridge.save_job(selected["key"], fields)
         except (GuiError, ValueError) as exc:
             return no_update, _msg(str(exc), False), no_update, no_update
         was = (orig or {}).get("job") or {}
@@ -1119,6 +1166,7 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         State("selected", "data"),
         State("details-orig", "data"),
         State("rev", "data"),
+        State("tab-id", "data"),
         prevent_initial_call=True,
     )
     def _file(
@@ -1142,6 +1190,7 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         selected,
         orig,
         rev,
+        tab=None,
     ):
         """Save a file's form, or duplicate / switch off / remove one of
         its items (the form's other edits are saved with it). Only that
@@ -1199,44 +1248,34 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
                 None,
             )
 
-        try:
+        def save() -> str:
             if trig["type"] == "fop":
-                text = bridge.form_op(
-                    key,
-                    name,
-                    forms.unkey(trig["path"]),
-                    trig["op"],
-                    edits,
-                )
-            elif trig["type"] == "fadd":
-                text = bridge.form_add(
+                path = forms.unkey(trig["path"])
+                return bridge.form_op(key, name, path, trig["op"], edits)
+            if trig["type"] == "fadd":
+                return bridge.form_add(
                     key,
                     name,
                     forms.unkey(trig["path"]),
                     picked(add_choice, add_ids, file=name, path=trig["path"]) or "",
                     edits,
                 )
-            elif trig["type"] == "tload":
-                text = bridge.load_targets(
-                    key,
-                    name,
-                    picked(load_choice, load_ids, file=name) or "",
-                    edits,
-                )
-            elif trig["type"] == "tsave":
-                text = bridge.save_targets_template(
-                    key,
-                    name,
-                    picked(tpl_name, tpl_ids, file=name) or "",
-                    edits,
-                )
-            else:
-                text = bridge.save_form(
-                    key,
-                    name,
-                    edits=edits if not rows else None,
-                    overrides=rows if rows else None,
-                )
+            if trig["type"] == "tload":
+                choice = picked(load_choice, load_ids, file=name) or ""
+                return bridge.load_targets(key, name, choice, edits)
+            if trig["type"] == "tsave":
+                template = picked(tpl_name, tpl_ids, file=name) or ""
+                return bridge.save_targets_template(key, name, template, edits)
+            return bridge.save_form(
+                key,
+                name,
+                edits=edits if not rows else None,
+                overrides=rows if rows else None,
+            )
+
+        try:
+            with bridge.saving_from(tab):
+                text = save()
             spec = bridge.file_spec(key, name)
         except GuiError as exc:
             return no_update, _msg(str(exc), False), no_update, panes, no_update
@@ -1319,11 +1358,13 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
             {**selected, "key": made} if made != key else no_update,
         )
 
-    def _requeue_one(name, rev):
+    def _requeue_one(name, rev, edits=()):
         try:
             text = bridge.requeue(name)
         except GuiError as exc:
             return (rev or 0) + 1, _msg(str(exc), False), no_update
+        if edits and _edited(*edits):  # opening the copy would drop them
+            return (rev or 0) + 1, _msg(text), no_update
         return (rev or 0) + 1, _msg(text), {"kind": "queue", "key": _queued_key(text)}
 
     @app.callback(
@@ -1332,12 +1373,13 @@ def register_callbacks(app: Dash, bridge: Bridge) -> None:
         Output("selected", "data", allow_duplicate=True),
         Input({"type": "requeue", "index": ALL}, "n_clicks"),
         State("rev", "data"),
+        *_EDIT_STATES,
         prevent_initial_call=True,
     )
-    def _requeue_row(_rows, rev):
+    def _requeue_row(_rows, rev, *edits):
         if not _clicked():
             return no_update, no_update, no_update
-        return _requeue_one(ctx.triggered_id["index"], rev)
+        return _requeue_one(ctx.triggered_id["index"], rev, edits)
 
     @app.callback(
         Output("rev", "data", allow_duplicate=True),
@@ -1568,6 +1610,9 @@ def _settings_from(form: dict) -> dict:
         text = (text or "").strip()
         if not text:
             continue
+        wrong = forms.unread(text).get("wrong")
+        if wrong:
+            raise ValueError(f"not saved: {name[len('setting:') :]}: {wrong}")
         try:
             out[name[len("setting:") :]] = numbers(yaml.safe_load(text))
         except yaml.YAMLError as exc:
@@ -1592,7 +1637,23 @@ _EDIT_STATES = (
     State({"type": "subj", "field": ALL, "index": ALL}, "value"),
     State({"type": "subj", "field": ALL, "index": ALL}, "id"),
     State("details-orig", "data"),
+    # A loop's values, and its study open in Edit for next rounds.
+    State({"type": "loopedit", "index": ALL}, "value"),
+    State({"type": "loopdrawn", "index": ALL}, "data"),
+    State({"type": "ledrawn", "index": ALL}, "data"),
+    State({"type": "leset", "name": ALL}, "value"),
+    State({"type": "leset", "name": ALL}, "id"),
+    State({"type": "lefile", "name": ALL}, "data"),
+    State({"type": "lefile", "name": ALL}, "id"),
+    State({"type": "leff", "file": ALL, "path": ALL}, "value"),
+    State({"type": "leff", "file": ALL, "path": ALL}, "id"),
+    State({"type": "leraw", "name": ALL}, "value"),
+    State({"type": "leraw", "name": ALL}, "id"),
 )
+
+
+#: Where in them what was last drawn is.
+_ORIG = [s.component_id for s in _EDIT_STATES].index("details-orig")
 
 
 def _edited(  # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -1610,6 +1671,10 @@ def _edited(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     svalues,
     sids,
     orig,
+    loop_texts=(),
+    loop_drawn=(),
+    entry_drawn=(),
+    *entry,
 ) -> list[str]:
     """What in the editor has edits not saved yet ([] for none), from
     the values of ``_EDIT_STATES``."""
@@ -1626,8 +1691,24 @@ def _edited(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     subj = (orig or {}).get("subj")
     if subj is not None and template_inputs.rows_from(svalues, sids) != subj:
         dirty.append("the template inputs")
+    if any((a or "") != (b or "") for a, b in zip(loop_texts, loop_drawn)):
+        dirty.append("the loop's values")
+    if entry_drawn:
+        dirty += _entry_edited(entry_drawn[0], *entry)
     dirty += [x for x in template_edit.unsaved(orig) if x not in dirty]
     return dirty
+
+
+def _entry_edited(drawn: dict, sets, set_ids, texts, text_ids, *fields) -> list[str]:
+    """What of a loop's study, open in Edit for next rounds, is not as it
+    was drawn."""
+    now = {i["name"]: v or "" for i, v in zip(set_ids, sets)}
+    out = [k for k in ("settings", "analysis") if now.get(k, "") != (drawn[k] or "")]
+    try:
+        files = _entry_texts(texts, text_ids, *fields)
+    except GuiError:
+        return [*out, "its files"]  # something typed cannot be read
+    return out + [k for k, v in files.items() if v != (drawn["files"] or {}).get(k)]
 
 
 def _unsaved(now: dict, fields, field_ids, orig) -> list[str]:
@@ -1658,11 +1739,16 @@ def register_template_callbacks(app, bridge) -> None:
         State("tpl-name", "value"),
         State("selected", "data"),
         State("rev", "data"),
+        *_EDIT_STATES,
         prevent_initial_call=True,
     )
-    def _save_template(n, name, selected, rev):
+    def _save_template(n, name, selected, rev, *edits):
         if not n or not selected:
             return no_update, no_update
+        dirty = _edited(*edits)
+        if dirty:  # the template is made from the study's files
+            text = f"unsaved edits in {', '.join(dirty)}: save them first"
+            return _msg(text, False), no_update
         try:
             text = bridge.save_as_template(
                 selected["kind"], selected["key"], name or ""
@@ -1796,12 +1882,19 @@ def register_preview_callbacks(app, bridge) -> None:
         Output("validate-view", "children"),
         Input("btn-validate", "n_clicks"),
         State("selected", "data"),
+        *_EDIT_STATES,
         prevent_initial_call=True,
     )
-    def _validate(n, selected):
+    def _validate(n, selected, *edits):
         """Validate: whether everything the study needs resolves."""
         if not n or not selected or selected.get("kind") not in ("queue", "hold"):
             return no_update
+        dirty = _edited(*edits)
+        if dirty:  # it checks the study's files
+            return html.Div(
+                f"Unsaved edits in {', '.join(dirty)}: save them, then Validate.",
+                className="qs-problems",
+            )
         try:
             problems = bridge.validate(selected["key"])
         except GuiError as exc:
@@ -1848,7 +1941,7 @@ def register_preview_callbacks(app, bridge) -> None:
             return no_update, _msg(str(exc), False), no_update
         return (
             (rev or 0) + 1,
-            _msg(f"renamed {selected['key']} to {key}"),
+            _msg(f"renamed {selected['key']} to {key}" + bridge.broken_sequences(key)),
             {**selected, "key": key},
         )
 
@@ -2303,10 +2396,10 @@ def register_editor_callbacks(app, bridge) -> None:
         """The sweep setting from the editor's rows, checked as typed."""
         rows = _sweep_rows_from(values, ids)
         sweep, problems, summary = layout.sweep_compose(rows, variables or {})
-        text = (
-            layout._setting_text(sweep) if sweep else ""
-        )  # pylint: disable=protected-access
-        return text, layout.sweep_check_view(problems, summary)
+        return (
+            layout.sweep_setting(rows, sweep, problems),
+            layout.sweep_check_view(problems, summary),
+        )
 
     @app.callback(
         Output(
@@ -2369,9 +2462,11 @@ def register_editor_callbacks(app, bridge) -> None:
         each value gives, what its expressions can read."""
         form = {i["name"]: v for i, v in zip(ids or [], values or [])}
         rows = _rows_from(rvalues, rdatas, rids)
+        after = form.get("loop_until_after")
+        # The study picked stays listed (a dropdown drops what is not).
         names = [r["name"] for r in rows if r.get("name")]
         if not form.get("loop_on"):
-            return "", [], names, no_update
+            return "", [], _with(names, after), no_update
         multi = not bridge.workspace.single
         try:
             result = bridge.loop_check(
@@ -2388,8 +2483,13 @@ def register_editor_callbacks(app, bridge) -> None:
         outputs = result.get("outputs") or []
         picked = form.get("loop_until_output")
         if outputs and picked and picked not in [o["value"] for o in outputs]:
-            outputs = [*outputs, picked]
-        return layout.loop_check_view(result), insert, names, outputs or no_update
+            outputs = [*outputs, {"label": picked, "value": picked}]
+        return (
+            layout.loop_check_view(result),
+            insert,
+            _with(result.get("names") or names, after),
+            outputs or no_update,
+        )
 
     # Insert result: at the cursor of the expression box last clicked
     # (assets/insert_at_cursor.js), then the picker is cleared.
@@ -2503,12 +2603,14 @@ def register_editor_callbacks(app, bridge) -> None:
             )
         else:
             n, action = trig["index"], trig["action"]
+            order = list(range(len(rows)))
             if action == "remove":
-                rows.pop(n)
+                order.pop(n)
             else:
                 m = n - 1 if action == "up" else n + 1
                 if 0 <= m < len(rows):
-                    rows[n], rows[m] = rows[m], rows[n]
+                    order[n], order[m] = order[m], order[n]
+            rows = reordered(rows, order)
         return layout.seq_rows(rows, tasks or [], choices)
 
     @app.callback(
@@ -2566,6 +2668,7 @@ def register_editor_callbacks(app, bridge) -> None:
                 overwrite=overwrite,
                 project=project if multi else "",
                 rename_from=rename_from if rename_from != key else "",
+                before=(meta.get("file_text") or "") if overwrite else "",
             )
         except GuiError as exc:
             return no_update, _msg(str(exc), False), no_update
@@ -2577,6 +2680,7 @@ def _sequence_form(form: dict, meta: dict | None, rows: list[dict]) -> dict:
     ``loop_check`` take them."""
     return {
         "keep": (meta or {}).get("keep") or {},
+        "file_text": (meta or {}).get("file_text") or "",
         "name": form.get("name") or "",
         "why_ordered": form.get("why_ordered") or "",
         "campaign": form.get("campaign") or "",
@@ -2589,6 +2693,32 @@ def _sequence_form(form: dict, meta: dict | None, rows: list[dict]) -> dict:
         "studies": rows,
         "loop": layout.loop_from_form(form),
     }
+
+
+def _with(listed: list, picked) -> list:
+    """Dropdown options with the one picked among them."""
+    return [*listed, picked] if picked and picked not in listed else list(listed)
+
+
+def reordered(rows: list[dict], order: list[int]) -> list[dict]:
+    """The sequence editor's rows in another order (their indices now; one
+    left out is removed): a study that waits for another by its number
+    waits for the same one."""
+    number = {str(old + 1): str(new + 1) for new, old in enumerate(order)}
+    out = []
+    for old in order:
+        needs = [x.strip() for x in rows[old].get("needs", "").split(",") if x.strip()]
+        kept = [number.get(x, "") if x in _numbers(rows) else x for x in needs]
+        text = ", ".join(x for x in kept if x)
+        if needs and not text:
+            text = NOTHING  # the ones it waited for are gone
+        same = kept == needs
+        out.append(rows[old] if same else {**rows[old], "needs": text})
+    return out
+
+
+def _numbers(rows: list) -> set[str]:
+    return {str(n) for n in range(1, len(rows) + 1)}
 
 
 def _rows_from(values, datas, ids) -> list[dict]:

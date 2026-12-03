@@ -139,7 +139,7 @@ is the example to copy; `demo/chip_qdo` a small one.
 | Take a queued or held study out (kept in `out/removed/`) | `remove <id>` |
 | Move old completed studies to `out/archive/` (the latest of each study stays) | `prune --older-than DAYS` (lists), `--yes` (moves; only when the person says) |
 | A completed study's points or iterations as CSV | `export <id> [--to file.csv]` |
-| Run a completed study again | `requeue <completed folder name>` |
+| Run a completed study again | `requeue <completed folder name, or its id>` |
 | Wait for results | `wait <id> [<id> ...] [--timeout S]` |
 | Sequences waiting because the code changed | `decide` (lists them) |
 | A report of completed studies (brief, full, Notion table) | `report [<id> ...] [--all] [--show brief\|full\|table\|tsv]` |
@@ -176,8 +176,8 @@ desktop notification for each failed study and when the runner ends
 (Windows). While it runs, the runner keeps the computer awake (not the
 screen); sleep is allowed again when it ends.
 
-A study may carry `timeout_hours` in its settings (an engine setting,
-like `sweep`): past it the study is cut off as with `stop --now`, its
+A study may carry `timeout_hours` in its settings (a number; an engine
+setting, like `sweep`): past it the study is cut off as with `stop --now`, its
 `outcome` is `timed_out`. It counts as a failure: with `on_failure:
 abort` (the default) the runner stops there.
 
@@ -205,6 +205,8 @@ a failure of its own: requeue it.
 - A capacitance study reports in its outputs the capacitances its
   capacitance target entries name, switched on or off (the mutual
   entry and each net's own), read from the matrix.
+- An eigenmode study measures kappa only through ports: without any,
+  kappa is not among its outputs.
 - A decay study's MiniStudy (kappa, charge-line T1) is given the mode's
   **target** frequency (`mode_freq_GHz: "=p['..._freq'] / 1e9"`), not the
   solved one: its kappa or T1 is at that frequency.
@@ -357,13 +359,21 @@ repeat:
   or not met: then the step -- the entries after `until`'s, then
   `set:`, each value clamped to its `range`, written to the loop's store.
   `v` in `set:` is the value `until`'s study used; if the store moved
-  since, the loop stops.
+  since, the loop stops. `resume` and `more` then take the value set by
+  hand as that round's step, and the next round measures with it. Of a
+  round on target, `resume` keeps the value instead of `finally:`'s and
+  ends the loop on target.
 - The last allowed round does not take its step unless
   `step_after_last_round: true`: the loop ends *max rounds reached* with
   the step *untaken* (Apply step takes it). `analysis_retries` (default
   1): an unbracketed sweep is queued again with its window re-centred.
+- `stop-after-round` ends the loop before this round's step (untaken),
+  or after it when the step's studies already run; `resume` goes on from
+  there. A settings or analysis edit in round 1 takes the place of that
+  entry's `first:` keys, unless it reads a study that has not run yet.
 - Its studies run with `on_failure: continue`: a failed one fails the
-  loop, not the runner. One cut off (crash, `stop --now`) is requeued.
+  loop, not the runner. One cut off (crash, `stop --now`) is requeued
+  (made again when it was edited since).
   One past its `timeout_hours` fails the loop; Resume solves only the
   sweep points it had not finished.
   Two loops run one after the other, in queue order.

@@ -23,6 +23,7 @@ import secrets
 import subprocess
 import sys
 import threading
+import time
 from multiprocessing.connection import Client, Connection, Listener
 from pathlib import Path
 from typing import Any
@@ -89,21 +90,22 @@ class RemoteBackend:
         flags = 0
         if os.name == "nt":
             flags = subprocess.CREATE_NO_WINDOW
-        self._proc = subprocess.Popen(
-            [
-                # The chip's own environment, when the GUI runs in another
-                # (Dash in one, qiskit-metal and the chip's packages in
-                # the other).
-                os.environ.get("QDO_WORKER_PYTHON") or sys.executable,
-                "-m",
-                "qdesignoptimizer.sequencer.engine.worker",
-                str(port),
-                self.ref,
-            ],
-            env=env,
-            stdin=subprocess.DEVNULL,
-            creationflags=flags,
-        )
+        # The chip's own environment, when the GUI runs in another (Dash in
+        # one, qiskit-metal and the chip's packages in the other).
+        python = os.environ.get("QDO_WORKER_PYTHON") or sys.executable
+        command = [python, "-m", "qdesignoptimizer.sequencer.engine.worker"]
+        try:
+            self._proc = subprocess.Popen(
+                [*command, str(port), self.ref],
+                env=env,
+                stdin=subprocess.DEVNULL,
+                creationflags=flags,
+            )
+        except OSError as exc:
+            listener.close()
+            raise WorkerError(
+                f"the worker for {self.ref} did not start: {python}: {exc}"
+            ) from exc
         # accept() has no timeout; a worker that dies before connecting
         # must not hang the GUI, so wait in a thread.
         box: dict[str, Any] = {}
@@ -116,14 +118,22 @@ class RemoteBackend:
 
         thread = threading.Thread(target=accept, daemon=True)
         thread.start()
-        thread.join(120)
+        until = time.monotonic() + 120
+        while thread.is_alive() and time.monotonic() < until:
+            ended = self._proc.poll() is not None
+            thread.join(0.2)
+            if ended:
+                break
+        code = self._proc.poll()
         listener.close()
         if "conn" not in box:
             self._kill()
-            raise WorkerError(
-                f"the worker for {self.ref} did not start"
-                + (f": {box['error']}" if "error" in box else "")
-            )
+            why = ""
+            if code is not None:
+                why = f": {python} ended at once, exit code {code}"
+            elif "error" in box:
+                why = f": {box['error']}"
+            raise WorkerError(f"the worker for {self.ref} did not start{why}")
         conn: Connection = box["conn"]
         self._conn = conn
         status, value = conn.recv()

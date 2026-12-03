@@ -72,6 +72,7 @@ import math
 import os
 import re
 import threading
+from collections.abc import Iterable
 from dataclasses import replace
 from numbers import Real
 from pathlib import Path
@@ -837,14 +838,20 @@ class QDOBackend(SwitchableStore):
             ministudy = {**ministudy, LOCAL: own}
         return [write_ministudy(self.ministudy_dir, name, ministudy)]
 
-    def rename_template(self, key: str, new_name: str) -> Path:
+    def rename_template(
+        self, key: str, new_name: str, keep: Iterable[str] = ()
+    ) -> Path:
         """Rename the ministudy template behind study ``key``: its file,
         so every study it makes is named anew. A template of one
-        template input (``Q1_freq.yaml``) keeps its ``Q1_``. Studies made from
-        it already keep their own copy, so they are not touched.
+        template input (``Q1_freq.yaml``) keeps its ``Q1_``.
+
+        Args:
+            keep: The studies waiting to run: each is looked up by its name
+                when it starts.
 
         Raises:
-            TemplateError: For a bad name, one in use, or no such study.
+            TemplateError: For a bad name, one in use, no such study, or
+                one in ``keep``.
         """
         from .qdo_templates import check_name
 
@@ -863,6 +870,13 @@ class QDOBackend(SwitchableStore):
         if target.exists():
             raise TemplateError(
                 f"ministudies/{target.name} already exists; pick another name"
+            )
+        made = {k for k, t in self.templates().items() if t.ministudy_file == path}
+        waiting = sorted(made & set(keep))
+        if waiting:
+            raise TemplateError(
+                f"studies of {', '.join(waiting)} are waiting to run and would no "
+                "longer be known: run or remove them first"
             )
         os.rename(path, target)  # refuses one made meanwhile
         self._template_stamp = ()
@@ -968,7 +982,7 @@ class QDOBackend(SwitchableStore):
                 )
             except FileNotFoundError:
                 problems.append(f"{name} is missing")
-            except yaml.YAMLError as exc:
+            except (UnicodeDecodeError, yaml.YAMLError) as exc:
                 problems.append(f"{name} is not valid YAML: {exc}")
         if TARGETS in texts:
             # Plain YAML, so checked on every pass rather than only in the
@@ -1029,7 +1043,21 @@ class QDOBackend(SwitchableStore):
             {**store, **variables},
             {**known_values, **params},
             judged=job.save is True or ON_TARGET in job.checks,
+            tunes=self._tunes(job),
         )
+
+    def _tunes(self, job) -> bool:
+        """Whether the study takes a step: from its second iteration on
+        (a sweep solves each point once)."""
+        if job.settings.get("sweep"):
+            return False
+        if "iterations" not in self.settings_keys():
+            return True
+        settings = {**self.default_settings(job.task), **job.settings}
+        try:
+            return int(settings.get("iterations") or 1) > 1
+        except (TypeError, ValueError):
+            return False  # its own check says so
 
     def _design_stamp(self) -> tuple:
         """The design files as they are now (path, mtime, size): the
@@ -1415,9 +1443,11 @@ class QDOBackend(SwitchableStore):
         variables: dict,
         params: dict,
         judged: bool = False,
+        tunes: bool = False,
     ) -> list[str]:
         """What building the study shows; ``judged``: whether its targets
-        must be on target, so need a tolerance."""
+        must be on target, so need a tolerance; ``tunes``: whether it
+        takes a step, so needs what QDO works the step out from."""
         from . import qdo_files as qf
 
         problems = []
@@ -1500,6 +1530,18 @@ class QDOBackend(SwitchableStore):
                             f"{TARGETS} target {n}: prop_to reads "
                             f"v[{key!r}], which does not exist"
                         )
+        if tunes:
+            problems.extend(
+                f"{TARGETS} target {n}: {x}"
+                for n, target in switched_on
+                for x in _bound_problems(target, variables)
+            )
+            known = {_target_parameter(t) for _, t in switched_on} | set(produced or ())
+            problems.extend(
+                f"{TARGETS} target {n}: {x}"
+                for n, target in switched_on
+                for x in _step_problems(target, known if produced is not None else None)
+            )
         problems.extend(f"{TARGETS}: {p}" for p in active_target_clashes(switched_on))
         return problems
 
@@ -1526,7 +1568,7 @@ class QDOBackend(SwitchableStore):
         try:
             text = path.read_text(encoding="utf-8")
             data = json.loads(text) if json_file else yaml.safe_load(text)
-        except (json.JSONDecodeError, yaml.YAMLError) as exc:
+        except (UnicodeDecodeError, json.JSONDecodeError, yaml.YAMLError) as exc:
             problems.append(f"{path.name} cannot be read: {exc}")
             return {}
         if data is None:
@@ -1920,8 +1962,20 @@ class QDOBackend(SwitchableStore):
         # A sweep gives its analysis' outputs only: its targets' parameters
         # have a value per point (points.json), none for the study.
         if text and not (entry.get("settings") or {}).get("sweep"):
-            for name in _entry_parameters(_targets_of(yaml.safe_load(text)) or []):
+            names = _entry_parameters(_targets_of(yaml.safe_load(text)) or [])
+            for name in names:
                 out[name] = {"unit": parameter_unit(name, specs), "error": False}
+            if any(n.endswith("_kappa") for n in names) and files.get(MINISTUDY):
+                try:
+                    study = self._load_study(
+                        yaml.safe_load(files[MINISTUDY]),
+                        _plain(self.project.parameter_targets()),
+                        self.store_values(campaign or None),
+                    )
+                    for name in _unmeasured_kappas(study, names):
+                        del out[name]
+                except Exception:  # noqa: BLE001 -- the study's own check says why
+                    pass
         if entry.get("analysis"):
             units = an.store_units(self.store_values(campaign or None))
             out.update(an.declare(entry["analysis"], units))
@@ -2033,10 +2087,12 @@ class QDOBackend(SwitchableStore):
         """The project's parameter targets (``p`` in a loop's ``set:``)."""
         return dict(self.project.parameter_targets())
 
-    def parameter_units(self) -> dict[str, str | None]:
-        """Each parameter target's unit (its spec's, else its kind's)."""
+    def parameter_units(self, names=()) -> dict[str, str | None]:
+        """The unit (its spec's, else its kind's) of each parameter target,
+        and of ``names``."""
         specs = self.parameter_specs()
-        return {k: parameter_unit(k, specs) for k in self.project.parameter_targets()}
+        wanted = {**self.project.parameter_targets(), **dict.fromkeys(names)}
+        return {k: parameter_unit(k, specs) for k in wanted}
 
     def parameter_specs(self) -> dict[str, dict]:
         """The project's parameter specs (its optional
@@ -2172,6 +2228,8 @@ class QDOBackend(SwitchableStore):
         _write_iterations(folder, results, entries)
         measured = results[-1].get("system_optimized_params") or {} if results else {}
         outputs = {k: v for k, v in measured.items() if v is not None}
+        for name in _unmeasured_kappas(study, outputs):
+            del outputs[name]
         # The capacitances the study's capacitance target entries name,
         # switched on or off, read from the matrix QDO keeps for every
         # iteration: QDO's parameters hold only the switched-on ones, so a
@@ -2192,7 +2250,9 @@ class QDOBackend(SwitchableStore):
                 outputs=outputs,
                 updates={},
                 files=kept,
-                message=_measured_line(measured),
+                message=_measured_line(
+                    {k: v for k, v in measured.items() if k in outputs}
+                ),
             )
         # A target's own tolerance decides; the project's hook, when it
         # has one, speaks for the targets that set none.
@@ -2400,7 +2460,7 @@ class QDOBackend(SwitchableStore):
         path = Path(folder) / MINISTUDY
         try:
             data = yaml.safe_load(path.read_text("utf-8")) or {}
-        except (OSError, yaml.YAMLError):
+        except (OSError, UnicodeDecodeError, yaml.YAMLError):
             return []
         args = data.get("args") or {}
         out = []
@@ -2422,7 +2482,7 @@ class QDOBackend(SwitchableStore):
 
         try:
             data = yaml.safe_load((Path(folder) / TARGETS).read_text("utf-8"))
-        except (OSError, yaml.YAMLError):
+        except (OSError, UnicodeDecodeError, yaml.YAMLError):
             return []
         out = []
         for entry in qf.active_targets(_targets_of(data)):
@@ -2585,13 +2645,20 @@ def study_parameters(study) -> dict[str, str]:
 
     The eigenmode solve gives every mode's ``freq``, its ``kappa`` when
     the MiniStudy has ports, and the ``nonlin`` of every pair when it has
-    a non-linear junction (EPR). A chained decay study gives
+    a non-linear junction (EPR), with each mode's ``participation_ratio``
+    in each junction. A chained decay study gives
     ``param(mode, <its decay type>)`` -- and QDO lets it overwrite the
     eigenmode value, so its kind wins. Capacitance-matrix entries are not
     listed: which ones exist depends on the Ansys conductor names (see
     ``measures_capacitance``).
     """
-    from qdesignoptimizer.utils.names_parameters import FREQ, KAPPA, param, param_nonlin
+    from qdesignoptimizer.utils.names_parameters import (
+        FREQ,
+        KAPPA,
+        param,
+        param_nonlin,
+        param_participation_ratio,
+    )
 
     out: dict[str, str] = {}
     if not getattr(study, "run_capacitance_studies_only", False):
@@ -2606,10 +2673,14 @@ def study_parameters(study) -> dict[str, str]:
         # Nonlinearities come from EPR, which QDO runs only for a
         # non-linear junction (``design_analysis`` skips
         # ``junction_type: linear``).
-        if _nonlinear_junctions(study):
-            for a in modes:
-                for b in modes:
-                    out[param_nonlin(a, b)] = "eigenmode"
+        junctions = _nonlinear_junctions(study)
+        for a in modes if junctions else ():
+            for b in modes:
+                out[param_nonlin(a, b)] = "eigenmode"
+            for junction in junctions:
+                if "_in_" in f"{a} {junction}".lower():
+                    continue  # QDO has no name for that one
+                out[param_participation_ratio(a, junction)] = "eigenmode"
     for chained in getattr(study, "capacitance_matrix_studies", None) or []:
         decay_type = getattr(chained, "get_decay_parameter_type", None)
         decaying = getattr(chained, "mode", None)
@@ -2618,14 +2689,15 @@ def study_parameters(study) -> dict[str, str]:
     return out
 
 
-def _nonlinear_junctions(study) -> bool:
-    """Whether QDO will run EPR for this MiniStudy: a ``jj_setup`` entry
-    that is not ``junction_type: linear``."""
+def _nonlinear_junctions(study) -> list[str]:
+    """The junctions QDO will run EPR for in this MiniStudy: its
+    ``jj_setup`` entries that are not ``junction_type: linear``."""
     setup = getattr(study, "jj_setup", None) or {}
-    return any(
-        not (isinstance(jj, dict) and jj.get("junction_type") == "linear")
-        for jj in setup.values()
-    )
+    return [
+        str(name)
+        for name, jj in setup.items()
+        if not (isinstance(jj, dict) and jj.get("junction_type") == "linear")
+    ]
 
 
 def measures_capacitance(study, conductors, design_components=None) -> bool:
@@ -3129,6 +3201,76 @@ def _unit_problems(variables: dict, store: dict) -> list[str]:
                 f"{theirs[1] or 'none'!r}"
             )
     return problems
+
+
+def _bound_problems(target, variables: dict) -> list[str]:
+    """What is wrong with the bounds of a target's design variable: QDO
+    finds out only at the step, after the first solve."""
+    from qdesignoptimizer.utils.utils import get_value_and_unit
+
+    var = getattr(target, "design_var", None)
+    given = getattr(target, "design_var_constraint", None) or {}
+    if not var or var not in variables:
+        return []
+    out, ends = [], []
+    for key in ("larger_than", "smaller_than"):
+        if given.get(key) in (None, ""):
+            out.append(f"design_var_constraint has no {key}")
+            continue
+        try:
+            unit = get_value_and_unit(variables[var])[1]
+        except Exception:  # noqa: BLE001 -- an expression, worked out later
+            return out
+        try:
+            value, has = get_value_and_unit(given[key])
+        except Exception:  # noqa: BLE001
+            if not str(given[key]).startswith("="):
+                out.append(f"{key}: {given[key]!r} is not a value with a unit")
+            continue
+        if has != unit:
+            out.append(
+                f"{key} {given[key]!r} must be in {unit or 'no unit'}, like "
+                f"{var} ({variables[var]})"
+            )
+        else:
+            ends.append(value)
+    if len(ends) == 2 and ends[0] > ends[1]:  # equal: held at that value
+        out.append(
+            f"larger_than {given['larger_than']!r} is above "
+            f"smaller_than {given['smaller_than']!r}"
+        )
+    return out
+
+
+def _step_problems(target, measured: set | None) -> list[str]:
+    """What QDO lacks to work out a target's step: its ``prop_to``, and a
+    value of every parameter that reads (``measured``: those the study
+    gives; None when that is not known)."""
+    from qdesignoptimizer.utils.names_parameters import CAPACITANCE
+
+    if not getattr(target, "design_var", None):
+        return []
+    prop = getattr(target, "prop_to", None)
+    if prop is None:
+        return [
+            "no prop_to: it says how the parameter follows the design "
+            "variable, for the step"
+        ]
+    if measured is None:
+        return []
+    keys = getattr(getattr(prop, "expression", None), "keys", {}).get("p", ())
+    return [
+        f"prop_to reads p[{key!r}], which this study does not measure"
+        for key in sorted(keys)
+        if key not in measured and not key.endswith(CAPACITANCE)
+    ]
+
+
+def _unmeasured_kappas(study, names) -> set[str]:
+    """Those of ``names`` that are a kappa this study does not measure:
+    QDO gives every mode one, of about 0 without ports to lose into."""
+    known = study_parameters(study)
+    return {n for n in names if n.endswith("_kappa") and n not in known}
 
 
 def _entry_parameters(entries) -> list[str]:

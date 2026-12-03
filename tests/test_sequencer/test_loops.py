@@ -14,6 +14,7 @@ from qdesignoptimizer.sequencer.engine.queue import QueueError, started_key
 from qdesignoptimizer.sequencer.engine.resolve import results_for
 from qdesignoptimizer.sequencer.engine.runner import Runner
 from qdesignoptimizer.sequencer.engine.sequence import SequenceError, parse_sequence
+from qdesignoptimizer.sequencer.engine.workspace import Workspace
 
 from .helpers import make_project
 
@@ -232,6 +233,296 @@ def test_a_study_cut_off_with_its_runner_is_run_again(project):
     assert state["status"] == lp.MAX_ROUNDS
 
 
+def _cut_off(project, job_id):
+    """``job_id`` as its runner left it when it died."""
+    folder = project.queue.start(project.queue.claim(job_id), job_id)
+    record = {"id": job_id, "status": st.FAILED, "interrupted": True}
+    st.write_json(folder / st.RESULT_FILE, record)
+    project.queue.finish(folder, False)
+
+
+def test_a_requeued_study_is_not_left_behind_by_a_restart(project):
+    loop_id = project.add_loop(_spec(max_rounds=1))
+    (job_id,) = project.queue.ids()
+    _cut_off(project, job_id)
+    lp.advance(project)
+    assert project.queue.ids() == [f"{job_id}_r2"]
+    lp.restart_round(project, loop_id)
+    assert project.queue.ids() == [f"{job_id}x1"]
+
+
+def test_a_requeued_study_is_made_again_with_its_edited_files(project):
+    loop_id = project.add_loop(_spec(max_rounds=1))
+    (job_id,) = project.queue.ids()
+    before, after = project.add("B.measure"), project.add("B.measure")
+    _cut_off(project, job_id)
+    lp.advance(project)
+    project.queue.save_order([before, f"{job_id}_r2", after])
+    text = "value: 2.0\n"
+    lp.set_entry_files(project, loop_id, "sweep", {"task.yaml": text})
+    # Not under its first id: the loop would take the run that was cut off.
+    again = lp.remake_queued(project, loop_id, "sweep")
+    assert project.queue.ids() == [before, again, after]
+    assert (project.queue.folder(again) / "task.yaml").read_text("utf-8") == text
+    assert "requeue_at" not in lp.load(project, loop_id)
+
+
+def test_a_remade_study_keeps_its_place_among_several_projects(project, tmp_path):
+    other = make_project(tmp_path / "other")
+    both = Workspace([project, other])
+    loop_id = project.add_loop(_spec(max_rounds=1), workspace=both)
+    (job_id,) = project.queue.ids()
+    both.added(other, [other.add("B.measure")])
+    both.added(other, [other.add("B.measure")])
+    first, last = other.queue.ids()
+    _cut_off(project, job_id)
+    lp.advance(project, both)
+
+    def key(one, study):
+        return both.key(both.name_of(one), study)
+
+    own = key(project, f"{job_id}_r2")
+    both.save_order([key(other, first), own, key(other, last)])
+    again = lp.remake_queued(project, loop_id, "sweep", both)
+    assert both.ids() == [key(other, first), key(project, again), key(other, last)]
+
+
+def test_removing_a_requeued_study_stops_its_loop(project):
+    loop_id = project.add_loop(_spec())
+    (job_id,) = project.queue.ids()
+    _cut_off(project, job_id)
+    lp.advance(project)
+    project.queue.remove(f"{job_id}_r2")
+    lp.advance(project)
+    assert project.queue.ids() == []
+    state = lp.load(project, loop_id)
+    assert state["status"] == lp.STOPPED and "removed" in state["message"]
+    lp.act(project, loop_id, "resume")
+    assert project.queue.ids() == [f"{job_id}x1"]
+
+
+def test_a_study_removed_and_requeued_by_the_person_goes_on_in_its_loop(project):
+    loop_id = project.add_loop(_spec())
+    (job_id,) = project.queue.ids()
+    _cut_off(project, job_id)
+    lp.advance(project)
+    project.queue.remove(f"{job_id}_r2")
+    (cut,) = project.runs_of(job_id)
+    project.queue.requeue(cut, project.words)
+    Runner(project).run()
+    assert lp.load(project, loop_id)["status"] == lp.CONVERGED
+
+
+def test_a_loop_that_lost_its_requeued_study_can_be_resumed(project):
+    loop_id = project.add_loop(_spec())
+    (job_id,) = project.queue.ids()
+    _cut_off(project, job_id)
+    lp.advance(project)
+    project.queue.remove(f"{job_id}_r2")
+    lp.advance(project)
+    assert "requeued_of" not in lp.load(project, loop_id)
+    lp.act(project, loop_id, "resume")
+    Runner(project).run()
+    assert lp.load(project, loop_id)["status"] == lp.CONVERGED
+
+
+@pytest.mark.parametrize("rounds, button", [(3, "resume"), (1, "more")])
+def test_a_value_set_by_hand_counts_as_the_rounds_step(project, rounds, button):
+    loop_id = project.add_loop(_spec(max_rounds=rounds))
+    lp.act(project, loop_id, "stop-after-round")
+    Runner(project).run()
+    project.set_values("", {"B_value": "97um"})
+    with pytest.raises(lp.LoopError, match="97um was set since round 1"):
+        lp.act(project, loop_id, "apply-step")
+    assert "counts as the step" in lp.act(project, loop_id, button)
+    Runner(project).run()
+    state = lp.load(project, loop_id)
+    assert (state["status"], state["round"]) == (lp.CONVERGED, 2)
+    assert [w["kind"] for r in state["history"] for w in r.get("writes", [])] == [
+        "finally"
+    ]
+
+
+def test_a_value_set_by_hand_while_a_round_is_solved_does_not_block_resume(
+    project, monkeypatch
+):
+    loop_id = project.add_loop(_spec())
+    real, done = type(project.backend).run, []
+
+    def run(self, folder, job):
+        result = real(self, folder, job)
+        if not done:
+            done.append(project.set_values("", {"B_value": "97um"}))
+        return result
+
+    monkeypatch.setattr(type(project.backend), "run", run)
+    Runner(project).run()
+    state = lp.load(project, loop_id)
+    assert (
+        state["status"] == lp.STOPPED and "something else wrote it" in state["message"]
+    )
+    lp.act(project, loop_id, "resume")
+    Runner(project).run()
+    assert lp.load(project, loop_id)["status"] == lp.CONVERGED
+
+
+def test_one_more_round_after_a_refused_step_does_a_round(project, monkeypatch):
+    loop_id = project.add_loop(_spec(max_rounds=1))
+    Runner(project).run()
+    state = lp.load(project, loop_id)
+    state["applying_to"] = lp.MAX_ROUNDS  # its step was cut off midway once
+    lp.save(project, state)
+    lp.act(project, loop_id, "more")
+    assert project.queue.ids() == ["L01-sweep-r2a1"]
+
+
+def test_stop_in_the_last_round_ends_like_the_last_round(project):
+    loop_id = project.add_loop(_spec(max_rounds=1))
+    lp.act(project, loop_id, "stop-after-round")
+    Runner(project).run()
+    state = lp.load(project, loop_id)
+    assert state["status"] == lp.MAX_ROUNDS and state["untaken"]
+
+
+def test_resume_takes_no_step_after_what_is_now_the_last_round(project):
+    loop_id = project.add_loop(_spec())
+    lp.act(project, loop_id, "stop-after-round")
+    Runner(project).run()
+    lp.edit(project, loop_id, {"max_rounds": 1})
+    lp.act(project, loop_id, "resume")
+    state = lp.load(project, loop_id)
+    assert state["status"] == lp.MAX_ROUNDS and state["untaken"]
+    assert _store(project)["B_value"] == "120um"
+
+
+@pytest.mark.parametrize("changed", [True, False])
+def test_an_edited_window_wins_over_a_retrys(project, changed):
+    far = [f"{x}um" for x in (8300, 8320, 8340, 8360, 8380, 8400, 8420, 8440)]
+    loop_id = project.add_loop(
+        _spec(first={"sweep": {"settings": {"sweep": {"A_value": far}}}})
+    )
+    (job_id,) = project.queue.ids()
+    runner = Runner(project)
+    left, real = [1], runner._next
+    runner._next = lambda keys: real(keys) if left and left.pop() else (None, False)
+    runner.run()
+    (again,) = project.queue.ids()
+    retried = project.job(again).settings["sweep"]["A_value"]
+    assert again != job_id and retried != far
+    mine = ["8200um", "8210um", "8220um", "8230um", "8240um"] if changed else far
+    settings = {"sweep": {"A_value": mine}}
+    lp.edit(project, loop_id, {"entries": {"sweep": {"settings": settings}}})
+    again = lp.remake_queued(project, loop_id, "sweep")
+    used = project.job(again).settings["sweep"]["A_value"]
+    assert used == (mine if changed else retried)
+
+
+def test_a_stopped_loop_whose_step_was_applied_resumes_with_the_next_round(project):
+    loop_id = project.add_loop(_spec())
+    lp.act(project, loop_id, "stop-after-round")
+    Runner(project).run()
+    lp.act(project, loop_id, "apply-step")
+    assert lp.load(project, loop_id)["status"] == lp.STOPPED
+    lp.act(project, loop_id, "resume")
+    assert project.queue.ids() == ["L01-sweep-r2a1"]
+    Runner(project).run()
+    assert lp.load(project, loop_id)["status"] == lp.CONVERGED
+
+
+def test_stop_after_this_round_holds_while_the_steps_study_runs(project, monkeypatch):
+    loop_id = project.add_loop(_chain_spec())
+    real = type(project.backend).run
+
+    def run(self, folder, job):
+        if job.task == "B.measure":
+            lp.act(project, loop_id, "stop-after-round")
+        return real(self, folder, job)
+
+    monkeypatch.setattr(type(project.backend), "run", run)
+    Runner(project).run()
+    state = lp.load(project, loop_id)
+    assert (state["status"], state["round"]) == (lp.STOPPED, 1)
+    assert "step taken" in state["message"] and not state["flags"]
+    assert _um(_store(project)["B_value"]) == pytest.approx(97.0, rel=2e-3)
+    lp.act(project, loop_id, "resume")
+    assert project.queue.ids() == ["L01-sweep-r2a1"]
+
+
+def test_resume_judges_a_retry_that_succeeded_without_solving_it_again(
+    project, monkeypatch
+):
+    far = [f"{x}um" for x in (8300, 8320, 8340, 8360, 8380, 8400, 8420, 8440)]
+    loop_id = project.add_loop(
+        _spec(first={"sweep": {"settings": {"sweep": {"A_value": far}}}})
+    )
+    real = type(project.backend).run
+
+    def run(self, folder, job):
+        if "a2" in job.id:  # the step then refuses the store's value
+            project.set_values("", {"B_value": "121um"})
+        return real(self, folder, job)
+
+    monkeypatch.setattr(type(project.backend), "run", run)
+    Runner(project).run()
+    assert lp.load(project, loop_id)["status"] == lp.STOPPED
+    project.set_values("", {"B_value": "120um"})
+    lp.act(project, loop_id, "resume")
+    assert project.queue.ids() == ["L01-sweep-r2a1"]
+    runs = lp.load(project, loop_id)["history"][0]["runs"]["sweep"]
+    assert len(runs) == 1 and "a2" in runs[0]
+
+
+def test_a_restarted_round_forgets_the_retry_that_was_under_way(project):
+    loop_id = project.add_loop(_spec())
+    state = lp.load(project, loop_id)
+    state.update(retry={"sweep": {}}, applying_to=lp.STOPPED, requeue_at=3)
+    lp.save(project, state)
+    lp.restart_round(project, loop_id)
+    state = lp.load(project, loop_id)
+    assert not {"retry", "applying_to", "requeue_at"} & set(state)
+
+
+def test_an_edit_in_round_one_counts_in_round_one(project):
+    project.backend.toy = None
+    loop_id = project.add_loop(_spec(analysis_retries=0))
+    Runner(project).run()
+    mine = ["8200um", "8210um", "8220um", "8230um"]
+    changes = {"sweep": {"settings": {"sweep": {"A_value": mine}}}}
+    lp.edit(project, loop_id, {"entries": changes})
+    lp.act(project, loop_id, "resume")
+    (job_id,) = project.queue.ids()
+    assert project.job(job_id).settings["sweep"] == {"A_value": mine}
+
+
+def test_an_edit_that_reads_the_loops_own_results_waits_for_round_two(project):
+    loop_id = project.add_loop(_spec())
+    before = lp.load(project, loop_id)["spec"]["first"]
+    window = lp.load(project, loop_id)["spec"]["entries"][0]["settings"]
+    said = lp.edit(project, loop_id, {"entries": {"sweep": {"settings": window}}})
+    assert "sweep's settings from round 2" in said
+    assert lp.load(project, loop_id)["spec"]["first"] == before
+
+
+def test_a_loop_with_a_bad_time_limit_is_refused(project):
+    spec = _spec()
+    spec.loop["entries"][0]["settings"]["timeout_hours"] = "2h"
+    with pytest.raises(QueueError, match="number of hours"):
+        project.add_loop(spec)
+
+
+def test_a_write_cut_off_before_its_record_is_recorded_on_resume(project):
+    loop_id = project.add_loop(_spec())
+    state = lp.load(project, loop_id)
+    values, notes = {"B_value": "97um"}, {"B_value": {"before": "120um"}}
+    state["pending"] = {"kind": "set", "values": values, "notes": notes}
+    lp.save(project, state)
+    project.commit(values, "")  # the runner was killed here
+    lp.advance(project)
+    assert (
+        "loop L01" in project.backend.value_sources("design_variables.json")["B_value"]
+    )
+
+
 def test_a_study_past_its_time_limit_fails_its_loop(project):
     # Run again, it would only be cut off again, for ever.
     loop_id = project.add_loop(_spec())
@@ -247,8 +538,12 @@ def test_a_study_past_its_time_limit_fails_its_loop(project):
     assert project.queue.ids() == []
 
 
-def test_resume_keeps_the_points_a_sweep_solved_before_its_time_limit(project):
+@pytest.mark.parametrize("change", ["", "a comment", "a setting"])
+def test_resume_keeps_the_points_a_sweep_solved_before_its_time_limit(project, change):
+    import yaml
+
     from qdesignoptimizer.sequencer.engine import sweep as sw
+    from qdesignoptimizer.sequencer.engine.job import JOB_FILE
 
     loop_id = project.add_loop(_spec(max_rounds=1))
     Runner(project).run()
@@ -258,6 +553,13 @@ def test_resume_keeps_the_points_a_sweep_solved_before_its_time_limit(project):
     (cut / sw.POINTS_FILE).write_text(json.dumps(points), "utf-8")
     record = {**st.result_of(cut), "status": st.FAILED, "outcome": st.TIMED_OUT}
     st.write_json(cut / st.RESULT_FILE, {**record, "interrupted": True})
+    if change == "a comment":  # QDO's files say when they were generated
+        for file in (cut / "resolved").glob("*.yaml"):
+            file.write_text("# generated earlier\n" + file.read_text("utf-8"), "utf-8")
+    if change == "a setting":  # its points were solved otherwise
+        raw = yaml.safe_load((cut / JOB_FILE).read_text("utf-8"))
+        raw["settings"]["seconds"] = 0.001
+        (cut / JOB_FILE).write_text(yaml.safe_dump(raw), "utf-8")
     state = lp.load(project, loop_id)
     state.update(status=lp.FAILED, untaken=False, latest={})
     lp.save(project, state)
@@ -268,7 +570,9 @@ def test_resume_keeps_the_points_a_sweep_solved_before_its_time_limit(project):
     )
     solved = json.loads((again / sw.POINTS_FILE).read_text("utf-8"))
     assert len(solved) == 8
-    assert [bool(p.get("reused_from")) for p in solved] == [True] * 3 + [False] * 5
+    kept = 0 if change == "a setting" else 3
+    reused = [bool(p.get("reused_from")) for p in solved]
+    assert reused == [True] * kept + [False] * (8 - kept)
 
 
 def test_a_removed_study_stops_its_loop(project):

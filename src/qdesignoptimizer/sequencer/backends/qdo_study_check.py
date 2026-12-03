@@ -54,11 +54,37 @@ def value_problems(
             found += _above_zero(one, name)
         nets = conductors(one.qiskit_component_names) if conductors else None
         found += qdo_conductors.problems(one, nets)
+        found += _islands(one)
         kind = getattr(one, "resonator_type", None)
         if kind is not None and kind not in _RESONATORS:
             found.append(f"resonator_type: {kind!r} is not {' or '.join(_RESONATORS)}")
         problems += [f"capacitance study {n}: {x}" for x in found]
     return problems
+
+
+def _islands(study: Any) -> list[str]:
+    """Of a decay into a charge line: QDO reads the matrix for one island
+    and ground, or for two and the ground plane, after the solve."""
+    if not hasattr(study, "charge_line_capacitance_name"):
+        return []
+    islands = getattr(study, "mode_capacitance_name", None)
+    if isinstance(islands, str):
+        return []
+    if not (
+        isinstance(islands, list)
+        and len(islands) == 2
+        and all(isinstance(x, str) for x in islands)
+    ):
+        return [
+            f"mode_capacitance_name: {islands!r} is neither one conductor (a "
+            "grounded island) nor a list of two (a floating pair)"
+        ]
+    if not getattr(study, "ground_plane_capacitance_name", None):
+        return [
+            "ground_plane_capacitance_name: needed with two islands (such as "
+            "ground_main_plane)"
+        ]
+    return []
 
 
 def _components(study: Any) -> list[str]:

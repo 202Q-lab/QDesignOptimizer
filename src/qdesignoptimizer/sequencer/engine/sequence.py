@@ -33,6 +33,7 @@ from pathlib import Path
 
 import yaml
 
+from . import yaml_edit
 from .backend import SequenceEntry, SequenceSpec, Words
 from .job import ON_FAILURE, check_name, dump_yaml, numbers, save_problem
 
@@ -80,6 +81,8 @@ def load_sequence(path: Path, words: Words = Words()) -> SequenceSpec:
         raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except yaml.YAMLError as exc:
         raise SequenceError([f"{path.name}: not valid YAML: {exc}"]) from exc
+    except UnicodeDecodeError as exc:
+        raise SequenceError([f"{path.name}: cannot be read: {exc}"]) from exc
     return parse_sequence(raw, path.stem, words, source=str(path))
 
 
@@ -160,14 +163,7 @@ def parse_sequence(
         name = item.get("name") or ""
         if repeat is not None and not name:
             # A loop's entries are read by name: one from the study.
-            name = (
-                re.sub(r"\W+", "_", str(item[keys[0]]).rsplit(".", 1)[-1])
-                .strip("_")
-                .lower()
-                or f"entry{n}"
-            )
-            while name in names:
-                name += "_2"
+            name = _made_name(str(item[keys[0]]), n, names)
         if name:
             if not isinstance(name, str) or not name.isidentifier():
                 problems.append(
@@ -269,6 +265,26 @@ def parse_sequence(
     )
 
 
+def _made_name(task: str, n: int, taken) -> str:
+    """The name of a loop's ``n``-th study that gives none."""
+    name = re.sub(r"\W+", "_", task.rsplit(".", 1)[-1]).strip("_").lower()
+    name = name or f"entry{n}"
+    while name in taken:
+        name += "_2"
+    return name
+
+
+def entry_names(studies: list, words: Words = Words()) -> list[str]:
+    """The names of a loop's ``studies`` (as its file lists them): given,
+    or made from the study, as ``parse_sequence`` names them."""
+    names: list[str] = []
+    for n, item in enumerate(studies, 1):
+        item = item if isinstance(item, dict) else {words.task: item}
+        task = str(item.get(words.task) or item.get("task") or "")
+        names.append(item.get("name") or _made_name(task, n, names))
+    return names
+
+
 def load_sequence_dir(
     folder: Path, words: Words = Words()
 ) -> tuple[list[SequenceSpec], list[str]]:
@@ -304,6 +320,18 @@ def check_sequence_key(key: str) -> None:
         )
 
 
+def sequence_file(raw: dict, old: str | bytes = "") -> str:
+    """A study sequence's file: ``old`` changed to read as ``raw``, its
+    comments and layout kept; written anew when there is none to keep."""
+    try:
+        text = old.decode("utf-8") if isinstance(old, bytes) else old
+        if text.strip():
+            return yaml_edit.rewrite(text.replace("\r\n", "\n"), raw)
+    except (ValueError, yaml.YAMLError):
+        pass  # it does not read
+    return dump_yaml(raw)
+
+
 def save_sequence(
     folder: Path,
     key: str,
@@ -332,12 +360,13 @@ def save_sequence(
     raw = {"version": 1, **{k: v for k, v in raw.items() if k != "version"}}
     parse_sequence(raw, key, words, source=str(path))  # raises what is wrong
     folder.mkdir(parents=True, exist_ok=True)
+    text = sequence_file(raw, path.read_bytes() if path.exists() else b"")
     # A temp file of its own, so two saves at once never share one.
     fd, name = tempfile.mkstemp(prefix=f".{key}.", suffix=".tmp", dir=folder)
     tmp = Path(name)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(dump_yaml(raw))
+            fh.write(text)
         if overwrite:
             os.replace(tmp, path)
         else:

@@ -67,6 +67,8 @@ def page() -> html.Div:
             # selection change while they differ asks first, as moving to
             # another study redraws the editor and drops edits.
             dcc.Store(id="details-orig"),
+            # The study edited in this tab, its files as the tab knows them.
+            dcc.Store(id="edit-seen"),
             # Where a click wanted to go while the editor had unsaved
             # edits: the warning asks to stay or discard them.
             dcc.Store(id="pending-select"),
@@ -1345,9 +1347,11 @@ def add_options(snap: dict) -> list[dict]:
     return options
 
 
-def add_needs_options(snap: dict, choice: str | None) -> list[dict]:
-    """What the Add bar's pick can wait for: the studies queued or on hold
-    and the loops that have not ended, of its project."""
+def add_needs_options(snap: dict, choice: str | None, picked=()) -> list[dict]:
+    """What the Add bar's pick can wait for: the studies running, queued or
+    on hold and the loops that have not ended, of its project. One of
+    ``picked`` that has run or gone meanwhile stays: the pick would
+    otherwise be added without waiting for it."""
     multi = bool(snap.get("multi"))
     key = (choice or "").partition(":")[2]
     project = key.partition("/")[0] if multi else ""
@@ -1357,20 +1361,28 @@ def add_needs_options(snap: dict, choice: str | None) -> list[dict]:
     def mine(full: str) -> bool:
         return not multi or full.startswith(f"{project}/")
 
+    def ran(row: dict) -> str:  # a/x-1_2026-...: a/x-1
+        id_ = row["id"].partition(" ")[0]
+        return f"{row['name'].partition('/')[0]}/{id_}" if multi else id_
+
+    offered: dict[str, str] = {}
+    for full, where in (
+        *(
+            (r["key"], f"loop {r.get('label', '')}".strip())
+            for r in snap.get("loops") or []
+            if r.get("active")
+        ),
+        *((ran(r), "running") for r in snap.get("running") or []),
+        *((r["id"].replace("@hold/", ""), "queued") for r in snap.get("rows") or []),
+        *((r["id"].replace("@hold/", ""), "on hold") for r in snap.get("held") or []),
+    ):
+        offered.setdefault(full, where)
+    done = {ran(r) for r in snap.get("completed") or []}
+    for full in picked or ():
+        offered.setdefault(full, "has run" if full in done else "not in the queue")
     return [
-        {
-            "label": f"{full.rpartition('/')[2]} ({where})",
-            "value": full.rpartition("/")[2],
-        }
-        for full, where in (
-            *(
-                (r["key"], f"loop {r.get('label', '')}".strip())
-                for r in snap.get("loops") or []
-                if r.get("active")
-            ),
-            *((r["id"], "queued") for r in snap.get("rows") or []),
-            *((r["id"], "on hold") for r in snap.get("held") or []),
-        )
+        {"label": f"{full.rpartition('/')[2]} ({where})", "value": full}
+        for full, where in offered.items()
         if mine(full)
     ]
 
@@ -2952,9 +2964,24 @@ def report_view(data: dict) -> Any:
     options = report_options(runs)
     total, limit = data.get("total") or 0, data.get("limit") or 0
     older = 0 < limit < total
+    modes = data.get("modes") or {}
     return html.Div(
         [
-            html.H3("Report", className="qs-h"),
+            html.H3(
+                " \u00b7 ".join(x for x in ("Report", data.get("project")) if x),
+                className="qs-h",
+            ),
+            # Whose fabrication values these are, whatever is picked since.
+            dcc.Store(id="report-project", data=data.get("project") or ""),
+            # What is drawn: an edit here is told from a change on disk.
+            dcc.Store(
+                id="report-drawn",
+                data={
+                    "fabrication": data.get("fabrication") or "",
+                    "modes": modes.get("rows"),
+                    "modes_text": modes.get("text"),
+                },
+            ),
             html.Div(
                 "The latest of each study is chosen; tick others to "
                 "compare. Each report is also written to out/reports/.",
@@ -2981,16 +3008,13 @@ def report_view(data: dict) -> Any:
                 ],
             ),
             dcc.Store(id="report-latest", data=data.get("chosen") or []),
-            (
-                dcc.Checklist(
-                    id="report-runs",
-                    options=options,
-                    value=data.get("chosen") or [],
-                    labelStyle={"display": "block"},
-                )
-                if options
-                else html.Div("Nothing has run yet.", className="qs-muted")
+            dcc.Checklist(
+                id="report-runs",
+                options=options,
+                value=data.get("chosen") or [],
+                labelStyle={"display": "block"},
             ),
+            None if options else html.Div("Nothing has run yet.", className="qs-muted"),
             html.Button(
                 f"Show all {total}",
                 id="btn-report-older",
@@ -3058,11 +3082,23 @@ def report_modes_editor(modes: dict | None) -> list:
     """The project's modes to edit: each one's kind, a SQUID's asymmetry
     and the range it can be tuned over (GHz), saved to its modes file
     when a report is made. Nothing to see for a backend without modes."""
+    # what the report's callbacks read, empty
+    nothing: list = [
+        dcc.Store(id="report-modes", data=None),
+        html.Button(id="btn-report-add-mode", style={"display": "none"}),
+    ]
     if modes is None:
-        # what the report's callbacks read, empty
+        return nothing
+    if modes.get("problem"):
         return [
-            dcc.Store(id="report-modes", data=None),
-            html.Button(id="btn-report-add-mode", style={"display": "none"}),
+            html.H4("Modes", style={"margin": "12px 0 4px"}),
+            html.Div(modes["problem"], className="qs-problems"),
+            html.Div(
+                f"Correct it in {modes.get('file', 'modes.yaml')} to edit the modes "
+                "here; a report is made without them until then.",
+                className="qs-small",
+            ),
+            *nothing,
         ]
     kinds = modes.get("kinds") or {}
     number = {"type": "numeric"}
@@ -3075,11 +3111,6 @@ def report_modes_editor(modes: dict | None) -> list:
             "or a LINC's, give low and high. A range given wins. Kept in "
             f"{modes.get('file', 'modes.yaml')}.",
             className="qs-small",
-        ),
-        *(
-            [html.Div(modes["problem"], className="qs-problems")]
-            if modes.get("problem")
-            else []
         ),
         dash_table.DataTable(  # type: ignore[attr-defined]
             id="report-modes",
@@ -3366,7 +3397,11 @@ def values_view(data: dict) -> Any:
     """A project's design variables."""
     return html.Div(
         [
-            html.H3("Design variables", className="qs-h"),
+            html.H3(
+                "Design variables"
+                + (f" of {data['project']}" if data.get("multi") else ""),
+                className="qs-h",
+            ),
             html.Div(data.get("store") or "", className="qs-muted"),
             *values_editor(
                 f"{data['project']}::",
@@ -3460,13 +3495,22 @@ def sequence_editor(view: dict) -> Any:
         )
 
     title = "New study sequence" if view.get("new") else f"Study sequence {view['key']}"
+    if view.get("new") and view.get("project"):
+        title += f" \u00b7 {view['project']}"
     return html.Div(
         [
             dcc.Store(
                 id="seq-meta",
                 data={
                     k: view.get(k)
-                    for k in ("key", "new", "from_code", "project", "keep")
+                    for k in (
+                        "key",
+                        "new",
+                        "from_code",
+                        "project",
+                        "keep",
+                        "file_text",
+                    )
                 },
             ),
             dcc.Store(id="seq-tasks", data=view.get("tasks") or []),
@@ -3614,7 +3658,10 @@ def seq_rows(rows: list[dict], tasks: list[dict], choices: dict | None = None) -
     settings and notes; reorder, remove, add."""
     choices = choices or {}
     body = []
+    known = {t["value"] for t in tasks}
     for n, r in enumerate(rows):
+        own = r.get("task") or None
+        gone = own is not None and own not in known
 
         def icon(action, text, title, disabled=False, n=n):
             return html.Button(
@@ -3638,8 +3685,19 @@ def seq_rows(rows: list[dict], tasks: list[dict], choices: dict | None = None) -
                             html.Div(
                                 dcc.Dropdown(
                                     id={"type": "seqrow", "field": "task", "index": n},
-                                    options=tasks,
-                                    value=r.get("task") or None,
+                                    options=(
+                                        [
+                                            # else the field would be emptied
+                                            {
+                                                "label": f"{own} (no such study)",
+                                                "value": own,
+                                            },
+                                            *tasks,
+                                        ]
+                                        if gone
+                                        else tasks
+                                    ),
+                                    value=own,
                                     clearable=False,
                                 ),
                                 style={"flex": "1", "minWidth": "0"},
@@ -4153,10 +4211,18 @@ LOOP_BUTTONS = {
     "stop-after-round": (
         "Stop after this round",
         "when this round is not on target, stop before its step (the step is kept, "
-        "untaken)",
+        "untaken); after it, when the step's studies already run",
     ),
-    "resume": ("Resume", "go on where it stopped; a pending write is made first"),
-    "more": ("One more round", "allow one more round (an untaken step is taken first)"),
+    "resume": (
+        "Resume",
+        "go on where it stopped; a pending write is made first, and a value you set "
+        "by hand since counts as the step",
+    ),
+    "more": (
+        "One more round",
+        "allow one more round (an untaken step is taken first, unless you set its "
+        "value by hand since)",
+    ),
     "apply-step": (
         "Apply step",
         "take the step the last round worked out but did not take: its studies "
@@ -4207,11 +4273,18 @@ def loop_places(snap: dict) -> dict[str, str]:
     return out
 
 
-def loop_buttons(row: dict) -> list:
+def loop_buttons(row: dict, where: str) -> list:
+    """A loop's buttons; ``where`` (``row``, ``view``) keeps those of its
+    row and of its view, both on the page, apart."""
     return [
         html.Button(
             LOOP_BUTTONS[action][0],
-            id={"type": "loopact", "action": action, "index": row["key"]},
+            id={
+                "type": "loopact",
+                "action": action,
+                "index": row["key"],
+                "where": where,
+            },
             className="qs-btn qs-btn-small",
             title=LOOP_BUTTONS[action][1],
             n_clicks=0,
@@ -4347,7 +4420,7 @@ def _loop_header(row: dict, width: int, selected: dict | None) -> Any:
                         else []
                     ),
                     *done,
-                    html.Div(loop_buttons(row), className="qs-bar"),
+                    html.Div(loop_buttons(row, "row"), className="qs-bar"),
                 ],
             )
         ],
@@ -4424,9 +4497,7 @@ def loop_view(data: dict) -> Any:
                     html.Td(str(one.get("round", ""))),
                     html.Td(chip(one.get("verdict") or "running")),
                     html.Td(one.get("until", "")),
-                    html.Td(
-                        step or ("" if one.get("verdict") != "not met" else "not taken")
-                    ),
+                    html.Td(step or one.get("step_text", "")),
                     html.Td(
                         runs + (f" ({retries} retry)" if retries else ""),
                         className="qs-small",
@@ -4453,7 +4524,7 @@ def loop_view(data: dict) -> Any:
                 if data.get("why")
                 else []
             ),
-            html.Div(loop_buttons(data), className="qs-bar"),
+            html.Div(loop_buttons(data, "view"), className="qs-bar"),
             *(
                 [
                     html.B("The chain", style={"display": "block", "marginTop": "6px"}),
@@ -4499,7 +4570,7 @@ def loop_view(data: dict) -> Any:
                         className="qs-small qs-muted",
                     ),
                     dcc.Textarea(
-                        id="loop-edit",
+                        id={"type": "loopedit", "index": data["key"]},
                         value=data.get("edit_yaml", ""),
                         style={
                             "width": "100%",
@@ -4507,6 +4578,10 @@ def loop_view(data: dict) -> Any:
                             "fontFamily": "monospace",
                         },
                         disabled=data["status"] == "converged",
+                    ),
+                    dcc.Store(
+                        id={"type": "loopdrawn", "index": data["key"]},
+                        data=data.get("edit_yaml", ""),
                     ),
                     html.Button(
                         "Save changes",
@@ -4686,6 +4761,12 @@ def loop_form(view: dict) -> Any:
     round 1's values and what is set once on target; checked as typed."""
     values = loop_field_values(view.get("loop") or {})
     names = [r.get("name") for r in view.get("studies") or [] if r.get("name")]
+    # What the file names stays listed: a dropdown drops a value that is not.
+    after, output = values["loop_until_after"], values["loop_until_output"]
+    afters = names + [after] * bool(after and after not in names)
+    outputs = list(view.get("outputs") or [])
+    if output and output not in [o["value"] for o in outputs]:
+        outputs.append({"label": output, "value": output})
 
     def row(label, child, hint=""):
         return html.Div(
@@ -4714,7 +4795,7 @@ def loop_form(view: dict) -> Any:
                 "stop when on target: study",
                 dcc.Dropdown(
                     id={"type": "seq", "name": "loop_until_after"},
-                    options=names,
+                    options=afters,
                     value=values["loop_until_after"],
                     placeholder="whose output decides (default: the last)",
                 ),
@@ -4723,7 +4804,7 @@ def loop_form(view: dict) -> Any:
                 "its output",
                 dcc.Dropdown(
                     id={"type": "seq", "name": "loop_until_output"},
-                    options=view.get("outputs") or [],
+                    options=outputs,
                     value=values["loop_until_output"],
                     placeholder="a parameter target with a tolerance",
                 ),
@@ -5156,6 +5237,10 @@ def loop_entry_view(data: dict) -> Any:
                 className="qs-h",
             ),
             *notes,
+            dcc.Store(
+                id={"type": "ledrawn", "index": data["key"]},
+                data={k: data.get(k) for k in ("settings", "analysis", "files")},
+            ),
             field("settings", "settings", data.get("settings", ""), "iterations: 1"),
             study_fields.choices_store(data.get("analysis_choices") or {}),
             study_fields.analysis_form(
@@ -5382,15 +5467,15 @@ def sweep_rows_from(value: Any) -> list[dict]:
             "points": "",
         }
         if isinstance(given, str):
-            found = re.fullmatch(r"\s*=\s*linspace\((.*)\)\s*", given)
-            parts = [x.strip() for x in found.group(1).split(",")] if found else []
+            found = re.fullmatch(r"=linspace\((.*), (.*), (\d+)\)", given)
+            # 400*um in an expression is 400um in the field.
+            ends = [found[k].replace("*", "", 1) if found else "" for k in (1, 2)]
             if (
-                len(parts) == 3
-                and _plain_quantity(parts[0])
-                and _plain_quantity(parts[1])
-                and parts[2].isdigit()
+                found
+                and all(map(_plain_quantity, ends))
+                and _linspace(ends[0], ends[1], found[3]) == given
             ):
-                row.update(mode="range", start=parts[0], stop=parts[1], points=parts[2])
+                row.update(mode="range", start=ends[0], stop=ends[1], points=found[3])
             else:
                 row["values"] = given
         elif isinstance(given, list):
@@ -5428,6 +5513,34 @@ def split_items(text: str) -> list[str]:
     return [x for x in items if x]
 
 
+def _linspace(start: str, stop: str, points: str) -> str:
+    """from, to and points as the expression a sweep takes: there a
+    quantity is a product (``400*um``)."""
+
+    def end(text: str) -> str:
+        found = re.fullmatch(r"([-+.\d]+(?:[eE][-+]?\d+)?)\s*(.*)", text)
+        if not found or not _plain_quantity(text):
+            return text.removeprefix("=").strip()
+        number, unit = found.groups()
+        return f"{number}*{unit}".replace("\u00b5", "u") if unit else number
+
+    return f"=linspace({end(start)}, {end(stop)}, {int(points)})"
+
+
+def sweep_setting(rows: list[dict], sweep: dict, problems: list[str]) -> str:
+    """The sweep setting's text; with a row that is not in ``sweep`` (not
+    complete, or a variable twice), a text no form saves
+    (``forms.UNREAD``), so that the row is not lost."""
+    if len([r for r in rows if _sweep_row_filled(r)]) > len(sweep):
+        return forms.unreadable("; ".join(problems))
+    return _setting_text(sweep) if sweep else ""
+
+
+def _sweep_row_filled(row: dict) -> bool:
+    keys = ("var", "values", "start", "stop", "points")
+    return any((row.get(k) or "").strip() for k in keys)
+
+
 def _plain_quantity(text: str) -> bool:
     """``8167um``, ``0.5``: a quantity, not an expression."""
     from ..engine import units
@@ -5443,6 +5556,7 @@ def sweep_compose(rows: list[dict], variables: dict) -> tuple[dict, list[str], s
     """The editor's rows as a sweep setting: ``(sweep, problems,
     summary)`` -- each value checked against its variable's unit, the
     lists' lengths against each other."""
+    from ..engine import sweep as sw
     from ..engine import units
 
     sweep: dict = {}
@@ -5451,11 +5565,11 @@ def sweep_compose(rows: list[dict], variables: dict) -> tuple[dict, list[str], s
     for n, row in enumerate(rows, 1):
         var = (row.get("var") or "").strip()
         if not var:
-            if any(
-                (row.get(k) or "").strip()
-                for k in ("values", "start", "stop", "points")
-            ):
+            if _sweep_row_filled(row):
                 problems.append(f"row {n}: pick the design variable")
+            continue
+        if var in sweep:
+            problems.append(f"row {n}: {var} has a row already")
             continue
         if variables and var not in variables:
             problems.append(f"{var} is not a design variable of this study")
@@ -5493,10 +5607,10 @@ def sweep_compose(rows: list[dict], variables: dict) -> tuple[dict, list[str], s
             if not (start and stop and points):
                 problems.append(f"{var}: give from, to and points")
                 continue
-            if not points.isdigit() or int(points) < 1:
-                problems.append(f"{var}: points must be a whole number")
+            if not points.isdigit() or int(points) < 2:
+                problems.append(f"{var}: points must be a whole number, at least 2")
                 continue
-            sweep[var] = f"=linspace({start}, {stop}, {int(points)})"
+            sweep[var] = _linspace(start, stop, points)
             counts[var] = int(points)
         else:
             text = (row.get("values") or "").strip()
@@ -5512,6 +5626,9 @@ def sweep_compose(rows: list[dict], variables: dict) -> tuple[dict, list[str], s
                 check(item, "value")
             sweep[var] = items
             counts[var] = len(items)
+    for var, given in sweep.items():
+        if isinstance(given, str):  # an expression: as the runner reads it
+            problems += sw.problems({var: given})
     known = {c for c in counts.values() if c is not None}
     if len(known) > 1:
         problems.append(
@@ -5694,7 +5811,7 @@ def details_title(selected: dict | None, snap: dict | None = None) -> tuple[Any,
             "sequence": ("study sequence", short),
             "new-sequence": ("new study sequence", ""),
             "campaign": ("campaign", short.rpartition("::")[2]),
-            "values": ("design variables", ""),
+            "values": ("design variables", f"of {short}" if short else ""),
             "new-campaign": ("new campaign", ""),
             "report": ("report", ""),
             "new-study": ("new study", ""),

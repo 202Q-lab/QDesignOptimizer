@@ -9,13 +9,15 @@ from dash._callback_context import context_value
 from dash._utils import AttributeDict
 
 from qdesignoptimizer.sequencer.app import layout
-from qdesignoptimizer.sequencer.app.callbacks import follow_selection
+from qdesignoptimizer.sequencer.app.callbacks import _EDIT_STATES, follow_selection
 from qdesignoptimizer.sequencer.app.queue_state import Bridge, GuiError
 from qdesignoptimizer.sequencer.app.server import build_app
 from qdesignoptimizer.sequencer.engine import state as st
 from qdesignoptimizer.sequencer.engine.runner import Runner
 
 from .helpers import make_project
+
+NO_EDITS = ((),) * 13 + (None,) + ((),) * (len(_EDIT_STATES) - 14)
 
 
 @pytest.fixture
@@ -38,6 +40,13 @@ def _triggered(prop_id: str, value=1):
     return context_value.set(
         AttributeDict(triggered_inputs=[{"prop_id": prop_id, "value": value}])
     )
+
+
+def test_a_failed_poll_leaves_the_add_bars_picks(bridge):
+    app = build_app(project=bridge.project)
+    poll = _callback(app, "_add_needs")
+    failed = {"error": "OSError: busy", "rows": []}
+    assert poll(failed, "task:B.measure", ["x-1"], [])[:2] == (no_update, no_update)
 
 
 def test_the_editor_follows_a_study_that_started(bridge):
@@ -190,10 +199,10 @@ def test_the_loop_buttons_and_edit_go_through_the_bridge(loop_bridge):
     app = build_app(project=loop_bridge.project)
     loop_act = _callback(app, "_loop_act")
     token = _triggered(
-        '{"action":"apply-step","index":"L01","type":"loopact"}.n_clicks'
+        '{"action":"apply-step","index":"L01","type":"loopact","where":"row"}.n_clicks'
     )
     try:
-        _, msg, again = loop_act([1], 0, {"kind": "loop", "key": "L01"})
+        _, msg, again = loop_act([1], 0, {"kind": "loop", "key": "L01"}, *NO_EDITS)
     finally:
         context_value.reset(token)
     assert msg["ok"], msg
@@ -201,9 +210,9 @@ def test_the_loop_buttons_and_edit_go_through_the_bridge(loop_bridge):
     loop_save = _callback(app, "_loop_save")
     token = _triggered('{"index":"L01","type":"loopsave"}.n_clicks')
     try:
-        _, msg = loop_save([1], "max_rounds: 4\n", 0)
+        _, msg, *_ = loop_save([1], ["max_rounds: 4\n"], [""], 0)
         assert msg["ok"], msg
-        _, msg = loop_save([1], "max_rounds: [\n", 0)
+        _, msg, *_ = loop_save([1], ["max_rounds: [\n"], [""], 0)
         assert not msg["ok"] and "YAML" in msg["text"]
     finally:
         context_value.reset(token)
@@ -290,6 +299,7 @@ def test_a_loop_study_is_edited_for_the_next_rounds_in_the_gui(loop_bridge):
             [],
             [],
             0,
+            [{k: entry[k] for k in ("settings", "analysis", "files")}],
         )
     finally:
         context_value.reset(token)
@@ -305,6 +315,14 @@ def test_a_loop_study_is_edited_for_the_next_rounds_in_the_gui(loop_bridge):
     assert (
         loop_bridge.loop_entry_save(
             "L01::sweep", again["settings"], again["analysis"], again["files"]
+        )
+        == "nothing changed"
+    )
+    # Nor is a file made again with another time in its comments.
+    made_again = {k: f"# made later\n{v}" for k, v in again["files"].items()}
+    assert (
+        loop_bridge.loop_entry_save(
+            "L01::sweep", again["settings"], again["analysis"], made_again
         )
         == "nothing changed"
     )
@@ -485,7 +503,7 @@ VARS = {"design_var_length_resonator_RF1": "8200 um", "design_var_coupl": "110 u
 def test_a_sweep_reads_into_rows_and_back():
     value = {
         "design_var_length_resonator_RF1": ["8167um", "8187um", "8207um"],
-        "design_var_coupl": "=linspace(100um, 120um, 3)",
+        "design_var_coupl": "=linspace(100*um, 120*um, 3)",
     }
     rows = layout.sweep_rows_from(value)
     assert rows[0]["mode"] == "list" and rows[0]["values"] == "8167um, 8187um, 8207um"
@@ -557,7 +575,7 @@ def test_the_sweep_editor_callbacks_compose_the_setting(bridge):
     text, check = compose(
         ["design_var_coupl", "range", "", "100um", "120um", "5"], ids, VARS
     )
-    assert text == "{design_var_coupl: '=linspace(100um, 120um, 5)'}"
+    assert text == "{design_var_coupl: '=linspace(100*um, 120*um, 5)'}"
     assert "5 points" in str(check)
     rows = _callback(app, "_sweep_rows")
     token = _triggered("sw-add.n_clicks")
@@ -596,6 +614,9 @@ def test_the_editor_pane_says_what_is_open_and_how():
     assert text(None) == ("", {"display": "none"})
 
 
+ONE = "=linspace(1*um, r['s']['Lc'], 3)"
+
+
 def test_a_sweep_of_expressions_stays_a_list():
     value = {"design_var_coupl": ["=r['s']['Lc'] - 5*um", "=min(r['s']['Lc'], 9*um)"]}
     rows = layout.sweep_rows_from(value)
@@ -607,12 +628,14 @@ def test_a_sweep_of_expressions_stays_a_list():
         "'x, y'",
     ]
     # One expression typed (not a list): stays one expression.
-    one = [
-        {"var": "design_var_coupl", "mode": "list", "values": "=linspace(1um, 2um, 3)"}
-    ]
-    assert layout.sweep_compose(one, VARS)[0] == {
-        "design_var_coupl": "=linspace(1um, 2um, 3)"
-    }
+    one = [{"var": "design_var_coupl", "mode": "list", "values": ONE}]
+    assert layout.sweep_compose(one, VARS)[:2] == (
+        {"design_var_coupl": ONE},
+        [],
+    )
+    # One the runner cannot read is said at once.
+    one[0]["values"] = "=linspace(1um, 2um, 3)"
+    assert layout.sweep_compose(one, VARS)[1]
 
 
 def test_the_simulations_column_asks_the_backend_once_per_change(tmp_path):

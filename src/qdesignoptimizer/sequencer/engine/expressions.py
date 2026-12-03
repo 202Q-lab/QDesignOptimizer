@@ -32,6 +32,7 @@ refused, so a mm and a um value never meet unnoticed.
 from __future__ import annotations
 
 import ast
+import itertools
 import math
 import operator
 from typing import Any, Callable, Mapping
@@ -263,7 +264,6 @@ class Expression:
         (``r_units``: ``{entry: {output: unit}}``), every quantity
         readable, the dimensions fitting ``target``."""
         problems = []
-        r: dict[str, dict] = {}
         for entry, output in sorted(self.results):
             if entry not in r_units:
                 problems.append(f"r[{entry!r}]: {entry!r} is not a study it needs")
@@ -273,22 +273,31 @@ class Expression:
                     f"r[{entry!r}][{output!r}]: {entry} gives no {output!r} "
                     f"(it gives {', '.join(sorted(r_units[entry])) or 'nothing'})"
                 )
-                continue
-            r.setdefault(entry, {})[output] = {
-                "value": 1.0,
-                "unit": r_units[entry][output],
-                "error": 0.0,
-            }
         if problems:
             return problems
-        p = {k: 1.0 for k in self.keys["p"]}
-        v = {k: f"1 {v_units.get(k, '')}".strip() for k in self.keys["v"]}
-        try:
-            self.to_unit(target, p, v, r, p_units)
-        except ExpressionError as exc:
-            return [str(exc)]
-        except (ZeroDivisionError, ValueError, OverflowError):
-            pass  # the values here are stand-ins; only units are checked
+        # The values are stand-ins, only units are checked: all alike, and
+        # where that divides by zero (``a / (b - c)``) all different.
+        for step in (0.0, 0.37):
+            numbers = (1.0 + step * n for n in itertools.count())
+            r: dict[str, dict] = {}
+            for entry, output in sorted(self.results):
+                r.setdefault(entry, {})[output] = {
+                    "value": next(numbers),
+                    "unit": r_units[entry][output],
+                    "error": step,
+                }
+            p = {k: next(numbers) for k in sorted(self.keys["p"])}
+            v = {
+                k: f"{next(numbers)} {v_units.get(k, '')}".strip()
+                for k in sorted(self.keys["v"])
+            }
+            try:
+                self.to_unit(target, p, v, r, p_units)
+            except ExpressionError as exc:
+                return [str(exc)]
+            except (ZeroDivisionError, ValueError, OverflowError):
+                continue
+            break
         return []
 
     def _q(self, node, ctx) -> tuple[float, u.Unit]:

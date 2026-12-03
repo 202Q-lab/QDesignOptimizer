@@ -528,8 +528,25 @@ def overrides(
     ]
 
 
+#: What a form's text starts with while one of its fields cannot be read;
+#: then, as JSON, what is ``wrong`` and what the form keeps. Nothing saves it.
+UNREAD = "!unread "
+
+
+def unreadable(wrong: str, **kept: Any) -> str:
+    """A text for a form whose fields cannot be read (``UNREAD``)."""
+    return UNREAD + json.dumps({**kept, "wrong": wrong})
+
+
+def unread(text: str | None) -> dict:
+    """What ``unreadable`` kept; {} for any other text."""
+    text = (text or "").strip()
+    return json.loads(text[len(UNREAD) :]) if text.startswith(UNREAD) else {}
+
+
 def apply_overrides(project: dict, rows: dict) -> dict:
-    """The study's own file from the override rows.
+    """The study's own file from the override rows (an ``=`` expression
+    may stand for any value: it is worked out when the study starts).
 
     Args:
         project: The project's values (sets each value's type).
@@ -541,7 +558,10 @@ def apply_overrides(project: dict, rows: dict) -> dict:
     out = {}
     for name, (own, raw) in rows.items():
         if own:
-            out[name] = parse(raw, project.get(name), name)
+            text = str(raw or "").strip()
+            out[name] = (
+                text if text.startswith("=") else parse(raw, project.get(name), name)
+            )
     return out
 
 

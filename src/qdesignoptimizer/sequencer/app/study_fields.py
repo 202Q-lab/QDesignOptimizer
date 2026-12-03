@@ -16,6 +16,7 @@ from dash import ALL, MATCH, Dash, Input, Output, State, dcc, html
 from dash.exceptions import PreventUpdate
 
 from ..engine.job import numbers
+from .forms import unread, unreadable
 
 #: The choice that leaves a setting to what the sequence says.
 AS_ALL = ""
@@ -80,7 +81,7 @@ def _arg_value(text: str, kind: str):
     Raises:
         ValueError: When it does not read.
     """
-    text = text.strip()
+    text = typed = text.strip()
     if kind in ("variable", "parameter"):
         return text
     if kind == "mapping" and not text.startswith("{"):
@@ -88,7 +89,7 @@ def _arg_value(text: str, kind: str):
     try:
         value = yaml.safe_load(text)
     except yaml.YAMLError as exc:
-        raise ValueError(f"{text!r} does not read") from exc
+        raise ValueError(f"{typed!r} cannot be read") from exc
     if kind == "mapping" and (
         not isinstance(value, dict) or any(v is None for v in value.values())
     ):
@@ -183,7 +184,8 @@ def analysis_form(
     ident = dict(ANALYSIS_FORMS[prefix])
     if "index" in ident:
         ident["index"] = index
-    value = read(text)
+    typed = unread(text)
+    value = typed or read(text)
     fallback = value is None
     value = value or {}
     function = value.get("function", "")
@@ -238,7 +240,9 @@ def analysis_form(
                 debounce=True,
             ),
             html.Div(
-                id={"type": f"{prefix}note", "index": index}, className="qs-problems"
+                typed.get("wrong", ""),
+                id={"type": f"{prefix}note", "index": index},
+                className="qs-problems",
             ),
         ]
     )
@@ -261,31 +265,41 @@ def compose(
     function: str | None, names, values, choices: dict, before: str
 ) -> tuple[str, str]:
     """``(text, what is wrong)`` of an analysis from its fields; its text
-    as it was when the fields say the same."""
+    as it was when the fields say the same. With a field that does not
+    read the text is one no form saves (``forms.UNREAD``)."""
     if not function:
         return "", ""
+    before = unread(before).get("before", before)
+    old = read(before) or {}
+    had = _args_of(before, function)
     typed = {n: v for n, v in zip(names, values) if str(v or "").strip()}
     spec = _spec_of(function, choices, {})
     kinds = {a["name"]: a.get("kind") or "" for a in spec["args"]}
     args, wrong = {}, []
     for name, text in typed.items():
+        kind = kinds.get(name, "")
+        if name in had and str(text).strip() == _arg_text(had[name], kind).strip():
+            args[name] = had[name]  # untouched: "yes" stays a text
+            continue
         try:
-            args[name] = _arg_value(str(text), kinds.get(name, ""))
+            args[name] = _arg_value(str(text), kind)
         except ValueError as exc:
             wrong.append(f"{name}: {exc}")
+    if wrong:
+        said = "; ".join(wrong)
+        return unreadable(said, function=function, args=typed, before=before), said
     missing = [
         a["name"] for a in spec["args"] if a.get("required") and a["name"] not in typed
     ]
     if missing:
         wrong.append(f"give {', '.join(missing)}")
     new = {"function": function, **({"args": args} if args else {})}
-    old = read(before) or {}
-    same = old.get("function") == function and numbers(old.get("args") or {}) == args
+    same = old.get("function") == function and numbers(had) == numbers(args)
     return (before if same else flow(new)), "; ".join(wrong)
 
 
 def _args_of(text: str, function: str) -> dict:
-    value = read(text) or {}
+    value = unread(text) or read(text) or {}
     return value.get("args") or {} if value.get("function") == function else {}
 
 
@@ -324,7 +338,7 @@ def own_summary(extra: dict) -> str:
         own = extra["parameter_targets"]
         said.append(
             "parameter targets: "
-            + (", ".join(own) if isinstance(own, dict) else str(own))
+            + (", ".join(map(str, own)) if isinstance(own, dict) else str(own))
         )
     return "; ".join(said)
 
@@ -538,9 +552,10 @@ def _register_analysis(app: Dash, prefix: str, box: dict) -> None:
     )
     def _typed(function, values, ids, choices, before):
         """The analysis' text, from its fields."""
-        if read(before) is None:
+        now = unread(before) or read(before)
+        if now is None:
             raise PreventUpdate  # shown as text: the fields are not
-        if function != (read(before) or {}).get("function"):
+        if function != now.get("function"):
             values = []  # the fields are still those of the one before
         return compose(
             function, [i["name"] for i in ids], values, choices or {}, before or ""

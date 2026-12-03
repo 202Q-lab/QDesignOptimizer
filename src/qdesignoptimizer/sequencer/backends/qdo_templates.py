@@ -519,7 +519,7 @@ def load_inputs(path: Path) -> tuple[dict[str, dict], list[str]]:
     """``read_inputs`` of a file; its name is in each problem."""
     try:
         data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         return {}, [f"{path.name}: {exc}"]
     found, problems = read_inputs(data)
     return found, [f"{path.name}: {p}" for p in problems]
@@ -805,7 +805,7 @@ def _read(path: Path) -> dict:
     """A template file's mapping; the error names the file."""
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    except (OSError, yaml.YAMLError) as exc:
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         raise TemplateError(
             f"{path.parent.name}/{path.name}: {exc} (a {{placeholder}} "
             f"inside [...] or {{...}} needs quotes)"

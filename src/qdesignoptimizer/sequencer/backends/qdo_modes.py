@@ -63,15 +63,15 @@ def load(project_root: Path) -> dict[str, dict]:
     given, from the project's ``modes.yaml`` ({} without one).
 
     Raises:
-        ValueError: For an unknown kind or a range that is not two
-            numbers, naming the mode.
+        ValueError: For an unknown kind, an asymmetry outside [0, 1] or a
+            range that is not two numbers, naming the mode.
     """
     path = Path(project_root) / MODES_FILE
     try:
         data = yaml.safe_load(path.read_text("utf-8"))
     except FileNotFoundError:
         return {}
-    except yaml.YAMLError as exc:
+    except (UnicodeDecodeError, yaml.YAMLError) as exc:
         raise ValueError(f"{MODES_FILE}: {exc}") from exc
     if data is None:
         return {}
@@ -79,6 +79,10 @@ def load(project_root: Path) -> dict[str, dict]:
         raise ValueError(f"{MODES_FILE}: a mode per key, not {type(data).__name__}")
     out = {}
     for name, entry in data.items():
+        if not isinstance(entry, (dict, type(None))):
+            raise ValueError(
+                f"{MODES_FILE}: {name}: give it keys, e.g. kind: squid, not {entry!r}"
+            )
         entry = dict(entry or {})
         kind = str(entry.pop("kind", None) or "").lower()
         if kind and kind not in KINDS:
@@ -92,6 +96,8 @@ def load(project_root: Path) -> dict[str, dict]:
             if not isinstance(role, str) or not role.strip():
                 raise ValueError(f"{MODES_FILE}: {name}: role is a word, e.g. filter")
             entry["role"] = role.strip().lower()
+        if entry.get("asymmetry") is not None:
+            entry["asymmetry"] = _asymmetry(f"{MODES_FILE}: {name}", entry["asymmetry"])
         if "range" in entry:
             band = entry["range"]
             if (
@@ -288,9 +294,9 @@ def editor(project_root: Path, found: dict[str, str]) -> dict:
     """The rows to edit: every mode in ``modes.yaml`` and every one in
     ``found`` (``{mode: its kind when not given}``), ``{"rows": [{"mode",
     "kind", "asymmetry", "low", "high"}], "kinds": {kind: what it is},
-    "file", "problem"}``; ``problem`` says why the file did not read
-    (its modes are then left out)."""
-    problem = ""
+    "file", "text", "problem"}``: ``text`` is the file's, ``problem`` why
+    it did not read (its modes are then left out)."""
+    problem, path = "", Path(project_root) / MODES_FILE
     try:
         given = load(project_root)
     except ValueError as exc:
@@ -312,7 +318,8 @@ def editor(project_root: Path, found: dict[str, str]) -> dict:
     return {
         "rows": rows,
         "kinds": {kind: text for kind, (text, _) in KINDS.items()},
-        "file": str(Path(project_root) / MODES_FILE),
+        "file": str(path),
+        "text": path.read_text("utf-8", errors="replace") if path.exists() else "",
         "problem": problem,
     }
 
@@ -323,18 +330,13 @@ def save(project_root: Path, rows: list[dict]) -> Path:
 
     Raises:
         ValueError: For an unknown kind, a number that does not read, an
-            asymmetry outside [0, 1] or half a range, naming the mode.
+            asymmetry outside [0, 1] or half a range, naming the mode; and
+            for a file that does not read: what is in it would be lost.
     """
+    load(project_root)
     path = Path(project_root) / MODES_FILE
-    try:
-        text = path.read_text("utf-8")
-    except FileNotFoundError:
-        text = ""
-    try:
-        raw = yaml.safe_load(text) or {}
-    except yaml.YAMLError:
-        raw = {}
-    raw = raw if isinstance(raw, dict) else {}
+    text = path.read_text("utf-8") if path.exists() else ""
+    raw = yaml.safe_load(text) or {}
     out: dict[str, dict] = {}
     for row in rows:
         mode = str(row.get("mode") or "").strip()
@@ -350,10 +352,8 @@ def save(project_root: Path, rows: list[dict]) -> Path:
             for k, v in (previous if isinstance(previous, dict) else {}).items()
             if k not in ("kind", "asymmetry", "range")
         )
-        asymmetry = _editor_number(mode, "asymmetry", row.get("asymmetry"))
+        asymmetry = _asymmetry(mode, row.get("asymmetry"))
         if asymmetry is not None:
-            if not 0 <= asymmetry <= 1:
-                raise ValueError(f"{mode}: asymmetry {asymmetry} is not in [0, 1]")
             entry["asymmetry"] = asymmetry
         low = _editor_number(mode, "low", row.get("low"))
         high = _editor_number(mode, "high", row.get("high"))
@@ -382,6 +382,13 @@ def save(project_root: Path, rows: list[dict]) -> Path:
         encoding="utf-8",
     )
     return path
+
+
+def _asymmetry(mode: str, value) -> float | None:
+    asymmetry = _editor_number(mode, "asymmetry", value)
+    if asymmetry is not None and not 0 <= asymmetry <= 1:
+        raise ValueError(f"{mode}: asymmetry {asymmetry} is not in [0, 1]")
+    return asymmetry
 
 
 def _editor_number(mode: str, what: str, value) -> float | None:

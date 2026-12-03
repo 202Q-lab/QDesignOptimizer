@@ -570,6 +570,21 @@ def test_one_that_waiting_studies_need_stays(bridge, tiny, hold):
     bridge.save_inputs(rows[1:], before)
 
 
+@pytest.mark.parametrize("hold", [False, True])
+def test_a_template_a_study_waits_on_keeps_its_name(bridge, tiny, hold):
+    job_id = tiny.add("R2.res", hold=hold)
+    with pytest.raises(GuiError, match="R2.res are waiting to run"):
+        bridge.rename_template("R1.res", "other")
+    assert "R1.res" in tiny.backend.templates()
+    (tiny.hold if hold else tiny.queue).remove(job_id)
+    tiny.sequence_dir.mkdir(exist_ok=True)
+    (tiny.sequence_dir / "all.yaml").write_text(
+        "version: 1\nname: All\nstudies:\n  - task: R1.res\n", "utf-8"
+    )
+    assert bridge.rename_template("R1.res", "other") == "R1.other"
+    assert "studies there are not: all" in bridge.broken_sequences("R1.other")
+
+
 def test_those_in_code_are_shown_and_not_edited(tmp_path):
     root = tmp_path / "tiny"
     root.mkdir()

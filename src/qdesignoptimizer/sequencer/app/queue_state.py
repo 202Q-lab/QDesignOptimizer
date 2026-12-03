@@ -11,6 +11,7 @@ is then ``<project>/<id>`` (a plain id when one project is open).
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import math
 import os
@@ -21,6 +22,7 @@ import sys
 import threading
 import time
 from collections import deque
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -167,12 +169,17 @@ class Bridge:
         # A study's kept pre-figures, as its row shows them (_prefigure):
         # ``{key: (its files' signature, when looked, the row's dict)}``.
         self._prefigures: dict[str, tuple[tuple, float, dict]] = {}
-        # The studies open in Edit mode here: {key: (browser tab, its
-        # files' modification times when Edit was pressed, or after our
-        # own last save)}. A save finding them changed was overtaken by
-        # someone else. Each tab holds its own lease, so one tab never
-        # drops another's, and two tabs never edit one study.
-        self._editing: dict[str, tuple[str, tuple]] = {}
+        # The studies open in Edit mode here: {key: browser tab}. Each tab
+        # holds its own lease, so one tab never drops another's, and two
+        # tabs never edit one study.
+        self._editing: dict[str, str] = {}
+        # {(tab, key): the study's files (``_seen_of``) when that tab
+        # pressed Edit, or after its own last save}. A save finding them
+        # changed was overtaken by someone else. Kept when the tab's lease
+        # lapses (a computer asleep): it may still save.
+        self._seen: dict[tuple[str, str], str] = {}
+        # The tab whose callback is saving (``saving_from``).
+        self._saving = threading.local()
         self._edit_lock = threading.RLock()
         # The code each project was last seen with; a change reloads it
         # (``_check_code``) and says so once.
@@ -446,15 +453,27 @@ class Bridge:
         """The lease holder of one browser tab of this GUI."""
         return f"gui#{os.getpid()}#{tab}"
 
-    def _mine(self, key: str) -> str:
-        """The lease holder editing ``key`` here ("" when no tab is)."""
-        kept = self._editing.get(key)
-        return self._holder(kept[0]) if kept else ""
+    @contextmanager
+    def saving_from(self, tab: str | None):
+        """What is saved meanwhile is saved by browser tab ``tab``."""
+        self._saving.tab = tab
+        try:
+            yield
+        finally:
+            self._saving.tab = None
 
-    def begin_edit(self, kind: str, key: str, tab: str = "") -> None:
-        """Edit pressed in browser tab ``tab``: take the study's lease
-        for that tab, and note its files as they are now
-        (``_check_not_overtaken``).
+    def _saver(self, key: str) -> str | None:
+        """The tab saving ``key``: the one named, else the one editing it
+        (None when none is)."""
+        tab = getattr(self._saving, "tab", None)
+        return self._editing.get(key) if tab is None else tab
+
+    def begin_edit(
+        self, kind: str, key: str, tab: str = "", going_on: bool = False
+    ) -> None:
+        """Edit pressed in browser tab ``tab`` (or it is ``going_on``, its
+        lease renewed): take the study's lease for that tab, and note its
+        files as they are when Edit is pressed (``_check_not_overtaken``).
 
         Raises:
             GuiError: If someone else (an agent at the command line, or
@@ -462,7 +481,7 @@ class Bridge:
         """
         _, folder = self._study_folder(kind, key)
         with self._edit_lock:
-            for other, (owner, _) in list(self._editing.items()):
+            for other, owner in list(self._editing.items()):
                 if owner == tab and other != key:
                     self._end(other)  # one study per tab
             try:
@@ -476,16 +495,30 @@ class Bridge:
                 raise GuiError("busy a moment; press Edit again") from exc
             except OSError as exc:
                 raise GuiError(f"{key} is no longer there") from exc
-            kept = self._editing.get(key)
-            if not kept or kept[0] != tab:
-                self._editing[key] = (tab, _folder_scan(folder)[0])
+            self._editing[key] = tab
+            if not going_on or (tab, key) not in self._seen:
+                self._seen[(tab, key)] = _seen_of(folder)
 
-    def keep_editing(self, selected: dict | None, tab: str = "") -> str:
+    def seen(self, tab: str) -> dict[str, str] | None:
+        """The study tab ``tab`` edits and its files as it knows them, for
+        the page to keep: the GUI may be started again meanwhile."""
+        with self._edit_lock:
+            for (owner, key), files in self._seen.items():
+                if owner == tab:
+                    return {"key": key, "seen": files}
+        return None
+
+    def keep_editing(
+        self, selected: dict | None, tab: str = "", kept: dict | None = None
+    ) -> str:
         """Every poll of tab ``tab``: renew the lease of the study it has
-        open in Edit mode, or drop its lease once it edits none. Returns
-        why editing cannot go on ("" when it can)."""
+        open in Edit mode, or drop its lease once it edits none. ``kept``:
+        what the page keeps of ``seen``. Returns why editing cannot go on
+        ("" when it can)."""
         selected = selected or {}
-        self._keep_entry_edit(selected, tab)
+        why = self._keep_entry_edit(selected, tab)
+        if why:
+            return why
         with self._edit_lock:
             if not selected.get("edit") or selected.get("kind") not in (
                 "queue",
@@ -499,11 +532,13 @@ class Bridge:
                 self._study_folder(selected["kind"], key)
             except GuiError:
                 # Gone (the runner took it, or it moved): the pane says so.
-                if (self._editing.get(key) or ("",))[0] == tab:
+                if self._editing.get(key) == tab:
                     self._editing.pop(key, None)
                 return ""
+            if kept and kept.get("key") == key:
+                self._seen.setdefault((tab, key), kept["seen"])
             try:
-                self.begin_edit(selected["kind"], key, tab)
+                self.begin_edit(selected["kind"], key, tab, going_on=True)
             except GuiError as exc:
                 # Someone took it while ours lapsed: say so once.
                 if self._lost_lease.get(tab) == key:
@@ -516,7 +551,7 @@ class Bridge:
     def _prune_lapsed(self, tab: str) -> None:
         """Forget other tabs' edits whose lease lapsed: the tab was
         closed or reloaded (a live one renews it every poll)."""
-        for key, (owner, _) in list(self._editing.items()):
+        for key, owner in list(self._editing.items()):
             if owner == tab:
                 continue
             lease = None
@@ -534,12 +569,21 @@ class Bridge:
         """Tab ``tab`` is done editing (or opened another study): drop
         its lease. Another tab's stays."""
         with self._edit_lock:
-            for key, (owner, _) in list(self._editing.items()):
+            for key, owner in list(self._editing.items()):
                 if owner == tab:
                     self._end(key)
+            for known in [k for k in self._seen if k[0] == tab]:
+                del self._seen[known]  # another tab had taken its lease
+
+    def _edit_gone(self, key: str) -> None:
+        """A study moved or was removed: no tab edits it there."""
+        self._editing.pop(key, None)
+        for known in [k for k in self._seen if k[1] == key]:
+            del self._seen[known]
 
     def _end(self, key: str) -> None:
-        owner = self._editing.pop(key)[0]
+        owner = self._editing.pop(key)
+        self._seen.pop((owner, key), None)
         for kind in ("hold", "queue"):
             try:
                 _, folder = self._study_folder(kind, key)
@@ -552,10 +596,12 @@ class Bridge:
         (an agent's, or another tab's), or the files changed since Edit
         was pressed here."""
         lease = read_lease(folder)
-        kept = self._editing.get(key)
-        if lease and holder_of(lease) != self._mine(key):
+        tab = self._saver(key)
+        mine = "" if tab is None else self._holder(tab)
+        if lease and holder_of(lease) != mine:
             raise GuiError(f"{key} is being edited by {_who(lease)}; nothing saved")
-        if kept and _folder_scan(folder)[0] != kept[1]:
+        seen = None if tab is None else self._seen.get((tab, key))
+        if seen and seen != _seen_of(folder):
             raise GuiError(
                 f"{key} was changed outside the GUI since you pressed "
                 f"Edit; nothing saved. Press Done editing, then Edit, "
@@ -565,9 +611,9 @@ class Bridge:
     def _saved(self, key: str, folder: Path) -> None:
         """Our own save: the files as they are now are the ones we know."""
         with self._edit_lock:
-            kept = self._editing.get(key)
-            if kept:
-                self._editing[key] = (kept[0], _folder_scan(folder)[0])
+            tab = self._saver(key)
+            if tab is not None and (tab, key) in self._seen:
+                self._seen[(tab, key)] = _seen_of(folder)
 
     def _taken(self, key: str) -> bool:
         """Whether a study just written is no longer queued: the runner
@@ -990,22 +1036,20 @@ class Bridge:
     def loop_view(self, key: str) -> dict[str, Any]:
         """A loop for the editor pane: its row, every round, and its
         values that Edit may change (as YAML)."""
-        from ..engine import loop as lp
-
-        _, _, state = self._loop(key)
-        spec = state["spec"]
-        editable = {k: spec[k] for k in sorted(lp.EDITABLE - {"entries"}) if k in spec}
-        editable["entries"] = {
-            e["name"]: {k: e[k] for k in sorted(lp.EDITABLE_ENTRY) if k in e}
-            for e in spec["entries"]
-        }
-        project, _ = self.workspace.locate(key)
+        project, _, state = self._loop(key)
+        editable = _loop_editable(state)
         return {
             **_loop_row(key, state),
             "chain": {**_loop_chain(project, state), "key": key},
+            "studies": [
+                folder
+                for one in state.get("history") or []
+                for folders in (one.get("runs") or {}).values()
+                for folder in folders
+            ],
             "rounds": _loop_rounds(state),
             "edit_yaml": yaml.safe_dump(editable, sort_keys=False, width=100),
-            "spec_yaml": yaml.safe_dump(spec, sort_keys=False, width=100),
+            "spec_yaml": yaml.safe_dump(state["spec"], sort_keys=False, width=100),
         }
 
     def loop_entry_view(self, key: str) -> dict[str, Any]:
@@ -1045,15 +1089,23 @@ class Bridge:
         }
 
     def loop_entry_save(
-        self, key: str, settings: str, analysis: str, files: dict[str, str]
+        self,
+        key: str,
+        settings: str,
+        analysis: str,
+        files: dict[str, str],
+        drawn: dict | None = None,
     ) -> str:
         """Save a loop study's settings, analysis and files for the next
-        rounds; only what changed is kept."""
+        rounds: only what differs from ``drawn`` (the three as the page
+        showed them; as they are now when not given), and only when no one
+        else changed the same meanwhile."""
         from ..engine import loop as lp
 
-        before = self.loop_entry_view(key)
-        project, loop_id, _ = self._loop(before["loop_key"])
-        name = before["name"]
+        now = self.loop_entry_view(key)
+        before = {**now, **(drawn or {})}
+        project, loop_id, _ = self._loop(now["loop_key"])
+        name = now["name"]
         said = []
         changes: dict[str, Any] = {}
         try:
@@ -1063,7 +1115,14 @@ class Bridge:
                 changes["analysis"] = _mapping(analysis, f"{name}'s analysis")
         except ValueError as exc:
             raise GuiError(str(exc)) from exc
-        changed = {k: v for k, v in files.items() if v != before["files"].get(k)}
+        # By what they hold: files made of the template are made again
+        # here, with another time in their comments.
+        was = before["files"] or {}
+        changed = {k: v for k, v in files.items() if _entry_differs(k, v, was.get(k))}
+        _refuse_overtaken(
+            [k for k in changes if now[k] != before[k]]
+            + [k for k in changed if _entry_differs(k, now["files"][k], was.get(k))]
+        )
         try:
             if changes:
                 said.append(lp.edit(project, loop_id, {"entries": {name: changes}}))
@@ -1071,9 +1130,12 @@ class Bridge:
                 said.append(lp.set_entry_files(project, loop_id, name, changed))
             if changes or changed:
                 # The queued study was made before: made again with these.
-                remade = lp.remake_queued(project, loop_id, name)
+                remade = lp.remake_queued(project, loop_id, name, self.workspace)
                 if remade:
                     said.append(f"{remade} made again with them")
+                    folder = project.queue.folder(remade)
+                    if folder.is_dir() and (bad := project.problems(remade, deep=True)):
+                        said.append(f"it cannot run yet: {'; '.join(bad[:2])}")
         except (lp.LoopError, QueueError) as exc:
             raise GuiError(str(exc)) from exc
         return "; ".join(said) or "nothing changed"
@@ -1101,10 +1163,10 @@ class Bridge:
             raise GuiError(f"{name} does not read: {exc}") from exc
         return text if data == before else _render(name, data, text)
 
-    def _keep_entry_edit(self, selected: dict, tab: str) -> None:
+    def _keep_entry_edit(self, selected: dict, tab: str) -> str:
         """A loop study open in Edit for next rounds holds its lease (the
         runner holds that study meanwhile), renewed every poll; any other
-        view lets it go."""
+        view lets it go. Returns, once, who else is editing it."""
         from ..engine import loop as lp
 
         edits = self.__dict__.setdefault("_entry_edits", {})
@@ -1114,7 +1176,7 @@ class Bridge:
             release_lease(held[1], self._holder(tab))
             edits.pop(tab, None)
         if not key:
-            return
+            return ""
         loop_key, _, name = key.rpartition("::")
         try:
             project, loop_id = self.workspace.locate(loop_key)
@@ -1122,8 +1184,16 @@ class Bridge:
             folder.mkdir(parents=True, exist_ok=True)
             take_lease(folder, GUI_EDITOR, holder=self._holder(tab))
             edits[tab] = (key, folder)
-        except (LeaseHeld, st.LockHeld, OSError, QueueError):
-            return  # someone else edits it; their lease holds it too
+        except LeaseHeld as exc:
+            # Their lease holds the study too; a save refuses what they changed.
+            if self._lost_lease.get(tab) == key:
+                return ""
+            self._lost_lease[tab] = key
+            return f"{key} is also being edited by {_who(exc.lease)}"
+        except (st.LockHeld, OSError, QueueError):
+            return ""  # tried again at the next poll
+        self._lost_lease.pop(tab, None)
+        return ""
 
     def loop_act(self, key: str, action: str) -> str:
         """A loop's button (``engine/loop.py`` ``act``)."""
@@ -1135,17 +1205,25 @@ class Bridge:
         except lp.LoopError as exc:
             raise GuiError(str(exc)) from exc
 
-    def loop_edit(self, key: str, text: str) -> str:
-        """Edit a loop's values from the YAML the editor shows."""
+    def loop_edit(self, key: str, text: str, drawn: str = "") -> str:
+        """Edit a loop's values from the YAML the editor shows: with
+        ``drawn`` (the YAML it was drawn with), what differs from it, and
+        only when no one else changed the same meanwhile."""
         from ..engine import loop as lp
 
-        project, loop_id, _ = self._loop(key)
+        project, loop_id, state = self._loop(key)
         try:
             changes = yaml.safe_load(text or "") or {}
         except yaml.YAMLError as exc:
             raise GuiError(f"not valid YAML: {exc}") from exc
         if not isinstance(changes, dict):
             raise GuiError("the changes must be a mapping")
+        if drawn:
+            changes = _loop_changes(
+                changes, yaml.safe_load(drawn), _loop_editable(state)
+            )
+            if not changes:
+                return "nothing changed"
         try:
             return lp.edit(project, loop_id, changes)
         except lp.LoopError as exc:
@@ -1306,10 +1384,12 @@ class Bridge:
         self._forget()
         if not changed:
             return f"nothing changed: {name} is {value} already"
+        value = changed.get(name.strip(), value)  # in the store's unit
+        whose = "the project" if self.workspace.single else project
         return (
             f"set {name} = {value} in campaign {key}"
             if key
-            else f"set {name} = {value} in the project's design variables"
+            else f"set {name} = {value} in {whose}'s design variables"
         )
 
     def convergence_png(self, kind: str, key: str) -> str | None:
@@ -1459,27 +1539,35 @@ class Bridge:
 
     def _waitable(self, project, local: str, job) -> list[dict[str, str]]:
         """What a study can wait for, as options: the project's other
-        studies queued or on hold (not those that wait for it) and its
-        loops that have not ended, and what it waits for now."""
+        studies queued or on hold and its loops that have not ended (not
+        those that wait for it: neither would start), and what it waits
+        for now."""
         project = getattr(project, "_project", project)
+        own = str((job.loop or {}).get("id") or "")
         others: dict[str, tuple[str, list]] = {}
+        loop_of: dict[str, str] = {}
         for where, queue in (("queued", project.queue), ("on hold", project.hold)):
             for one in queue.ids():
+                needs: list = []
                 try:
-                    needs = load_job(queue.folder(one), project.words).needs
+                    other = load_job(queue.folder(one), project.words)
+                    needs = other.needs
+                    loop_of[one] = str((other.loop or {}).get("id") or "")
                 except (JobError, OSError):
-                    needs = []
+                    pass
                 others[one] = (where, needs)
-        after, grown = {local}, True
+        # A loop waits for what its study waits for.
+        after, grown = {local, own} - {""}, True
         while grown:
-            more = {k for k, (_, n) in others.items() if set(n) & after} - after
+            more = {k for k, (_, n) in others.items() if set(n) & after}
+            more |= {loop_of.get(k, "") for k in more | after}
+            more -= after | {""}
             after |= more
             grown = bool(more)
         said = {k: where for k, (where, _) in others.items() if k not in after}
         for row in self.loops():
             owner, loop_id = self.workspace.locate(row["key"])
-            own = str((job.loop or {}).get("id") or "")
-            if owner is project and row["active"] and loop_id != own:
+            if owner is project and row["active"] and loop_id not in after:
                 said[loop_id] = f"loop {row['label']}"
         for need in job.needs:
             said.setdefault(need, project.need_state(need))
@@ -1610,7 +1698,7 @@ class Bridge:
         except (QueueError, st.LockHeld, OSError) as exc:
             raise GuiError(str(exc)) from exc
         with self._edit_lock:
-            self._editing.pop(job_id, None)
+            self._edit_gone(job_id)
         return f"removed {job_id}"
 
     def save_as_template(self, kind: str, key: str, name: str) -> str:
@@ -1648,7 +1736,7 @@ class Bridge:
         except (QueueError, st.LockHeld, OSError) as exc:
             raise GuiError(_said(exc)) from exc
         with self._edit_lock:  # its lease was dropped as it moved
-            self._editing.pop(job_id, None)
+            self._edit_gone(job_id)
         self._forget(job_id)
         return f"{job_id} is on hold; the runner skips it until it is queued again"
 
@@ -1669,7 +1757,7 @@ class Bridge:
         except (QueueError, st.LockHeld, OSError) as exc:
             raise GuiError(_said(exc)) from exc
         with self._edit_lock:
-            self._editing.pop(key, None)
+            self._edit_gone(key)
         self._forget(key)
         queued = self.workspace.added(project, [local])[0]
         return f"queued {queued}" + _warned(project, [local])
@@ -1820,7 +1908,7 @@ class Bridge:
         self,
         key: str,
         name: str,
-        path: list,
+        path: list | tuple,
         op: str,
         edits: dict | None = None,
     ) -> str:
@@ -1847,7 +1935,7 @@ class Bridge:
         self,
         key: str,
         name: str,
-        path: list,
+        path: list | tuple,
         choice: str,
         edits: dict | None = None,
     ) -> str:
@@ -2361,18 +2449,16 @@ class Bridge:
         except Exception as exc:  # noqa: BLE001 -- shown to the user
             raise GuiError(str(exc)) from exc
         self._forget()
-        catalog = target.backend.catalog()
-        broken = [
-            s.key
-            for s in catalog.sequences
-            if any(catalog.task(e.task) is None for e in s.entries)
-        ]
-        text = f"saved {name}"
-        if broken:
-            text += (
-                f" -- study sequences naming studies there are not: {', '.join(broken)}"
-            )
-        return text
+        return f"saved {name}" + _broken_sequences(target)
+
+    def broken_sequences(self, key: str) -> str:
+        """What to add to a message once study ``key``'s template was
+        renamed: the project's study sequences that name a study there is
+        not (with the old name, say); "" for none."""
+        try:
+            return _broken_sequences(self.workspace.locate_task(key)[0])
+        except QueueError:
+            return ""
 
     def new_study(
         self, task: str = "", name: str = "", campaign: str = "", project: str = ""
@@ -2468,6 +2554,8 @@ class Bridge:
             "loop": _loop_fields(repeat),
             "outputs": _loop_outputs(target),
             "keep": keep,
+            # The file as it was read: a save finds out if it changed.
+            "file_text": target.sequence_text(local) if key else "",
             "tasks": [
                 {"value": t.key, "label": f"{t.label} ({t.key})"} for t in catalog.tasks
             ],
@@ -2486,16 +2574,25 @@ class Bridge:
         overwrite: bool,
         project: str = "",
         rename_from: str = "",
+        before: str = "",
     ) -> str:
         """Write a study sequence template from the editor's ``form``
         (``sequence_view``'s shape), first renaming the file of
-        ``rename_from`` to ``key``. Returns what was written."""
+        ``rename_from`` to ``key`` (back again if it cannot be saved).
+        ``before``: the file's text when it was opened (``file_text``);
+        one changed since is not overwritten. Returns what was written."""
         target = self._project_for(project)
         try:
             raw = _sequence_raw(target.words, key, form)
         except ValueError as exc:
             raise GuiError(str(exc)) from exc
         renamed = ""
+        if before and target.sequence_text(rename_from or key) != before:
+            raise GuiError(
+                f"{rename_from or key}.yaml was changed outside this page since "
+                f"you opened it; nothing saved. Copy your change; to see it as it "
+                f"is now, open something else and come back"
+            )
         try:
             if rename_from and rename_from != key:
                 target.rename_sequence(rename_from, key)
@@ -2503,17 +2600,25 @@ class Bridge:
                 overwrite = True
             path = target.save_sequence(key, raw, overwrite=overwrite)
         except QueueError as exc:
-            raise GuiError(renamed + str(exc)) from exc
+            if renamed:
+                target.rename_sequence(key, rename_from)
+            raise GuiError(f"not saved: {exc}") from exc
         return f"{renamed}saved {_relative(target, path)}"
 
     def loop_check(self, form: dict, project: str = "") -> dict[str, Any]:
         """A loop being made in the editor, checked as ``check`` would:
-        ``{"problems", "notes", "insert", "yaml", "outputs"}`` --
+        ``{"problems", "notes", "insert", "yaml", "outputs", "names"}`` --
         ``insert`` the results its expressions can read
         (``r['sweep']['Lc']``, with units), ``yaml`` the file it would
-        save, ``outputs`` what it can stop on (``_until_outputs``)."""
+        save, ``outputs`` what it can stop on (``_until_outputs``),
+        ``names`` its studies' (given, or made from the study)."""
         from ..engine import loop as lp
-        from ..engine.sequence import SequenceError, parse_sequence
+        from ..engine.sequence import (
+            SequenceError,
+            entry_names,
+            parse_sequence,
+            sequence_file,
+        )
 
         target = self._project_for(project)
         words = target.words
@@ -2522,11 +2627,19 @@ class Bridge:
             raw = _sequence_raw(words, form.get("key") or "loop", form, typing=True)
         except ValueError as exc:
             return {"problems": [str(exc)], "notes": [], "insert": [], "yaml": ""}
-        text = dump_yaml(raw)
+        text = sequence_file(raw, form.get("file_text") or "")
+        listed = raw["repeat"]["studies"]
+        names = [x for x in entry_names(listed, words) if isinstance(x, str) and x]
         try:
             spec = parse_sequence(raw, form.get("key") or "loop", words)
         except SequenceError as exc:
-            return {"problems": exc.problems, "notes": [], "insert": [], "yaml": text}
+            return {
+                "problems": exc.problems,
+                "notes": [],
+                "insert": [],
+                "yaml": text,
+                "names": names,
+            }
         loop = spec.loop or {}  # never None: it has a repeat:
         problems, notes = lp.check(target, loop, form.get("campaign") or "")
         declared = lp.declared(target, loop, form.get("campaign") or "")
@@ -2544,6 +2657,7 @@ class Bridge:
             "insert": insert,
             "yaml": text,
             "outputs": _until_outputs(target, loop, declared, form),
+            "names": names,
         }
 
     # -- reports --------------------------------------------------------
@@ -2567,9 +2681,22 @@ class Bridge:
                 len(p.queue.completed()) for p in self.workspace.projects.values()
             ),
             "limit": limit,
-            "fabrication": "\n".join(f"{k}: {v}" for k, v in fabrication.items()),
+            "fabrication": _fabrication_text(fabrication),
             "fabrication_file": str(rp.fabrication_path(target)),
             "modes": self._report_modes(target, chosen),
+            "project": "" if self.workspace.single else self.workspace.name_of(target),
+        }
+
+    def report_drawn(
+        self, fabrication: str, modes: list[dict] | None, project: str = ""
+    ) -> dict[str, Any]:
+        """What the report page shows once its report was made, to tell the
+        next edit from a change on disk (``make_report``)."""
+        now = self._report_modes(self._project_for(project), []) or {}
+        return {
+            "fabrication": fabrication,
+            "modes": modes,
+            "modes_text": now.get("text"),
         }
 
     def report_runs(self) -> dict[str, Any]:
@@ -2615,16 +2742,19 @@ class Bridge:
         fabrication_text: str,
         project: str = "",
         modes: list[dict] | None = None,
+        drawn: dict | None = None,
     ) -> dict[str, Any]:
         """Report on the runs ``keys``, with what fabrication gave (kept in
         the project's ``fabrication.yaml``) and, when given, the ``modes``
         as edited (the backend's ``save_report_modes``: the project's
         ``modes.yaml``): ``{"brief", "full", "table_md", "table_tsv",
-        "folder"}``.
+        "folder", "drawn"}``. Both are written only where they are not as ``drawn``
+        (``report_drawn``; as they are now when not given).
 
         Raises:
-            GuiError: For no run chosen, or a fabrication line or a mode
-                that does not read.
+            GuiError: For no run chosen, a fabrication line or a mode
+                that does not read, or a file that someone else changed
+                meanwhile.
         """
         from ..engine import report as rp
 
@@ -2636,15 +2766,38 @@ class Bridge:
             chosen = rp.collect(self.workspace, list(keys))
         except (ValueError, QueueError) as exc:
             raise GuiError(str(exc)) from exc
-        if fabrication != rp.load_fabrication(target):
-            rp.save_fabrication(target, fabrication)
+        there = rp.load_fabrication(target)
+        before = rp.parse_fabrication(drawn["fabrication"]) if drawn else there
+        meanwhile = (
+            "was changed by someone else since this page was opened; nothing saved. "
+            "Copy your change; to see it as it is now, open something else and "
+            "come back"
+        )
+        if fabrication not in (before, there):
+            if there != before:
+                raise GuiError(f"{rp.fabrication_path(target).name} {meanwhile}")
+            try:
+                rp.save_fabrication(target, fabrication)
+            except ValueError as exc:
+                raise GuiError(str(exc)) from exc
         saver = getattr(target.backend, "save_report_modes", None)
         if modes is not None and saver is not None:
+            if drawn is None:
+                modes_edited = True
+            else:
+                modes_edited = modes != drawn["modes"]
+                now = (self._report_modes(target, []) or {}).get("text")
+                if modes_edited and now != drawn["modes_text"]:
+                    raise GuiError(f"the modes' file {meanwhile}")
             try:
-                saver([dict(row) for row in modes])
+                if modes_edited:
+                    saver([dict(row) for row in modes])
             except ValueError as exc:
                 raise GuiError(f"modes: {exc}") from exc
-        made = rp.table(chosen, rp.load_fabrication(target))
+        made = rp.table(
+            chosen,
+            {n: rp.load_fabrication(p) for n, p in self.workspace.projects.items()},
+        )
         folder = rp.write(target, chosen, made)
         # The pictures are the written report's copies, loaded by the
         # browser from their URL (``report_file``) when shown: not sent
@@ -2665,9 +2818,11 @@ class Bridge:
             for n in range(len(found))
             if (folder / rp.design_picture_name(n)).is_file()
         }
-        if made and made.get("picture_src"):
-            made["picture_src"] = url(rp.TABLE_PNG)
+        for picture in (made or {}).get("pictures") or []:
+            if picture.get("src"):
+                picture["src"] = url(picture["src"])
         return {
+            "drawn": self.report_drawn(fabrication_text, modes, project),
             "brief": rp.brief(chosen, made, found, images),
             # The GUI shows the study pictures itself (below the text).
             # The study flow too: shown as the written report's picture.
@@ -2766,6 +2921,7 @@ class Bridge:
         target = self._project_for(project)
         return {
             "project": self.workspace.name_of(target),
+            "multi": not self.workspace.single,
             "store": _relative(target, target.campaign_store("")),
             "values": dict(target.store_values("")),
             "sources": _store_sources(target),
@@ -2904,7 +3060,7 @@ class Bridge:
         if hook is None:
             raise GuiError("this backend cannot rename its templates")
         try:
-            hook(local, new_name)
+            hook(local, new_name, _waiting(project))
         except Exception as exc:  # noqa: BLE001 -- shown to the user
             raise GuiError(str(exc)) from exc
         self._forget()
@@ -3064,6 +3220,11 @@ def _folder_signature(folder: Path) -> tuple:
     return _folder_scan(folder)[0]
 
 
+def _seen_of(folder: Path) -> str:
+    """``_folder_signature`` as a short text a page can keep."""
+    return hashlib.sha256(repr(_folder_signature(folder)).encode()).hexdigest()
+
+
 def _campaigns_signature(project_root: Path) -> tuple:
     """Every file under a project's ``campaigns/`` with its modification
     time: changes when a campaign is made, removed, retitled or gets or
@@ -3145,6 +3306,74 @@ def _locate_sequence(workspace, key: str):
         raise
 
 
+def _loop_editable(state: dict) -> dict[str, Any]:
+    """A loop's values that Edit may change."""
+    from ..engine import loop as lp
+
+    spec = state["spec"]
+    out = {k: spec[k] for k in sorted(lp.EDITABLE - {"entries"}) if k in spec}
+    out["entries"] = {
+        e["name"]: {k: e[k] for k in sorted(lp.EDITABLE_ENTRY) if k in e}
+        for e in spec["entries"]
+    }
+    return out
+
+
+def _loop_changes(typed: dict, drawn: dict, now: dict) -> dict[str, Any]:
+    """What was typed into a loop's values (``_loop_editable``'s shape)
+    that was not ``drawn`` so.
+
+    Raises:
+        GuiError: When one of these was changed by someone else meanwhile.
+    """
+    overtaken: list[str] = []
+
+    def differing(typed: dict, drawn: dict, now: dict) -> dict:
+        out = {k: v for k, v in typed.items() if k not in drawn or drawn[k] != v}
+        overtaken.extend(k for k in out if now.get(k) != drawn.get(k))
+        return out
+
+    def mapping(value) -> dict:
+        return value if isinstance(value, dict) else {}
+
+    entries = typed.get("entries")
+    out = differing(
+        *({k: v for k, v in x.items() if k != "entries"} for x in (typed, drawn, now))
+    )
+    if isinstance(entries, dict) and all(isinstance(v, dict) for v in entries.values()):
+        was, is_now = mapping(drawn.get("entries")), mapping(now.get("entries"))
+        edited = {
+            name: differing(keys, mapping(was.get(name)), mapping(is_now.get(name)))
+            for name, keys in entries.items()
+        }
+        entries = {k: v for k, v in edited.items() if v or k not in was}
+    if entries:
+        out["entries"] = entries
+    _refuse_overtaken(overtaken)
+    return out
+
+
+def _entry_differs(name: str, text: str, before: str | None) -> bool:
+    """Whether a file of a loop's study holds something else than before.
+    Not by its text: one made of the template is made again every time,
+    with another time in its comments."""
+    if text == before:
+        return False
+    data = entry_data(name, text)
+    return data is None or data != entry_data(name, before or "")
+
+
+def _refuse_overtaken(what: list[str]) -> None:
+    """Raises:
+    GuiError: Naming ``what`` someone else changed, if anything."""
+    if what:
+        raise GuiError(
+            f"{', '.join(dict.fromkeys(what))} changed meanwhile (in another tab, "
+            f"by an agent or the loop itself); nothing saved. Copy your change; "
+            f"to see it as it is now, open something else and come back"
+        )
+
+
 def _flow(value) -> str:
     """A mapping as one line of YAML (``iterations: 3, seconds: 4``) for a
     text field; "" for none."""
@@ -3163,6 +3392,9 @@ def _mapping(text, what: str) -> dict:
     text = (text or "").strip()
     if not text:
         return {}
+    wrong = forms.unread(text).get("wrong")
+    if wrong:
+        raise ValueError(f"{what}: {wrong}")
     try:
         value = yaml.safe_load("{" + text + "}" if not text.startswith("{") else text)
     except yaml.YAMLError as exc:
@@ -3180,6 +3412,18 @@ def _relative(project, path) -> str:
         return Path(path).resolve().relative_to(project.root.resolve()).as_posix()
     except ValueError:
         return str(path)
+
+
+def _broken_sequences(project) -> str:
+    catalog = project.backend.catalog()
+    broken = [
+        s.key
+        for s in catalog.sequences
+        if any(catalog.task(e.task) is None for e in s.entries)
+    ]
+    if not broken:
+        return ""
+    return f" -- study sequences naming studies there are not: {', '.join(broken)}"
 
 
 def _waiting(project) -> list[str]:
@@ -3489,6 +3733,26 @@ def _loop_row(key: str, state: dict) -> dict[str, Any]:
     }
 
 
+def _fabrication_text(values: dict[str, str]) -> str:
+    return "\n".join(f"{k}: {v}" for k, v in values.items())
+
+
+def _step_text(state: dict, one: dict) -> str:
+    """What became of a round's step that has no values of its own
+    (``set:``)."""
+    from ..engine import loop as lp
+
+    if one.get("verdict") != "not met":
+        return ""
+    if one.get("by_hand"):
+        return f"{one['by_hand']}, set by hand"
+    if one.get("stepped"):
+        return "taken, by its studies"
+    if one.get("round") == state.get("round") and not state.get("untaken"):
+        return "under way" if state.get("status") in lp.ACTIVE else "not finished"
+    return "not taken"
+
+
 def _loop_rounds(state: dict) -> list[dict[str, Any]]:
     """Per round: the until quantity, the verdict, the step and its runs."""
     from ..engine import loop as lp
@@ -3517,6 +3781,7 @@ def _loop_rounds(state: dict) -> list[dict[str, Any]]:
                     }
                     for name, value in (step.get("values") or {}).items()
                 },
+                "step_text": _step_text(state, one),
                 "runs": one.get("runs") or {},
                 "retries": one.get("retries") or [],
             }
@@ -3635,6 +3900,9 @@ def _repeat_from(loop: dict) -> dict[str, Any]:
         text = loop.get(name) or ""
         if not str(text).strip():
             return {}
+        wrong = forms.unread(str(text)).get("wrong")
+        if wrong:
+            raise ValueError(f"{name}: {wrong}")
         try:
             value = yaml.safe_load(text)
         except yaml.YAMLError as exc:

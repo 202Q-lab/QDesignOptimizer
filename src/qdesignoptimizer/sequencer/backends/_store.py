@@ -227,7 +227,7 @@ def readme_summary(path: Path) -> tuple[str, str]:
     """``(heading, first paragraph)`` of a README: its ``# `` heading and
     the paragraph after it; ("", "") for no file."""
     try:
-        text = Path(path).read_text("utf-8")
+        text = Path(path).read_text("utf-8", errors="replace")
     except OSError:
         return "", ""
     heading, lines = "", text.splitlines()

@@ -434,11 +434,26 @@ def analyse_folder(
     return result
 
 
-def numbers(values: dict[str, dict]) -> dict[str, float]:
+def numbers(values: dict[str, dict], backend=None) -> dict[str, float]:
     """The plain numbers of declared outputs, for ``outputs`` in
-    ``result.json`` (what every reader of outputs understands)."""
-    return {
-        name: float(item["value"])
-        for name, item in values.items()
-        if _number(item.get("value")) and math.isfinite(float(item["value"]))
-    }
+    ``result.json``: one named like a parameter in that parameter's own
+    unit (the backend's ``parameter_units``), as the solve gives it --
+    an analysis may have given it in MHz."""
+    hook = getattr(backend, "parameter_units", None)
+    try:
+        own = dict(hook(list(values)) or {}) if hook and values else {}
+    except Exception:  # noqa: BLE001 -- the numbers as they are
+        own = {}
+    out = {}
+    for name, item in values.items():
+        if not _number(item.get("value")):
+            continue
+        value, unit = float(item["value"]), item.get("unit")
+        if unit is not None and own.get(name) is not None:
+            try:
+                value = u.convert(value, unit, own[name])
+            except u.UnitError:
+                pass
+        if math.isfinite(value):
+            out[name] = value
+    return out

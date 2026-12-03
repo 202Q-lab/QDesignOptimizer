@@ -61,6 +61,7 @@ import yaml
 from . import flow as fl
 from . import pdf
 from . import state as st
+from .analysis import numbers
 from .job import parse_completed
 
 FABRICATION_FILE = "fabrication.yaml"
@@ -182,7 +183,7 @@ def _writer_keys(workspace, runs: list[dict]) -> list[str]:
         for variable in design.get("variables") or []:
             latest = variable.get("written_by") or {}
             names = [Path(str(latest.get("folder") or "")).name]
-            made = loop_write(project.backend, latest)
+            made = loop_write(project.backend, latest, variable.get("name", ""))
             if made:
                 names += [made["from"], made["confirmed"]]
             for name in names:
@@ -201,13 +202,15 @@ def _collect(workspace, keys: list[str]) -> list[dict]:
         result = st.result_of(folder)
         try:
             job = yaml.safe_load((folder / "job.yaml").read_text("utf-8")) or {}
-        except (OSError, yaml.YAMLError):
+        except (OSError, UnicodeDecodeError, yaml.YAMLError):
             job = {}
         backend = project.backend
         targets = _hook(backend, "report_targets", folder)
         pictures = _hook(backend, "report_pictures", folder)
         # An analysis' pictures, after the backend's own.
         for path in result.get("files") or []:
+            if not Path(path).exists():  # the folder was renamed _failed since
+                path = str(folder / Path(path).name)
             if (
                 str(path).lower().endswith((".png", ".jpg", ".svg"))
                 and Path(path).exists()
@@ -238,6 +241,7 @@ def _collect(workspace, keys: list[str]) -> list[dict]:
                 "status": result.get("status", "?"),
                 "message": result.get("message", ""),
                 "started": result.get("started", ""),
+                "started_at": result.get("started_at"),
                 "finished": result.get("finished", ""),
                 "campaign": result.get("campaign", "") or job.get("campaign", ""),
                 "sequence": (job.get("sequence") or {}),
@@ -246,7 +250,11 @@ def _collect(workspace, keys: list[str]) -> list[dict]:
                 "notes": job.get("notes") or "",
                 "why": job.get("why") or "",
                 "added_by": result.get("added_by", "") or job.get("added_by", ""),
-                "outputs": result.get("outputs") or {},
+                # An analysis' values count in their parameter's own unit.
+                "outputs": {
+                    **(result.get("outputs") or {}),
+                    **numbers(result.get("values") or {}, backend),
+                },
                 "values": result.get("values") or {},
                 "points": _points(folder),
                 "judged": result.get("judged") or {},
@@ -410,7 +418,7 @@ def _loop_full(found: list[dict], level: str, pictures: bool) -> list[str]:
                 "yes: Apply step takes it" if state.get("untaken") else "",
             ),
         ]
-        lines += [f"- **{name}:** {value}" for name, value in facts if value]
+        lines += [f"- **{name}:** {_one_line(v)}" for name, v in facts if v]
         for one in state.get("history") or []:
             lines += ["", f"{sub}# Round {one.get('round')}", ""]
             judged = one.get("until") or {}
@@ -495,7 +503,7 @@ def load_fabrication(project) -> dict[str, str]:
     """``{name: value}`` from the project's fabrication file ({} if none)."""
     try:
         data = yaml.safe_load(fabrication_path(project).read_text("utf-8"))
-    except (OSError, yaml.YAMLError):
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return {}
     if not isinstance(data, dict):
         return {}
@@ -503,9 +511,20 @@ def load_fabrication(project) -> dict[str, str]:
 
 
 def save_fabrication(project, values: dict[str, str]) -> Path:
-    """Write the project's fabrication file (empty values dropped)."""
+    """Write the project's fabrication file (empty values dropped).
+
+    Raises:
+        ValueError: When the one there does not read: what is in it would
+            be lost.
+    """
     kept = {k: str(v).strip() for k, v in values.items() if str(v or "").strip()}
     path = fabrication_path(project)
+    try:
+        there = yaml.safe_load(path.read_text("utf-8")) if path.exists() else None
+    except (UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise ValueError(f"{path.name} does not read: correct it first: {exc}") from exc
+    if not isinstance(there, (dict, type(None))):
+        raise ValueError(f"{path.name} is not 'name: value' lines: correct it first")
     path.write_text(
         "# What fabrication gave, per junction's qubit: Ej (GHz), the\n"
         "# normal resistance Rn (kOhm) or Lj (nH) -- the unit says which.\n"
@@ -537,11 +556,18 @@ def parse_fabrication(text: str) -> dict[str, str]:
 # -- writing ---------------------------------------------------------------
 
 
-def table(runs: list[dict], fabrication: dict[str, str]) -> dict | None:
-    """The backend's table for these runs (the first backend that makes
-    one), or None."""
-    for backend in dict.fromkeys(r["_backend"] for r in runs):
-        hook = getattr(backend, "report_table", None)
+def table(runs: list[dict], fabrications: dict[str, dict[str, str]]) -> dict | None:
+    """The backends' table for these runs, or None: one per design (a
+    project's, or a campaign's), as one table with the design named when
+    there are several. ``fabrications``: what fabrication gave, by
+    project."""
+    groups: dict[tuple[str, str], list[dict]] = {}
+    for run in runs:
+        key = (run["project"], run.get("campaign") or "")
+        groups.setdefault(key, []).append(run)
+    made = {}
+    for key, chosen in groups.items():
+        hook = getattr(chosen[0]["_backend"], "report_table", None)
         if hook is None:
             continue
         # Plain data: the backend may be in a worker process.
@@ -550,13 +576,57 @@ def table(runs: list[dict], fabrication: dict[str, str]) -> dict | None:
                 **{k: v for k, v in r.items() if k != "_backend"},
                 "folder": str(r["folder"]),
             }
-            for r in runs
-            if r["_backend"] is backend
+            for r in chosen
         ]
-        made = hook(own, dict(fabrication))
-        if made and made.get("rows"):
-            return made
-    return None
+        one = hook(own, dict(fabrications.get(key[0]) or {}))
+        if one:
+            made[" · ".join(x for x in key if x)] = one
+    if not any(one.get("rows") for one in made.values()):
+        return None
+    for one in made.values():
+        picture = one.pop("picture", None)
+        title = one.pop("picture_title", None) or "Picture"
+        one["pictures"] = [{**picture, "title": title}] if picture else []
+    if len(groups) < 2:
+        return next(iter(made.values()))
+    return _one_table(made)
+
+
+def _one_table(made: dict[str, dict]) -> dict:
+    """Several designs' tables as one, with a column for the design; one
+    without rows has its pictures there all the same."""
+
+    def joined(tables: dict[str, dict]) -> dict:
+        columns = list(dict.fromkeys(c for t in tables.values() for c in t["columns"]))
+        rows = []
+        for design, one in tables.items():
+            for row in one["rows"]:
+                cells = dict(zip(one["columns"], row))
+                # A row that goes on from the one above has no first cell.
+                rows.append(
+                    [design if row[0] else "", *(cells.get(c, "") for c in columns)]
+                )
+        aside = [a for t in tables.values() for a in t.get("aside") or []]
+        return {
+            "columns": ["Design", *columns],
+            "rows": rows,
+            "aside": list(dict.fromkeys(aside)),
+        }
+
+    first = next(iter(made.values()))
+    return {
+        **first,
+        **joined(made),
+        "display": joined({k: t.get("display") or t for k, t in made.items()}),
+        "notes": list(
+            dict.fromkeys(n for t in made.values() for n in t.get("notes") or [])
+        ),
+        "pictures": [
+            {**p, "title": f"{p['title']}: {design}"}
+            for design, one in made.items()
+            for p in one["pictures"]
+        ],
+    }
 
 
 def markdown_table(columns: list[str], rows: list[list[Any]]) -> str:
@@ -615,6 +685,12 @@ def designs(runs: list[dict]) -> list[dict]:
     return out
 
 
+def table_picture_name(n: int) -> str:
+    """The file of the ``n``-th picture (from 0) of the backend's table
+    in a written report's folder."""
+    return TABLE_PNG if n == 0 else f"frequencies_{n + 1}.png"
+
+
 def design_picture_name(n: int) -> str:
     """The file of the ``n``-th design's picture (from 0) in a written
     report's folder."""
@@ -638,9 +714,9 @@ def anchor(text: str) -> str:
     return text.replace(" ", "-")
 
 
-def loop_write(backend, latest: dict) -> dict | None:
-    """What a loop's write of a design value came from (``latest``: the
-    store's record of the write): ``{"loop", "label", "round", "kind",
+def loop_write(backend, latest: dict, name: str) -> dict | None:
+    """What a loop's write of the design variable ``name`` came from
+    (``latest``: the store's record of the write): ``{"loop", "label", "round", "kind",
     "output", "from", "confirmed", "judged"}`` -- ``from`` the completed
     folder whose result the value was worked out from, ``confirmed`` the
     one that then ran with it (the next round's judged study; for a value
@@ -666,7 +742,9 @@ def loop_write(backend, latest: dict) -> dict | None:
     found = None
     for one in rounds:
         for write in one.get("writes") or []:
-            if value in (write.get("values") or {}).values():
+            if name in (written := write.get("values") or {}) and (
+                written[name] == value
+            ):
                 found = (one, write.get("kind", "set"))
     if found is None:
         return None
@@ -724,7 +802,11 @@ def variables_table(
     for variable in design.get("variables") or []:
         latest = variable.get("written_by") or {}
         goals = [g for g in latest.get("target") or [] if isinstance(g, dict)]
-        by_loop = loop_write(backend, latest) if backend is not None else None
+        by_loop = (
+            loop_write(backend, latest, variable["name"])
+            if backend is not None
+            else None
+        )
         if by_loop and not goals:
             row = _loop_row(variable, by_loop, backend, links or {})
             tuned.append((row[2], row[0], row))
@@ -841,13 +923,15 @@ def _head(
 
 
 def _table_picture_lines(made: dict | None, level: str) -> list[str]:
-    """The backend table's picture (where the modes sit), as a section."""
-    if not made or not made.get("picture_src"):
-        return []
-    title = made.get("picture_title") or "Picture"
-    lines = ["", f"{level} {title}", "", f"![{title}]({_link(made['picture_src'])})"]
-    if (made.get("picture") or {}).get("caption"):
-        lines += ["", f"*{made['picture']['caption']}*"]
+    """The backend table's pictures (where the modes sit), a section each."""
+    lines = []
+    for picture in (made or {}).get("pictures") or []:
+        if not picture.get("src"):
+            continue
+        title = picture["title"]
+        lines += ["", f"{level} {title}", "", f"![{title}]({_link(picture['src'])})"]
+        if picture.get("caption"):
+            lines += ["", f"*{picture['caption']}*"]
     return lines
 
 
@@ -904,6 +988,7 @@ def full(
     paths as the runs have them)."""
     found = designs(runs) if found is None else found
     lines, level = _head(runs, found, made, images)
+    runs = sorted(runs, key=fl.order_key)
     sub = level + "#"
     lines += _loop_full(loops_of(runs), level, pictures)
     if runs:
@@ -971,7 +1056,7 @@ def full(
             ("Folder", str(run["folder"])),
             ("No final layout", (run.get("simulation") or {}).get("layout", "")),
         ]
-        lines += [f"- **{name}:** {value}" for name, value in facts if value]
+        lines += [f"- **{name}:** {_one_line(v)}" for name, v in facts if v]
         if run["targets"]:
             lines += ["", f"{sub}# Targets", ""]
             rows = []
@@ -1082,8 +1167,9 @@ def write(project, runs: list[dict], made: dict | None) -> Path:
     folder = Path(project.out) / REPORTS / time.strftime("%Y-%m-%dT%H-%M-%S")
     folder.mkdir(parents=True, exist_ok=True)
     found = designs(runs)
-    if made and save_table_picture(made, folder / TABLE_PNG):
-        made["picture_src"] = TABLE_PNG
+    for n, picture in enumerate((made or {}).get("pictures") or []):
+        if save_table_picture(picture, folder / table_picture_name(n)):
+            picture["src"] = table_picture_name(n)
     images = {}
     for n, design in enumerate(found):
         caption = _save_design_picture(design, folder / design_picture_name(n))
@@ -1180,10 +1266,9 @@ def copied_path(run: dict, picture: dict) -> Path:
     return Path("pictures") / Path(run["folder"]).name / name
 
 
-def save_table_picture(made: dict, path: Path) -> bool:
-    """Save the backend table's picture (``made["picture"]``, a base64
+def save_table_picture(picture: dict, path: Path) -> bool:
+    """Save a picture of the backend's table (its ``png``, a base64
     PNG) to ``path``; whether there was one."""
-    picture = made.get("picture") or {}
     if not picture.get("png"):
         return False
     try:
@@ -1238,11 +1323,6 @@ def _loop_row(variable: dict, made: dict, backend, links: dict[str, str]) -> lis
     has it."""
     judged = made.get("judged") or {}
     output = made["output"]
-    targets = getattr(backend, "parameter_targets", None)
-    try:
-        wanted = dict(targets() or {}).get(output) if targets else None
-    except Exception:  # noqa: BLE001
-        wanted = None
     tolerance = ""
     if judged.get("tolerance") is not None:
         if judged.get("kind") == "rel":
@@ -1251,6 +1331,7 @@ def _loop_row(variable: dict, made: dict, backend, links: dict[str, str]) -> lis
             tolerance = (
                 f" ± {judged['tolerance']:.3g} {judged.get('unit') or ''}".rstrip()
             )
+    wanted = _loop_target(backend, output, judged)
     reached = ""
     if judged.get("value") is not None:
         reached = _readable(judged["value"], judged.get("unit"))
@@ -1291,14 +1372,27 @@ def _loop_row(variable: dict, made: dict, backend, links: dict[str, str]) -> lis
         _short_name(variable["name"]),
         _quantity(variable.get("value")),
         output,
-        (
-            (_target_text(backend, output, wanted) + tolerance)
-            if wanted is not None
-            else ""
-        ),
+        wanted + tolerance if wanted else "",
         reached,
         f"*{note}*",
     ]
+
+
+def _loop_target(backend, output: str, judged: dict) -> str:
+    """The target a loop's study was judged against, from how far it was
+    from it; the target as it is now for one not judged yet."""
+    value, off = judged.get("value"), judged.get("deviation")
+    if value is not None and off is not None:
+        if judged.get("kind") == "rel" and off != -1:
+            return _readable(value / (1 + off), judged.get("unit"))
+        if judged.get("kind") == "abs":
+            return _readable(value - off, judged.get("unit"))
+    targets = getattr(backend, "parameter_targets", None)
+    try:
+        wanted = dict(targets() or {}).get(output) if targets else None
+    except Exception:  # noqa: BLE001
+        wanted = None
+    return "" if wanted is None else _target_text(backend, output, wanted)
 
 
 def _target_text(backend, output: str, wanted) -> str:
@@ -1357,6 +1451,12 @@ def _backend_value(backend, parameter: str, value: Any) -> str:
     if value is None:
         return ""
     return _value({"_backend": backend}, parameter, value)
+
+
+def _one_line(value: Any) -> str:
+    """A text of several lines as one: in a Markdown list its second
+    line could start a heading or a list of its own."""
+    return " / ".join(x.strip() for x in str(value).splitlines() if x.strip())
 
 
 def _link(path: Any) -> str:

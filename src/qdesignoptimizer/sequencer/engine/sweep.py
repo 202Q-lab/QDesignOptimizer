@@ -37,6 +37,18 @@ SETTING = "sweep"
 TIMEOUT = "timeout_hours"
 
 
+def timeout_problems(settings: dict) -> list[str]:
+    """What is wrong with the time limit in a study's settings: it is a
+    number of hours (none or 0: no limit)."""
+    hours = settings.get(TIMEOUT)
+    try:
+        if hours is None or 0 <= float(hours) < float("inf"):
+            return []
+    except (TypeError, ValueError):
+        pass
+    return [f"{TIMEOUT} must be a number of hours (such as 2.5), not {hours!r}"]
+
+
 def point_dir(n: int) -> str:
     return f"point_{n:02d}"
 

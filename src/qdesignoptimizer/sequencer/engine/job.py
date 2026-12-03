@@ -28,6 +28,7 @@ files next to it (``ministudy.yaml``, ``opt_targets.yaml``, ...).
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -409,9 +410,21 @@ def load_job(folder: Path, words: Words = Words()) -> Job:
     """
     path = job_file(folder)
     try:
-        raw = yaml.load(path.read_text(encoding="utf-8"), Loader=_SafeLoader)
+        for attempt in range(5):
+            try:
+                text = path.read_text(encoding="utf-8")
+                break
+            except PermissionError:  # being replaced, or scanned
+                if attempt == 4:
+                    raise
+                time.sleep(0.05)
+        raw = yaml.load(text, Loader=_SafeLoader)
     except FileNotFoundError as exc:
         raise JobError([f"{path.parent.name} has no {JOB_FILE}"]) from exc
+    except OSError as exc:
+        raise JobError([f"{JOB_FILE} cannot be read: {exc}"]) from exc
+    except UnicodeDecodeError as exc:
+        raise JobError([f"{JOB_FILE} is not UTF-8 text: save it as UTF-8"]) from exc
     except yaml.YAMLError as exc:
         raise JobError([f"{JOB_FILE} is not valid YAML: {exc}"]) from exc
     return parse_job(raw, words, folder_id=_folder_id(Path(folder)))
@@ -458,11 +471,25 @@ def is_completed_name(name: str) -> bool:
     return bool(parse_completed(name)[1])
 
 
+class _Dumper(yaml.SafeDumper):
+    """The safe one, which numpy's numbers and arrays are plain for too."""
+
+
+def _plain(dumper, data):
+    if not hasattr(data, "tolist"):
+        return dumper.represent_undefined(data)
+    return dumper.represent_data(data.tolist())
+
+
+_Dumper.add_multi_representer(object, _plain)
+
+
 def dump_yaml(data: Any, header: str | None = None) -> str:
     """YAML text, block style, keys in the given order, with a comment
     header (each line prefixed ``# ``)."""
-    text = yaml.safe_dump(
+    text = yaml.dump(
         data,
+        Dumper=_Dumper,
         sort_keys=False,
         allow_unicode=False,
         width=79,

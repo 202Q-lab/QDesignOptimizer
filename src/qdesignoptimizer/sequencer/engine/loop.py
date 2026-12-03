@@ -440,6 +440,7 @@ def check(project, loop: dict, campaign: str = "") -> tuple[list[str], list[str]
     from . import units
     from .analysis import store_units
     from .expressions import Expression, ExpressionError
+    from .sweep import timeout_problems
 
     problems: list[str] = []
     notes: list[str] = []
@@ -479,6 +480,9 @@ def check(project, loop: dict, campaign: str = "") -> tuple[list[str], list[str]
                 problems.append(
                     f"{entry['name']}: unknown setting(s) {bad}; allowed: {sorted(allowed)}"
                 )
+            problems += [
+                f"{entry['name']}: {x}" for x in timeout_problems(settings or {})
+            ]
     r_units = declared(project, loop, campaign)
     after = until.get("after", "")
     if after in r_units and output not in r_units[after]:
@@ -590,7 +594,8 @@ def _drive(project, state: dict, workspace) -> None:
     if project.pending_state(current):
         return  # queued, running or on hold: nothing yet
     runs = project.runs_of(current)
-    if not runs:
+    # Cut off and queued again, and nothing has run since: the copy is gone.
+    if not runs or runs[-1].name == state.get("requeued_of"):
         _end(state, STOPPED, f"{current} was removed from the queue")
         return
     run = runs[-1]
@@ -602,7 +607,9 @@ def _drive(project, state: dict, workspace) -> None:
         # at the top, and its next study goes there.
         state["at_top"] = True
     if status == st.DONE:
-        _round(state)["runs"].setdefault(entry["name"], []).append(run.name)
+        names = _round(state)["runs"].setdefault(entry["name"], [])
+        if run.name not in names:  # judged again after Resume
+            names.append(run.name)
         state["latest"][entry["name"]] = current
         _entry_done(project, state, run, record)
         return
@@ -614,8 +621,14 @@ def _drive(project, state: dict, workspace) -> None:
         # past its time limit has failed: run again by itself it could be
         # cut off for ever. Resume solves it again, a sweep's solved points
         # kept (``runs_cut_off``).
-        project.queue.requeue(run, project.words, position=0)
-        _place(project, workspace, project.queue.ids()[0], True)
+        if _edited_since(project, state, entry["name"], run):
+            state["restarts"] = int(state.get("restarts", 0)) + 1
+            state["current"] = ""
+            state["message"] = f"{current} was cut off: made again as edited since"
+            return
+        again = project.queue.requeue(run, project.words, position=0)
+        _place(project, workspace, again, True)
+        state["requeued_of"] = run.name
         state["message"] = f"{current} was cut off: requeued"
         return
     retry = record.get("retry_with")
@@ -633,6 +646,25 @@ def _drive(project, state: dict, workspace) -> None:
         )
         return
     _end(state, FAILED, f"{current} failed: {record.get('message', '')}")
+
+
+def _edited_since(project, state: dict, name: str, run: Path) -> bool:
+    """Whether study ``name`` was edited (its settings, analysis or files)
+    after ``run`` of it was made."""
+    from .job import JobError, load_job
+
+    try:
+        made = load_job(run, project.words).created
+    except JobError:
+        made = ""
+    return any(
+        str(one.get("at") or "") >= made
+        and (
+            one.get("entry") == name
+            or name in ((one.get("changes") or {}).get("entries") or {})
+        )
+        for one in state.get("edits") or []
+    )
 
 
 def _entry_done(project, state: dict, run: Path, record: dict) -> None:
@@ -684,21 +716,29 @@ def _entry_done(project, state: dict, run: Path, record: dict) -> None:
         )
         return
     # Not met.
+    if _ends_here(state):
+        return
     if stop_asked:
         state["untaken"] = True
         _end(state, STOPPED, f"stopped after round {state['round']}: step not taken")
         return
-    last = state["round"] >= int(state["spec"]["max_rounds"])
-    if last and not state["spec"].get("step_after_last_round"):
-        state["untaken"] = True
-        _end(
-            state,
-            MAX_ROUNDS,
-            f"{_line(judged)} after {state['round']} round(s); the step was not "
-            "taken (Apply step or One more round)",
-        )
-        return
     _begin_step(project, state)
+
+
+def _ends_here(state: dict) -> bool:
+    """End the loop after its last round's judging, the step untaken,
+    unless the loop steps after its last round too."""
+    last = state["round"] >= int(state["spec"]["max_rounds"])
+    if not last or state["spec"].get("step_after_last_round"):
+        return False
+    state["untaken"] = True
+    _end(
+        state,
+        MAX_ROUNDS,
+        f"{_line(_round(state).get('until') or {})} after {state['round']} "
+        "round(s); the step was not taken (Apply step or One more round)",
+    )
+    return True
 
 
 def _begin_step(project, state: dict) -> None:
@@ -730,11 +770,16 @@ def _end_of_step(project, state: dict) -> None:
 
 def _after_step(state: dict) -> None:
     """Once the step's writes are in: the next round, or the end."""
+    _round(state)["stepped"] = True
+    stop_asked = state["flags"].pop("stop_after_round", False)
     if state.get("applying_to"):
         _end(state, state.pop("applying_to"), "step applied")
         return
     if state["round"] >= int(state["spec"]["max_rounds"]):
         _end(state, MAX_ROUNDS, f"step taken after round {state['round']}, the last")
+        return
+    if stop_asked:  # asked for while the step's studies ran
+        _end(state, STOPPED, f"stopped after round {state['round']}, its step taken")
         return
     state["round"] += 1
     state["index"], state["attempt"], state["current"] = 0, 1, ""
@@ -744,14 +789,19 @@ def _after_step(state: dict) -> None:
 def _commit_pending(project, state: dict) -> None:
     pending = state["pending"]
     values = pending["values"]
+    campaign = state.get("campaign") or ""
+    source = {
+        "why": f"loop {state['id']} round {state['round']}: "
+        + ("finally" if pending["kind"] == "finally" else "step"),
+        "by": f"loop {state['id']}",
+    }
     try:
-        project.set_values(
-            state.get("campaign") or "",
-            values,
-            why=f"loop {state['id']} round {state['round']}: "
-            + ("finally" if pending["kind"] == "finally" else "step"),
-            by=f"loop {state['id']}",
-        )
+        if not project.set_values(campaign, values, **source):
+            # There already: written just before the runner was killed,
+            # perhaps without the record of who wrote it.
+            was = {k: (n or {}).get("before") for k, n in pending["notes"].items()}
+            new = {k: v for k, v in values.items() if was.get(k) not in (None, v)}
+            project.note_values(campaign, new, was, **source)
     except Exception as exc:  # noqa: BLE001 -- stays pending: Resume retries
         state["status"] = FAILED
         state["message"] = f"writing {sorted(values)} failed: {exc}; Resume writes it"
@@ -775,6 +825,7 @@ def _commit_pending(project, state: dict) -> None:
 def _end(state: dict, status: str, message: str) -> None:
     state["status"], state["message"] = status, message
     state["current"] = ""
+    state.pop("requeued_of", None)
 
 
 def _verdict(state: dict, record: dict) -> tuple[str, dict]:
@@ -847,6 +898,14 @@ def runs_cut_off(project, job_id: str) -> list[Path]:
     ]
 
 
+def _queued(project, state: dict) -> str:
+    """The id in the queue of the loop's current study: its own, or that
+    of its requeued copy (``_r<n>``) after one was cut off; "" if none."""
+    current = state.get("current") or ""
+    same = re.compile(re.escape(current) + r"(_r\d+)?")
+    return next((i for i in project.queue.ids() if current and same.fullmatch(i)), "")
+
+
 def _queue_entry(project, state: dict, workspace) -> None:
     entry = dict(_entries(state)[state["index"]])
     name = entry["name"]
@@ -860,6 +919,7 @@ def _queue_entry(project, state: dict, workspace) -> None:
     # Restart-safe: a study the loop queued before a crash is adopted.
     if project.pending_state(job_id) or project.runs_of(job_id):
         state["current"] = job_id
+        state.pop("requeue_at", None)
         return
     names = {e["name"] for e in _entries(state)}
     latest = dict(state.get("latest") or {})
@@ -923,11 +983,9 @@ def _evaluate(project, state: dict, block: dict) -> tuple[dict, dict]:
     from .expressions import Expression
     from .resolve import outputs_of
 
-    campaign = state.get("campaign") or ""
-    store = project.store_values(campaign)
+    store = project.store_values(state.get("campaign") or "")
     unit_of = store_units(store)
-    run = project.queue.completed_dir / state.get("until_run", "")
-    v = _ran_with(project, run) or dict(store)
+    v = _until_values(project, state) or dict(store)
     r = {}
     for name, sid in (state.get("latest") or {}).items():
         runs = [
@@ -944,9 +1002,16 @@ def _evaluate(project, state: dict, block: dict) -> tuple[dict, dict]:
         if name not in store:
             raise LoopError(f"{name} is not in the store")
         if name in v and not _same_value(v[name], store[name]):
+            takes = (
+                "keeps that and ends the loop on target"
+                if _round(state).get("verdict") == CONVERGED
+                else "takes that as this round's step"
+            )
             raise LoopError(
                 f"{name} is {store[name]} in the store but "
-                f"{state['spec']['until']['after']} ran with {v[name]}: something else wrote it; Resume after checking"
+                f"{state['spec']['until']['after']} ran with {v[name]}: something "
+                f"else wrote it. Resume {takes}; to have the loop's own, set it "
+                "back first"
             )
         unit = unit_of.get(name) or ""
         raw = item["value"]
@@ -967,6 +1032,33 @@ def _evaluate(project, state: dict, block: dict) -> tuple[dict, dict]:
         values[name] = f"{value:.8g}{unit}"
         notes[name] = note
     return values, notes
+
+
+def _until_values(project, state: dict) -> dict:
+    """The design values ``until``'s study ran with; {} when not known."""
+    return _ran_with(project, project.queue.completed_dir / state.get("until_run", ""))
+
+
+def _set_since(project, state: dict) -> str:
+    """The values the round's step (or ``finally``) is to write that
+    something else has written since the round was judged, as text; ""
+    for none, and before the round is judged."""
+    one = _round(state)
+    over = one.get("stepped") or one.get("step") or state.get("pending")
+    if over or not one.get("until"):
+        return ""
+    spec = state["spec"]
+    final = one.get("verdict") == CONVERGED
+    block = (spec.get("finally") or {}).get("set") if final else spec.get("set")
+    v = _until_values(project, state)
+    store = project.store_values(state.get("campaign") or "") if block else {}
+    return _values_text(
+        {
+            k: store[k]
+            for k in block or {}
+            if k in v and k in store and not _same_value(v[k], store[k])
+        }
+    )
 
 
 def _same_value(a, b) -> bool:
@@ -1035,9 +1127,16 @@ def act(project, loop_id: str, action: str, workspace=None) -> str:
             )
         if action == "apply-step" and not state.get("untaken"):
             raise LoopError(f"{loop_id} has no step left untaken")
+        since = _set_since(project, state)
+        if action == "apply-step" and since:
+            raise LoopError(
+                f"{since} was set since round {state['round']} was measured: its "
+                "step no longer fits. Resume and One more round go on from that "
+                "value; or set it back first"
+            )
         # Back in the queue at its end, like a study queued again.
         state["at_top"] = False
-        _begin(project, state, action)
+        _begin(project, state, action, since)
         save(project, state)
         done = {
             "resume": "resumed",
@@ -1045,13 +1144,21 @@ def act(project, loop_id: str, action: str, workspace=None) -> str:
             "apply-step": "applying the step",
         }[action]
         text = f"{loop_id}: {done} -- {state['status']}"
+        if since and state["status"] != CONVERGED:
+            text += f" ({since}, set since, counts as the step)"
     advance(project, workspace)
     return text
 
 
-def _begin(project, state: dict, action: str) -> None:
-    """What a button does."""
+def _begin(project, state: dict, action: str, since: str = "") -> None:
+    """What a button does; ``since``: ``_set_since``'s."""
     status_before = state["status"]
+    over = _round(state).get("stepped") or _round(state).get("step")
+    if since:  # the person's own value: the next round measures with it
+        _round(state)["by_hand"] = since
+        state["untaken"] = False
+    if since or action == "more":
+        state.pop("applying_to", None)
     if action == "more":
         state["spec"]["max_rounds"] = int(state["spec"]["max_rounds"]) + 1
         state["status"], state["message"] = (
@@ -1077,17 +1184,40 @@ def _begin(project, state: dict, action: str) -> None:
     if state.get("pending"):
         return  # the driver re-commits it
     if state.get("untaken"):
-        _begin_step(project, state)
+        if not _ends_here(state):
+            _begin_step(project, state)
+        return
+    if since and _round(state).get("verdict") == CONVERGED:
+        _end(state, CONVERGED, f"on target; {since} set by hand, finally: not written")
+        return
+    if over or since:
+        _after_step(state)  # the round is over: the next one
+        return
+    entry = _entries(state)[state["index"]]["name"]
+    solved = _solved(project, state, entry)
+    if solved:
+        state["current"] = solved  # judged again, not solved again
         return
     state["attempt"], state["current"] = 1, ""
     state.pop("retry", None)
     # The entry is queued again, fresh from the spec; if its id already
     # has a run that failed, a new id, so that run is not adopted again.
-    # A successful one is adopted: judged again, not solved again.
-    entry = _entries(state)[state["index"]]["name"]
     runs = project.runs_of(study_id(state, entry))
     if runs and st.result_of(runs[-1]).get("status") != st.DONE:
         state["restarts"] = int(state.get("restarts", 0)) + 1
+
+
+def _solved(project, state: dict, entry: str) -> str:
+    """The id of the successful study of ``entry`` in this round (perhaps
+    a retry, ``a2``), as it stands since the round last started; "" for
+    none."""
+    latest = (state.get("latest") or {}).get(entry, "")
+    first = study_id({**state, "attempt": 1}, entry)
+    head, _, restart = first.rpartition("a1")
+    if not re.fullmatch(re.escape(head) + r"a\d+" + re.escape(restart), latest):
+        return ""
+    runs = project.runs_of(latest)
+    return latest if runs and st.result_of(runs[-1]).get("status") == st.DONE else ""
 
 
 def edit(project, loop_id: str, changes: dict) -> str:
@@ -1109,13 +1239,41 @@ def edit(project, loop_id: str, changes: dict) -> str:
             raise LoopError(f"only {sorted(EDITABLE)} can be edited, not {bad}")
         spec = json.loads(json.dumps(state["spec"]))
         names = [e["name"] for e in spec["entries"]]
-        for name, keys in (changes.get("entries") or {}).items():
+        later = []
+        retry = dict(state.get("retry") or {})
+        entries = changes.get("entries") or {}
+        if not isinstance(entries, dict) or not all(
+            isinstance(keys, dict) and isinstance(keys.get("settings") or {}, dict)
+            for keys in entries.values()
+        ):
+            raise LoopError(
+                "entries: give each study's name and, under it, its settings "
+                "(setting: value) or analysis; leave out one that does not change"
+            )
+        for name, keys in entries.items():
             if name not in names:
                 raise LoopError(f"{name!r} is not an entry; entries cannot be added")
             extra = sorted(set(keys) - EDITABLE_ENTRY)
             if extra:
                 raise LoopError(f"{name}: only {sorted(EDITABLE_ENTRY)} can be edited")
+            had = dict(spec["entries"][names.index(name)].get("settings") or {})
             spec["entries"][names.index(name)].update(keys)
+            # In round 1 the keys under first: are the ones that count:
+            # the edit takes their place, unless it reads a study that
+            # has not run in round 1.
+            first = (spec.get("first") or {}).get(name) or {}
+            if state["round"] == 1:
+                had = dict(first.get("settings") or had)
+            for key in set(keys) & set(first) if state["round"] == 1 else ():
+                if _reads(keys[key]) & set(names[names.index(name) :]):
+                    later.append(f"{name}'s {key}")
+                else:
+                    del first[key]
+            if names[state["index"]] == name and f"{name}'s settings" not in later:
+                # What is edited wins over what a retry under way was to change.
+                now = dict(keys.get("settings", had) or {})
+                for key in [k for k in retry if now.get(k) != had.get(k)]:
+                    del retry[key]
         for key in EDITABLE - {"entries"}:
             if key in changes:
                 spec[key] = changes[key]
@@ -1138,9 +1296,14 @@ def edit(project, loop_id: str, changes: dict) -> str:
         if problems:
             raise LoopError("; ".join(problems))
         state["spec"] = edited
+        if "retry" in state:
+            state["retry"] = retry
         state.setdefault("edits", []).append({"at": st.now(), "changes": changes})
         save(project, state)
-    return f"{loop_id} edited; applies from the next study it queues"
+    text = f"{loop_id} edited; applies from the next study it queues"
+    if later:
+        text += f" ({', '.join(sorted(later))} from round 2: round 1 has its own)"
+    return text
 
 
 def restart_round(project, loop_id: str, workspace=None) -> int:
@@ -1148,13 +1311,17 @@ def restart_round(project, loop_id: str, workspace=None) -> int:
     round starts again at its first entry. Earlier rounds stand."""
     with st.order_guard():
         state = load(project, loop_id)
-        current = state.get("current") or ""
-        if current and current in project.queue.ids():
-            project.queue.remove(current)
+        queued = _queued(project, state)
+        if queued:
+            project.queue.remove(queued)
         one = _round(state)
+        one.pop("until", None)  # measured again
         one["restarted"] = one.get("restarted", 0) + 1
         state["restarts"] = int(state.get("restarts", 0)) + 1
         state["index"], state["attempt"], state["current"] = 0, 1, ""
+        # What was under way with the held study is over.
+        for key in ("retry", "applying_to", "requeue_at"):
+            state.pop(key, None)
         state["status"], state["message"] = (
             RUNNING,
             f"round {state['round']} restarted on new code",
@@ -1249,13 +1416,24 @@ def entry_files(project, loop_id: str, name: str) -> tuple[dict[str, str], str]:
     """A loop study's files to edit for later rounds, and where they come
     from: the loop's own copy if it has one, else what its latest run was
     queued with (``inputs/``), else the template as it is now."""
-    from .project import _generate
-
     state = load(project, loop_id)
     entry = _entry(state, name)
     own = _entry_override(project, loop_id, name)
-    if own:
-        return own, "the loop's own copy (edited before)"
+    found, source = _latest_files(project, state, entry)
+    if not own:
+        return found, source
+    source = f"; the rest from {source}" if set(found) - set(own) else ""
+    return (
+        {**found, **own},
+        f"the loop's own copy (edited before) of {', '.join(sorted(own))}{source}",
+    )
+
+
+def _latest_files(project, state: dict, entry: dict) -> tuple[dict[str, str], str]:
+    """``entry_files`` but for the loop's own copy."""
+    from .project import _generate
+
+    name = entry["name"]
     for one in reversed(state.get("history") or []):
         for folder in reversed((one.get("runs") or {}).get(name) or []):
             inputs = project.queue.completed_dir / folder / "inputs"
@@ -1326,23 +1504,32 @@ def entry_lease(project, loop: dict) -> dict | None:
     return read_lease(folder) if folder.is_dir() else None
 
 
-def remake_queued(project, loop_id: str, name: str) -> str:
+def remake_queued(project, loop_id: str, name: str, workspace=None) -> str:
     """The loop's queued study of ``name``, made before its files were
     edited for the next rounds, made again with them, in the same place
     in the queue. Returns its id ("" when none was queued)."""
+    shared = workspace is not None and not workspace.single
     with st.order_guard():
+        order = workspace.ids() if shared else []
         state = load(project, loop_id)
-        current = state.get("current") or ""
+        queued = _queued(project, state)
         entries = state["spec"]["entries"]
-        if (
-            not current
-            or entries[state.get("index", 0)]["name"] != name
-            or current not in project.queue.ids()
-        ):
+        if not queued or entries[state.get("index", 0)]["name"] != name:
             return ""
-        state["requeue_at"] = project.queue.ids().index(current)
-        project.queue.remove(current)
+        state["requeue_at"] = project.queue.ids().index(queued)
+        project.queue.remove(queued)
         state["current"] = ""
+        if project.runs_of(study_id(state, name)):
+            # One was cut off, and this is its copy: under its own id the
+            # loop would take that one as it was, without the edit.
+            state["restarts"] = int(state.get("restarts", 0)) + 1
         save(project, state)
-    advance(project)
-    return current
+        advance(project)
+        made = _queued(project, load(project, loop_id))
+        if shared and made:
+            of = workspace.name_of(project)
+            key = workspace.key(of, made)
+            now = [k for k in workspace.ids() if k != key]
+            now.insert(order.index(workspace.key(of, queued)), key)
+            workspace.save_order(now)
+    return made or queued

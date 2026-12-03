@@ -69,8 +69,9 @@ def test_set_values_refuses_unknown_names_and_other_dimensions(project):
         project.set_values("", {"C": 1})
     with pytest.raises(QueueError, match="not of the dimension"):
         project.set_values("", {"A_value": "7GHz"})
-    project.set_values("", {"A_value": "0.12mm"})  # another unit, same dimension
-    assert store(project)["A_value"] == "0.12mm"
+    # Another unit of the same dimension is written in the store's own.
+    project.set_values("", {"A_value": "0.12mm"})
+    assert store(project)["A_value"] == "120um"
 
 
 def test_campaign_set_from_the_command_line(project, capsys):
@@ -436,6 +437,8 @@ def test_export_refuses_a_run_that_has_not_finished(project):
     (done / "result.json").write_text(json.dumps(record), "utf-8")
 
     class One:
+        single = True
+
         def locate(self, _):
             return project, done.name
 

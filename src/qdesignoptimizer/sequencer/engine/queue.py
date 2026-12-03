@@ -39,7 +39,6 @@ from .job import (
     FAILED,
     JOB_FILE,
     Job,
-    JobError,
     completed_name,
     dump_yaml,
     is_completed_name,
@@ -82,6 +81,16 @@ def _rename(source: Path, dest: Path, tries: int = 50) -> None:
             if attempt == tries - 1:
                 raise
             time.sleep(0.1)
+
+
+def check_id(job_id: str) -> None:
+    """Refuse an id that is not one folder's name.
+
+    Raises:
+        QueueError: For an empty one, ``.``, ``..`` or a path.
+    """
+    if str(job_id).strip() in ("", ".", "..") or re.search(r"[/\\]", str(job_id)):
+        raise QueueError(f"{str(job_id)!r} is not a study's id")
 
 
 def slug(text: str) -> str:
@@ -139,7 +148,13 @@ class FolderQueue:
         return order + [f for f in folders if f not in order]
 
     def folder(self, job_id: str) -> Path:
-        """The queued folder of an id."""
+        """The queued folder of an id.
+
+        Raises:
+            QueueError: For one that names no folder in it: an empty id
+                would be the whole queue.
+        """
+        check_id(job_id)
         return self.queue_dir / job_id
 
     def claimed_ids(self) -> set[str]:
@@ -259,17 +274,18 @@ class FolderQueue:
         ``s<NNN>-<sequence>-<study>``, else ``x-<hex>-<study>``. The
         same study twice in one study sequence gets ``_2``."""
         taken = self.taken()
+        # Never ending like a requeued copy's (``_r2``): a study of
+        # resonator 2 would be read as a copy of another.
+        name = re.sub(r"_(r\d+)$", r"-\1", slug(task))
         if sequence:
             tag = sequence_tag(sequence_name)
-            base = (
-                f"{sequence}-{tag}-{slug(task)}" if tag else f"{sequence}-{slug(task)}"
-            )
+            base = f"{sequence}-{tag}-{name}" if tag else f"{sequence}-{name}"
             job_id, n = base, 2
             while job_id in taken:
                 job_id, n = f"{base}_{n}", n + 1
             return job_id
         while True:
-            job_id = f"x-{secrets.token_hex(2)}-{slug(task)}"
+            job_id = f"x-{secrets.token_hex(2)}-{name}"
             if job_id not in taken:
                 return job_id
 
@@ -337,6 +353,10 @@ class FolderQueue:
                 raise QueueError(
                     f"{job_id} was just taken by the runner; nothing was removed"
                 ) from exc
+            except OSError as exc:  # a file held open for the whole retry
+                raise QueueError(
+                    f"{job_id} could not be removed ({type(exc).__name__}: {exc})"
+                ) from exc
             self.write_order([i for i in self.ids() if i != job_id])
         return dest
 
@@ -348,10 +368,8 @@ class FolderQueue:
         if "/" in name or "\\" in name or name.startswith("."):
             raise QueueError(f"{name!r} is not a file name")
         path = folder / name
-        tmp = folder / f".{name}.tmp"
         try:
-            tmp.write_text(text, encoding="utf-8")
-            tmp.replace(path)
+            st.write_text(path, text, 3.0, new_folder=False)
         except FileNotFoundError as exc:
             # Claimed, put on hold or queued meanwhile: the folder moved.
             raise QueueError(f"{job_id} moved meanwhile; nothing saved") from exc
@@ -405,6 +423,7 @@ class FolderQueue:
 
     def release(self, claimed: Path, job_id: str) -> None:
         """Return a claimed study to the queue, where it was."""
+        self.clear_stray(job_id)
         _rename(Path(claimed), self.folder(job_id))
 
     def cut_off(self) -> list[Path]:
@@ -424,6 +443,21 @@ class FolderQueue:
                 found.append(path)
         return found
 
+    def clear_stray(self, job_id: str) -> None:
+        """Move a folder that has the study's name but no ``job.yaml``
+        (something wrote a file there after the study had moved) to
+        ``<out>/removed/``: the study could not come back to its place."""
+        folder = self.folder(job_id)
+        if not folder.is_dir() or job_file(folder).exists():
+            return
+        self.removed_dir.mkdir(parents=True, exist_ok=True)
+        stamp, n = st.stamp(), 1
+        dest = self.removed_dir / f"{stamp}_{job_id}"
+        while dest.exists():
+            n += 1
+            dest = self.removed_dir / f"{stamp}-{n}_{job_id}"
+        _rename(folder, dest)
+
     def recover_claimed(self) -> list[str]:
         """Release every claimed study (call only while holding the
         runner lock: then no claim belongs to a live runner)."""
@@ -433,7 +467,7 @@ class FolderQueue:
         for path in sorted(self.queue_dir.iterdir()):
             if path.is_dir() and path.name.startswith(CLAIMED):
                 job_id = path.name[len(CLAIMED) :]
-                if not self.folder(job_id).exists():
+                if not job_file(self.folder(job_id)).exists():
                     self.release(path, job_id)
                     recovered.append(job_id)
         return recovered
@@ -523,7 +557,7 @@ class FolderQueue:
             raise QueueError(f"{completed.name} has no inputs/ to requeue")
         try:
             old = load_job_from(inputs, words)
-        except (JobError, OSError, yaml.YAMLError) as exc:
+        except (ValueError, OSError, yaml.YAMLError) as exc:
             raise QueueError(
                 f"{completed.name}/inputs cannot be requeued: {exc}"
             ) from exc

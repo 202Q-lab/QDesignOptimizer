@@ -95,6 +95,23 @@ def test_design_variable_is_clipped_to_constraint(current_value, expected_x):
     assert float(constrained.split()[0]) == pytest.approx(expected_x)
 
 
+@pytest.mark.parametrize("start", ["1.1 um", "3.3 um", "4.7 um"])
+def test_a_design_variable_that_ends_at_its_bound_is_said(start, monkeypatch):
+    said = []
+    monkeypatch.setattr(
+        "qdesignoptimizer.anmod_optimizer.log.warning", lambda text: said.append(text)
+    )
+    for high, count in (("7.3um", 1), ("5000um", 0)):
+        said.clear()
+        _optimize(
+            [_linear_target("a", "x", {"larger_than": "0.1um", "smaller_than": high})],
+            {"a_to_a_nonlin": 2.0},
+            {"a_to_a_nonlin": 40.0},
+            {"x": start},
+        )
+        assert len(said) == count and all("at the bounds" in x for x in said)
+
+
 def test_constraint_units_must_match_design_variable():
     optimizer = ANModOptimizer([], {})
     with pytest.raises(AssertionError, match="Units"):

@@ -67,12 +67,14 @@ Exit codes: 0 ok, 2 something is not valid, 1 refused or failed
 from __future__ import annotations
 
 import argparse
+import codecs
 import json
 import os
 import sys
 import time
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -349,7 +351,7 @@ def main(argv: list[str] | None = None) -> int:
         help="another analysis (a YAML file) for this time",
     )
     p_re = sub.add_parser("requeue", help="queue a completed study again")
-    p_re.add_argument("folder")
+    p_re.add_argument("folder", help="its completed folder, or its id (its latest run)")
     p_add.add_argument(
         "--hold", action="store_true", help="make it on hold, not in the queue"
     )
@@ -451,14 +453,17 @@ def _command(args, workspace: Workspace) -> int:
                     added_by=args.by,
                     why=args.why,
                     workspace=workspace,
-                    needs=args.needs,
+                    needs=_needs(args.needs, project, workspace),
                 )
                 print(f"started loop {loop_id}: {spec.label}")
                 return 0
             ids = workspace.added(
                 project,
                 project.add_sequence(
-                    spec, added_by=args.by, why=args.why, needs=args.needs
+                    spec,
+                    added_by=args.by,
+                    why=args.why,
+                    needs=_needs(args.needs, project, workspace),
                 ),
             )
             print(f"queued {len(ids)} {words.task}(s): {', '.join(ids)}")
@@ -564,17 +569,48 @@ def _command(args, workspace: Workspace) -> int:
             project.unpark(job_id, holder="")
             print(f"queued {workspace.added(project, [job_id])[0]}")
             return 0
-        project, folder = workspace.locate(args.folder)
-        path = project.queue.completed_dir / folder
+        project, path = _completed(workspace, args.folder)
         new_id = project.queue.requeue(path, words)
         print(f"queued {workspace.added(project, [new_id])[0]}")
         return 0
     except (QueueError, RunRefused) as exc:
         print(str(exc), file=sys.stderr)
         return 1
-    except (SequenceError, json.JSONDecodeError) as exc:
+    except (SequenceError, json.JSONDecodeError, _BadFile) as exc:
         print(str(exc), file=sys.stderr)
         return 2
+
+
+class _BadFile(Exception):
+    """A file given on the command line that does not read."""
+
+
+def _read(path: str) -> str:
+    """A file given on the command line, as text: UTF-8, or as PowerShell
+    writes it (with a byte order mark; ``>``: UTF-16).
+
+    Raises:
+        _BadFile: When it cannot be read.
+    """
+    try:
+        raw = Path(path).read_bytes()
+        wide = raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
+        text = raw.decode("utf-16" if wide else "utf-8-sig")
+        return text.replace("\r\n", "\n")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise _BadFile(f"{path} cannot be read: {exc}") from exc
+
+
+def _read_yaml(path: str) -> Any:
+    """A YAML file given on the command line.
+
+    Raises:
+        _BadFile: When it cannot be read, or is not YAML.
+    """
+    try:
+        return yaml.safe_load(_read(path))
+    except yaml.YAMLError as exc:
+        raise _BadFile(f"{path} is not YAML: {exc}") from exc
 
 
 def _add(args, workspace: Workspace) -> int:
@@ -583,8 +619,12 @@ def _add(args, workspace: Workspace) -> int:
     project, task = workspace.locate_task(args.task)
     texts: list[str | None] = []
     for path in args.values or []:
-        given = Path(path).read_text(encoding="utf-8")
-        if not isinstance(json.loads(given), dict):
+        given = _read(path)
+        try:
+            data = json.loads(given)
+        except json.JSONDecodeError as exc:
+            raise _BadFile(f"{path} is not JSON: {exc}") from exc
+        if not isinstance(data, dict):
             raise QueueError(f"{path}: not a JSON mapping of design values")
         texts.append(given)
     settings = _json_arg(args.settings)
@@ -597,7 +637,7 @@ def _add(args, workspace: Workspace) -> int:
                 settings,
                 campaign=args.campaign,
                 hold=args.hold,
-                needs=args.needs,
+                needs=_needs(args.needs, project, workspace),
                 added_by=args.by,
                 why=args.why,
                 values=text,
@@ -642,7 +682,19 @@ def _prune(args, workspace: Workspace) -> int:
 def _completed(workspace: Workspace, study: str) -> tuple:
     """The project and the folder of a completed study, given by its
     folder's name or its id (its latest run)."""
-    project, name = workspace.locate(study)
+    if "/" in study or workspace.single:
+        project, name = workspace.locate(study)
+    else:
+        holders = [
+            p
+            for p in workspace.projects.values()
+            if (p.queue.completed_dir / study).is_dir() or p.runs_of(study)
+        ]
+        if len(holders) > 1:
+            raise QueueError(f"{study!r}: name the project as <project>/{study}")
+        if not holders:
+            raise QueueError(f"{study}: no such completed study")
+        project, name = holders[0], study
     path = project.queue.completed_dir / name
     if not path.is_dir():
         runs = project.runs_of(name)
@@ -694,10 +746,13 @@ def _export(args, workspace: Workspace) -> int:
     for row in rows:
         columns += [k for k in row if k not in columns]
     target = Path(args.to) if args.to else path / f"{path.name}.csv"
-    with open(target, "w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=columns)
-        writer.writeheader()
-        writer.writerows(rows)
+    try:
+        with open(target, "w", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(handle, fieldnames=columns)
+            writer.writeheader()
+            writer.writerows(rows)
+    except OSError as exc:
+        raise _BadFile(f"{target} cannot be written: {exc}") from exc
     print(f"wrote {len(rows)} rows to {target}")
     return 0
 
@@ -706,7 +761,7 @@ def _analysis_file(path: str | None) -> dict | None:
     """An analysis from its YAML file (``function:``, ``args:``)."""
     if not path:
         return None
-    data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    data = _read_yaml(path)
     if not isinstance(data, dict):
         raise QueueError(f"{path}: not a mapping of function and args")
     return data.get("analysis", data)
@@ -852,8 +907,11 @@ def _report(args, workspace: Workspace) -> int:
                 print(f"--fab {item!r}: give NAME=VALUE", file=sys.stderr)
                 return 2
             fabrication[name.strip()] = value.strip()
-        rp.save_fabrication(first, fabrication)
-        fabrication = rp.load_fabrication(first)
+        try:
+            rp.save_fabrication(first, fabrication)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
     runs = rp.completed_runs(workspace)
     try:
         if args.studies:
@@ -869,7 +927,9 @@ def _report(args, workspace: Workspace) -> int:
         print("no completed studies to report on", file=sys.stderr)
         return 1
     chosen = rp.collect(workspace, keys)
-    made = rp.table(chosen, fabrication)
+    made = rp.table(
+        chosen, {n: rp.load_fabrication(p) for n, p in workspace.projects.items()}
+    )
     folder = rp.write(first, chosen, made)
     if args.show == "brief":
         shown = rp.brief(chosen, made)
@@ -898,6 +958,37 @@ def _print_utf8(text: str) -> None:
         stream.flush()
 
 
+def _needs(needs: list[str] | None, project, workspace: Workspace) -> list[str]:
+    """``--needs`` as a study of ``project`` takes them: ids as ``add``
+    and ``list`` print them have the project's name before them when
+    several are open.
+
+    Raises:
+        QueueError: For another project's study: none waits for those.
+    """
+    out = []
+    for need in needs or []:
+        name, _, local = need.rpartition("/")
+        if name and name != workspace.name_of(project):
+            raise QueueError(
+                f"--needs {need}: a study waits only for studies of its own "
+                f"project ({workspace.name_of(project)})"
+            )
+        out.append(local)
+    return out
+
+
+def _stdin() -> str:
+    """Standard input, read as UTF-8 whatever the console's encoding."""
+    raw = getattr(sys.stdin, "buffer", None)
+    if raw is None:
+        return sys.stdin.read()
+    try:
+        return raw.read().decode("utf-8-sig").replace("\r\n", "\n")
+    except UnicodeDecodeError as exc:
+        raise QueueError("standard input is not UTF-8 text; nothing written") from exc
+
+
 def _write(args, workspace: Workspace) -> int:
     """Replace one file of a queued or held study under a lease, then
     say whether the study can still run."""
@@ -912,11 +1003,7 @@ def _write(args, workspace: Workspace) -> int:
     folder = queue.folder(job_id)
     if not folder.is_dir():
         raise QueueError(f"{args.id} is not queued or on hold")
-    text = (
-        Path(args.source).read_text(encoding="utf-8")
-        if args.source
-        else sys.stdin.read()
-    )
+    text = _read(args.source) if args.source else _stdin()
     # This command's own: two agents with the same name keep each other
     # out too.
     holder = f"{args.by}#{os.getpid()}"
@@ -1013,7 +1100,9 @@ def _loop(args, workspace: Workspace) -> int:
             if not args.source:
                 print("edit takes --from <changes.yaml>", file=sys.stderr)
                 return 2
-            changes = yaml.safe_load(Path(args.source).read_text("utf-8")) or {}
+            changes = _read_yaml(args.source) or {}
+            if not isinstance(changes, dict):
+                raise _BadFile(f"{args.source}: not a mapping of what to change")
             print(lp.edit(project, loop_id, changes))
             return 0
         print(lp.act(project, loop_id, args.action, workspace))
@@ -1200,11 +1289,14 @@ def _locate_held(workspace: Workspace, key: str):
 def _json_arg(text: str):
     """JSON given inline, or ``@FILE`` to read it from a file."""
     if text.startswith("@"):
-        text = Path(text[1:]).read_text(encoding="utf-8")
+        text = _read(text[1:])
     try:
-        return json.loads(text)
+        data = json.loads(text)
     except json.JSONDecodeError as exc:
         raise QueueError(
             f"--settings is not JSON ({exc}); in PowerShell write it to a file "
             "and pass --settings @file.json"
         ) from exc
+    if not isinstance(data, dict):
+        raise QueueError(f"--settings is a mapping of settings, not {data!r}")
+    return data

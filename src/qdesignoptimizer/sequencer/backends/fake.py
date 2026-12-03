@@ -373,8 +373,9 @@ class FakeBackend(SwitchableStore):
     def parameter_specs(self) -> dict[str, dict]:
         return {k: dict(v) for k, v in self.specs.items()}
 
-    def parameter_units(self) -> dict[str, str | None]:
+    def parameter_units(self, names=()) -> dict[str, str | None]:
         """Each parameter target's unit, for a loop's ``set:``."""
+        del names
         return {k: (v or {}).get("unit") for k, v in self.specs.items()}
 
     def declared_outputs(

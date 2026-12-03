@@ -103,6 +103,34 @@ def test_an_analysis_is_composed_from_its_fields(bridge):
     assert study_fields.compose(None, names, ["x"] * 4, choices, text) == ("", "")
 
 
+def test_a_field_that_does_not_read_is_not_saved(bridge):
+    (job_id,) = _queued(bridge)
+    written = study_fields.flow({**FIT, "args": {"var": "A_value", "near": 7.0e9}})
+    bridge.save_job(job_id, {"analysis": written})
+    choices = bridge.details("queue", job_id)["analysis_choices"]
+    fields = FIT["function"], ["var", "near"]
+    text, wrong = study_fields.compose(*fields, ["A_value", "[7e9"], choices, written)
+    assert "near: '[7e9' cannot be read" in wrong
+    with pytest.raises(GuiError, match="not saved: analysis: near: .* cannot be read"):
+        bridge.save_job(job_id, {"analysis": text})
+    assert bridge.project.job(job_id).analysis["args"]["near"] == 7.0e9
+    # Drawn again, it shows what was typed and what is wrong with it.
+    form = str(study_fields.analysis_form("ajf", 0, text, choices))
+    assert "value='[7e9'" in form and "cannot be read" in form
+    # Typed as it was, the text is as it was.
+    again = study_fields.compose(*fields, ["A_value", "7000000000.0"], choices, text)
+    assert again == (written, "")
+
+
+def test_another_field_leaves_a_text_a_text():
+    args = {"a": "yes", "b": "1:30", "c": "x: y", "d": "#1", "n": 1}
+    before = study_fields.flow({"function": "m:f", "args": args})
+    shown = ["yes", "1:30", "x: y", "#1", "2"]
+    text, wrong = study_fields.compose("m:f", list(args), shown, {}, before)
+    assert wrong == ""
+    assert study_fields.read(text)["args"] == {**args, "n": 2}
+
+
 def test_an_analysis_the_fields_cannot_show_is_shown_as_text():
     assert study_fields.read("function: m:f, more: 1") is None
     form = str(study_fields.analysis_form("ajf", 0, "function: m:f, more: 1", {}))
@@ -172,6 +200,24 @@ def test_a_study_waits_for_what_is_picked(bridge):
     assert _unsaved({}, [["a"]], ids, orig) == ["the study settings"]
 
 
+def test_a_study_is_not_offered_a_loop_that_waits_for_it(bridge):
+    (first,) = _queued(bridge, "B.measure")
+    bridge.project.sequence_dir.mkdir(exist_ok=True)
+    (bridge.project.sequence_dir / "tune_g.yaml").write_text(
+        yaml.safe_dump({"version": 1, "name": "Tune g", "repeat": _repeat()}), "utf-8"
+    )
+    bridge.add("sequence", "tune_g", needs=[first])
+    bridge.add("task", "A.calibrate", needs=["L01"])
+    of_loop, last = (i for i in bridge.project.queue.ids() if i != first)
+
+    def offered(one):
+        return {o["value"] for o in bridge.details("queue", one)["waitable"]}
+
+    assert offered(first) == set()
+    assert offered(of_loop) == {first}  # not last, which waits for the loop
+    assert offered(last) == {first, "L01", of_loop}
+
+
 def test_a_sequence_and_a_loop_wait_for_what_is_picked(bridge):
     (first,) = _queued(bridge, "B.measure")
     bridge.add("sequence", "full_A", needs=[first])
@@ -201,12 +247,27 @@ def test_the_add_bar_offers_only_its_projects_studies():
     }
     assert layout.add_needs_options(snap, None) == []
     assert layout.add_needs_options(snap, "task:a/T") == [
-        {"label": "x-1 (queued)", "value": "x-1"},
-        {"label": "x-3 (on hold)", "value": "x-3"},
+        {"label": "x-1 (queued)", "value": "a/x-1"},
+        {"label": "x-3 (on hold)", "value": "a/x-3"},
     ]
+    # A pick that started, ran or was removed meanwhile is still waited for.
+    ran = {"id": "x-1", "name": "a/x-1_2026-12-03T10-00-00"}
+    picked = ["a/x-1", "a/x-9", "b/x-2"]
+    for rows, where in (("running", "running"), ("completed", "has run")):
+        now = {"multi": True, rows: [ran]}
+        said = layout.add_needs_options(now, "task:a/T", picked)
+        assert said == [
+            {"label": f"x-1 ({where})", "value": "a/x-1"},
+            {"label": "x-9 (not in the queue)", "value": "a/x-9"},
+        ]
 
 
 # -- a sequence's studies -------------------------------------------------------
+
+
+def test_a_parameter_targets_name_that_is_no_text_is_still_said():
+    said = study_fields.own_summary({"parameter_targets": {1: 2}})
+    assert said == "parameter targets: 1"
 
 
 def test_what_a_study_of_a_sequence_has_of_its_own():
@@ -361,6 +422,17 @@ def test_a_projects_design_variable_is_set_with_why(bridge):
     assert "from the last chip" in str(layout.values_view(data))
     with pytest.raises(GuiError, match="say why"):
         bridge.set_value("", "A_value", "8200um", " ")
+    for bad in ("8200,0um", "8OOO um", "abc"):
+        with pytest.raises(GuiError, match="A_value .now 8100um.: cannot read"):
+            bridge.set_value("", "A_value", bad, "a slip")
+    assert bridge.values_view()["values"]["A_value"] == "8100um"
+
+
+def test_the_design_variables_page_says_whose_they_are(bridge):
+    data = {**bridge.values_view(), "project": "chip_b", "multi": True}
+    assert "Design variables of chip_b" in str(layout.values_view(data))
+    title = layout.details_title({"kind": "values", "key": "chip_b"})
+    assert "design variables of chip_b" in str(title)
 
 
 # -- many completed studies -----------------------------------------------------

@@ -9,6 +9,7 @@ text returned always reads back as ``data``.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import yaml
@@ -33,7 +34,7 @@ def rewrite(text: str, data: Any) -> str:
     text = text.replace("\r\n", "\n")
     out = text
     if not same(yaml.safe_load(text), data):
-        out = _patched(text, data)
+        out = _patched(_moved(text, data), data)
         try:
             kept = same(yaml.safe_load(out), data)
         except yaml.YAMLError:
@@ -50,6 +51,112 @@ def _header(text: str) -> str:
             break
         lines.append(line[1:].removeprefix(" "))
     return "\n".join(lines)
+
+
+def _moved(text: str, data: Any) -> str:
+    """``text`` with the items of its lists in the order ``data`` has
+    them, those it has not left out, each with its comments: their values
+    are changed and new ones put in after that."""
+    root = yaml.compose(text, yaml.SafeLoader)
+    if root is None:
+        return text
+    blocks: list[tuple[int, int, list[str]]] = []
+
+    def lines_of(node) -> list[int]:
+        """Where each item's lines start, its comments with it; then the end."""
+        first = text.rfind("\n", 0, node.start_mark.index) + 1
+        column = node.start_mark.column
+        ends = [_below(text, _Patch(text, []).end(item), column) for item in node.value]
+        return [_above(text, first), *ends]
+
+    def look(node, old: Any, new: Any) -> None:
+        if isinstance(old, dict) and isinstance(new, dict):
+            if isinstance(node, yaml.MappingNode) and _plain(node, old):
+                for (name, value), (_, child) in zip(old.items(), node.value):
+                    if name in new:
+                        look(child, value, new[name])
+            return
+        if not (isinstance(old, list) and isinstance(new, list)) or node.flow_style:
+            return
+        kept = [j for j in _matched(old, new) if j is not None]
+        line = text.rfind("\n", 0, node.start_mark.index) + 1
+        if not kept or kept == list(range(len(old))):
+            return
+        if text[line : node.start_mark.index].strip():  # "- - a"
+            return
+        at = lines_of(node)
+        pieces = [text[a:b] for a, b in zip(at, at[1:])]
+        if not all(p.endswith("\n") for p in pieces):  # the file's last line
+            pieces = [p.rstrip("\n") + "\n" for p in pieces]
+        blocks.append((at[0], at[-1], [pieces[j] for j in kept]))
+
+    look(root, yaml.safe_load(text), data)
+    for start, end, pieces in sorted(blocks, reverse=True):
+        text = text[:start] + "".join(pieces) + text[end:]
+    return text
+
+
+def _above(text: str, line: int) -> int:
+    """Where the comments right above a line start; the line itself for
+    none, and for the file's own header."""
+    above = text[:line].splitlines(keepends=True)
+    comments = 0
+    while comments < len(above) and above[-1 - comments].strip()[:1] == "#":
+        comments += 1
+    if comments == len(above):
+        return line
+    return line - sum(map(len, above[len(above) - comments :]))
+
+
+def _below(text: str, end: int, column: int) -> int:
+    """Where the next line starts after a value that ends at ``end``, past
+    the comments further in than ``column``: they are about it."""
+    at = text.find("\n", end)
+    at = len(text) if at < 0 else at + 1
+    while under := re.compile(r" *#.*\n?").match(text, at):
+        if len(under[0]) - len(under[0].lstrip()) <= column:
+            break  # about the next one
+        at = under.end()
+    return at
+
+
+def _plain(node, old: dict) -> bool:
+    """Whether a mapping's keys stand in the text as they read: none
+    twice, none merged in (``<<``)."""
+    merge = "tag:yaml.org,2002:merge"
+    return len(node.value) == len(old) and all(k.tag != merge for k, _ in node.value)
+
+
+def _matched(old: list, new: list) -> list[int | None]:
+    """For each item of ``new``, which of ``old`` it is: the same one, else
+    the one known by the same (``_called``); when only items that kept
+    their place are left, those. None for a new one."""
+    at: list[int | None] = [None] * len(new)
+    left = list(range(len(old)))
+
+    def take(alike) -> None:
+        for n, item in enumerate(new):
+            if at[n] is None:
+                j = next((j for j in left if alike(old[j], item)), None)
+                if j is not None:
+                    at[n] = j
+                    left.remove(j)
+
+    take(same)
+    take(lambda a, b: _called(a) == _called(b))
+    if left and left == [n for n, j in enumerate(at) if j is None]:
+        for n in left:
+            at[n] = n
+    return at
+
+
+def _called(item: Any) -> str:
+    """What a list's item is known by: its name, else what it starts with
+    (``study: R1.frequency``)."""
+    if isinstance(item, dict) and item:
+        first = next(iter(item.items()))
+        return repr(("name", item["name"]) if item.get("name") else first)
+    return repr(item)
 
 
 def _patched(text: str, data: Any) -> str:
@@ -77,7 +184,7 @@ class _Patch:
         if (
             isinstance(node, yaml.MappingNode)
             and isinstance(new, dict)
-            and len(node.value) == len(old)  # no key twice, no merge
+            and _plain(node, old)
             and set(old) & set(new)
         ):
             self._mapping(node, old, new)
@@ -92,7 +199,7 @@ class _Patch:
         else:
             start = node.start_mark.index
             space = " " if self.text[start - 1 : start] == ":" else ""
-            self.changes.append((start, self._end(node), space + _flow(new)))
+            self.changes.append((start, self.end(node), space + _flow(new)))
 
     def _mapping(self, node, old: dict, new: dict) -> None:
         if node.flow_style and old.keys() != new.keys():
@@ -105,59 +212,50 @@ class _Patch:
             if name in new:
                 self.value(value, old[name], new[name])
             else:
-                self._drop(key.start_mark.index, self._end(value))
+                self._drop(key.start_mark.index, self.end(value))
         column = node.start_mark.column
         before = None
         for name in new:
             if name in pairs:
-                before = self._end(pairs[name][1])
+                before = self.end(pairs[name][1])
                 continue
             lines = _block({name: new[name]}, column)
-            self._insert(before, node.start_mark.index, lines)
+            self._insert(before, node.start_mark.index, lines, column)
 
     def _items(self, node, old: list, new: list) -> None:
-        """Items keep their place in the text: the same one, or the one of
-        the same ``name``; with as many as before, the one at its place."""
-        at: list[int | None] = []
-        if len(old) == len(new):
-            at = list(range(len(new)))
-        else:
-            following = 0
-            for item in new:
-                found = next(
-                    (j for j in range(following, len(old)) if _is(old[j], item)), None
-                )
-                at.append(found)
-                following = following if found is None else found + 1
+        """Items keep their place in the text (``_moved`` put them there)."""
+        at = _matched(old, new)
+        if (kept := [j for j in at if j is not None]) != sorted(kept):
+            at = [n if n < len(old) else None for n in range(len(new))]
         # An item starts after its "- "; the list at the first dash.
         column, first = node.start_mark.column, node.start_mark.index
         for j, item in enumerate(node.value):
             if j not in at:
                 dash = self.text.rindex("-", 0, item.start_mark.index)
-                self._drop(dash, self._end(item))
+                self._drop(dash, self.end(item))
         before = None
         for item, j in zip(new, at):
             if j is None:
-                self._insert(before, first, _block([item], column))
+                self._insert(before, first, _block([item], column), column)
             else:
                 self.value(node.value[j], old[j], item)
-                before = self._end(node.value[j])
+                before = self.end(node.value[j])
 
-    def _insert(self, after: int | None, first: int, lines: str) -> None:
-        """Whole lines after what ends at ``after`` (and its comment), or
-        before what starts at ``first``."""
+    def _insert(self, after: int | None, first: int, lines: str, column: int) -> None:
+        """Whole lines at ``column`` after what ends at ``after``, or before
+        what starts at ``first``; neither between it and its comments."""
         if after is None:
             start = self.text.rfind("\n", 0, first) + 1
             if self.text[start:first].strip():  # "- name: x": no line of its own
                 self.changes.append((first, first, lines.lstrip()))
                 return
+            start = _above(self.text, start)
             self.changes.append((start, start, lines))
             return
-        end = self.text.find("\n", after)
-        if end < 0:
-            self.changes.append((len(self.text), len(self.text), "\n" + lines))
-        else:
-            self.changes.append((end + 1, end + 1, lines))
+        end = _below(self.text, after, column)
+        if self.text[end - 1] != "\n":  # the file's last line
+            lines = "\n" + lines
+        self.changes.append((end, end, lines))
 
     def _drop(self, start: int, end: int) -> None:
         """The lines of an entry; only what follows its dash or key when
@@ -172,21 +270,15 @@ class _Patch:
             line = start
         self.changes.append((line, stop, ""))
 
-    def _end(self, node) -> int:
+    def end(self, node) -> int:
         """Where a value's own text ends: a block's, with its last one."""
         if isinstance(node, yaml.CollectionNode) and not node.flow_style and node.value:
             last = node.value[-1]
-            return self._end(last[1] if isinstance(last, tuple) else last)
+            return self.end(last[1] if isinstance(last, tuple) else last)
         end = node.end_mark.index
         while end > node.start_mark.index and self.text[end - 1] == "\n":
             end -= 1  # a folded text ends with its line
         return end
-
-
-def _is(old: Any, new: Any) -> bool:
-    if isinstance(old, dict) and isinstance(new, dict) and old.get("name"):
-        return old["name"] == new.get("name")
-    return same(old, new)
 
 
 def _flow(value: Any) -> str:

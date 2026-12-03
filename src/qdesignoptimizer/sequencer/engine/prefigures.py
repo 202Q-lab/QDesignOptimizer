@@ -81,14 +81,12 @@ def keep(
     signature taken BEFORE drawing -- an edit made while drawing then
     does not match, and the pictures are drawn again when asked."""
     try:
-        st.write_json(
-            Path(folder) / CACHE,
-            {
-                "signature": drawn_from or signature(project, folder, campaign),
-                "pictures": _plain(pictures),
-                "drawn": st.now(),
-            },
-        )
+        data = {
+            "signature": drawn_from or signature(project, folder, campaign),
+            "pictures": _plain(pictures),
+            "drawn": st.now(),
+        }
+        st.write_json(Path(folder) / CACHE, data, new_folder=False)
     except OSError:
         pass
 

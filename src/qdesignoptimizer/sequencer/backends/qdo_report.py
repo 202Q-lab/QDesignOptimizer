@@ -110,6 +110,7 @@ def table(
     found, notes = [], []
     simulated: dict[str, tuple] = {}  # mode -> (rank, frequency)
     targets: dict[str, float] = {}
+    kappas: dict[str, tuple] = {}  # parameter -> (rank, value, study)
     for run in sorted(runs, key=lambda r: r.get("started", "")):
         outputs = run["outputs"]
         modes_run = sorted(k[: -len("_freq")] for k in outputs if k.endswith("_freq"))
@@ -123,6 +124,10 @@ def table(
             }
         )
         rank = (bool(run.get("committed")), run.get("started", ""))
+        for name, value in outputs.items():
+            if name.endswith("_kappa") and isinstance(value, (int, float)):
+                if name not in kappas or rank > kappas[name][0]:
+                    kappas[name] = (rank, value, study_label(run))
         for mode in tuned_modes(run, modes_run):
             f = outputs.get(param(mode, "freq"))
             if isinstance(f, (int, float)) and (
@@ -189,6 +194,12 @@ def table(
             }
             found.append((qubit, rank[0], rank[1], element))
     elements = _latest_per_qubit(found)
+    for element in elements:
+        # A study without ports does not measure it: another may have.
+        kappa = kappas.get(param(element["readout"] or "", "kappa"))
+        if element["kappa"] is None and kappa:
+            element["kappa"] = kappa[1]
+            notes.append(f"κ of {element['readout']}: measured by {kappa[2]}.")
     rows = [_flat_row(e) for e in elements]
     if rows:
         notes.append(
@@ -211,10 +222,11 @@ def table(
                 "as given there."
             )
     by_mode = {e["mode"]: e for e in elements}
+    kinds = {**modes_in(runs), **{mode: "transmon" for mode in by_mode}}
     lanes = []
     for mode in sorted(set(targets) | set(simulated)):
         element = by_mode.get(mode) or {}
-        kind = qdo_modes.kind_of(modes, mode, "transmon" if element else "resonator")
+        kind = qdo_modes.kind_of(modes, mode, kinds.get(mode) or "resonator")
         lanes.append(
             {
                 "mode": mode,
@@ -497,7 +509,7 @@ def _parameter_targets(folder: Path) -> dict:
         data = yaml.safe_load(
             (Path(folder) / "parameter_targets.yaml").read_text("utf-8")
         )
-    except (OSError, yaml.YAMLError):
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return {}
     return data if isinstance(data, dict) else {}
 

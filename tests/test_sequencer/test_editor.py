@@ -571,7 +571,7 @@ def test_the_editor_checks_a_loop_as_it_is_typed(tmp_path):
 
 
 def test_a_loops_blocks_read_into_rows_and_back_unchanged(tmp_path):
-    from qdesignoptimizer.sequencer.app import loop_forms
+    from qdesignoptimizer.sequencer.app import forms, loop_forms
     from qdesignoptimizer.sequencer.app.queue_state import _loop_fields
 
     bridge = _loop_bridge(tmp_path)
@@ -598,4 +598,5 @@ def test_a_loops_blocks_read_into_rows_and_back_unchanged(tmp_path):
     assert loop_forms.rows("finally", "A: {value: 1, range: [0, 2]}") is None
     assert _loop_fields({})["set"] == ""
     text, problems = loop_forms.text("set", [{"var": "", "value": "=1"}])
-    assert text == "" and problems == ["row 1: name the design variable"]
+    assert problems == ["row 1: name the design variable"]
+    assert forms.unread(text) == {"wrong": problems[0]}  # no form saves it
