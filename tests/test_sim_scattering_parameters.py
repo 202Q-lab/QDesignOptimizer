@@ -222,6 +222,8 @@ class TestSimulate:
         np.testing.assert_allclose(second["pos"], [3e-3, 4.05e-3])
         np.testing.assert_allclose(second["ori"], [0, 1])
         assert second["width"] == pytest.approx(0.1e-3)
+        # Any other metal in HFSS is lossy
+        assert first["material"] == second["material"] == "pec"
 
     def test_no_fine_mesh_by_default(self, renderer):
         make_study().simulate_scattering_parameters(SimpleNamespace(variables={}))
@@ -364,6 +366,24 @@ class TestWorkflow:
         for _ in range(2):
             analysis.optimize_target({}, {})
             assert plt.get_figlabels() == [f"Scattering study for {RESONATOR}"]
+
+    @pytest.mark.parametrize("save_figures", [True, False])
+    def test_figure_of_each_iteration_is_saved(self, study, tmp_path, save_figures):
+        analysis = make_design_analysis(make_mini_study(study))
+        analysis.save_path = str(tmp_path / "result")
+        for _ in range(2):
+            analysis.optimize_target({}, {}, save_figures=save_figures)
+        assert sorted(path.name for path in tmp_path.glob("*.png")) == (
+            [f"result_scattering_plot_{RESONATOR}_{i}.png" for i in (1, 2)]
+            if save_figures
+            else []
+        )
+
+    def test_figure_is_saved_without_save_path(self, study, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        analysis = make_design_analysis(make_mini_study(study))
+        analysis.optimize_target({}, {}, save_figures=True)
+        assert len(list(tmp_path.glob(f"*_scattering_plot_{RESONATOR}_1.png"))) == 1
 
     def test_skipped_without_new_eigenmode_results(self, study):
         mini_study = make_mini_study(study)

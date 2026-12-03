@@ -10,6 +10,8 @@ All notable changes to this project will be documented in this file.
   simulation (`ScatteringParametersStudy`, set through `MiniStudy.scattering_parameters_studies`)
 - `hfss_wire_bond_size`, `hfss_wire_bond_offset` and `hfss_wire_bond_threshold` options for
   `CapacitanceMatrixStudy` and the decay studies based on it
+- `close_ansys(sweep_recovery_files=True)` also deletes the recovery files of Ansys, which otherwise
+  can block its next start
 
 ### Changed
 - **The default wire bonds are smaller, which changes the simulated geometry.** The wire bond span
@@ -21,12 +23,18 @@ All notable changes to this project will be documented in this file.
     threshold `"300um"` instead of size 5 and `"400um"`. Set `hfss_wire_bond_size=5` and
     `hfss_wire_bond_threshold="400um"` to reproduce earlier results.
 - The default `minimization_tol` is 1e-17 instead of 1e-12
+- `DesignAnalysis.overwrite_parameters` updates the file which was passed to `create_chip_base` as
+  `design_variables_file`, instead of always `design_variables.json`
+- `close_ansys` closes the Ansys sessions opened by pyaedt properly before it kills the remaining
+  Ansys processes
 
 ### Fixed
 - `DesignAnalysis` simulated the wrong setup if its eigenmode design already existed in Ansys while
   another design was active
 - Custom air bridges (`get_air_bridge_coordinates`) were drawn 1000 times too large and far outside
-  the chip in the eigenmode simulation, since their coordinates in mm were read as metres
+  the chip in the eigenmode simulation, since their coordinates in mm were read as metres. They are
+  now also perfect conductors, since the aluminum of HFSS is not superconducting and would add a
+  loss to the modes.
 
 
 ## [0.2.0] - 2026-10-07

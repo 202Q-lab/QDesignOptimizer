@@ -289,7 +289,11 @@ class ScatteringParametersStudy:
         return fit_result
 
     def plot(
-        self, title: str = "", Sij: Optional[List[str]] = None, block: bool = False
+        self,
+        title: str = "",
+        Sij: Optional[List[str]] = None,
+        block: bool = False,
+        file_name: Optional[str] = None,
     ):
         """Plot magnitude and phase of the simulated scattering parameters.
 
@@ -298,6 +302,7 @@ class ScatteringParametersStudy:
             Sij (List[str], optional): Scattering parameters to plot, e.g. ["S11", "S21"].
                 Defaults to S11 for one port and S21 for two ports.
             block (bool): If True, block execution until the figure is closed.
+            file_name (str, optional): File to save the figure to. Defaults to None (not saved).
         """
         if not Sij:
             Sij = ["S11"] if len(self.port_list) == 1 else ["S21"]
@@ -318,4 +323,6 @@ class ScatteringParametersStudy:
             axis.legend()
         fig.suptitle(title, fontsize=16)
         plt.tight_layout()
+        if file_name is not None:
+            fig.savefig(file_name)
         plt.show(block=block)

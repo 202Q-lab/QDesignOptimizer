@@ -130,7 +130,9 @@ def draw_air_bridges(modeler, design, component_names: List[str]) -> None:
     """Draw the custom air bridges of the components in the active HFSS design.
 
     Air bridges are defined by components with a method ``get_air_bridge_coordinates``, which
-    returns a (start, end) pair of points in mm for each bridge.
+    returns a (start, end) pair of points in mm for each bridge. They are perfect conductors, like
+    the metal and the wire bonds of Qiskit Metal, since the aluminum of HFSS is not superconducting
+    and would add a loss to the modes.
 
     Args:
         modeler: The modeler of the HFSS renderer (``renderer.modeler``).
@@ -153,7 +155,7 @@ def draw_air_bridges(modeler, design, component_names: List[str]) -> None:
                 height="0.005mm",
                 wire_diameter="0.005mm",
                 name="air_bridge",
-                material="aluminum",
+                material="pec",
                 solve_inside=False,
             )
 

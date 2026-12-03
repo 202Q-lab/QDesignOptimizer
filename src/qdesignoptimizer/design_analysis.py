@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import time
 from contextlib import redirect_stdout
 from copy import deepcopy
 from dataclasses import asdict
@@ -830,6 +831,8 @@ class DesignAnalysis:
         Args:
             updated_design_vars_input (dict): Manual design variable overrides
             system_optimized_params (dict): Manual system parameter overrides
+            save_figures (bool): If True, save the progress figures and, for each iteration, the
+                figures of the scattering studies as png files
 
         Note:
             Assumes modes are simulated in the same order as target frequencies for correct assignment.
@@ -958,9 +961,14 @@ class DesignAnalysis:
 
         # After plot_progress, which closes all open figures
         if simulate_eigenmodes:
+            prefix = self.save_path or time.strftime("%Y%m%d-%H%M%S")
+            iteration = len(self.optimization_results)
             for scattering_study in self.mini_study.scattering_parameters_studies:
+                mode = scattering_study.component_of_interest
+                file_name = f"{prefix}_scattering_plot_{mode}_{iteration}.png"
                 scattering_study.plot(
-                    title=f"Scattering study for {scattering_study.component_of_interest}"
+                    title=f"Scattering study for {mode}",
+                    file_name=file_name if save_figures else None,
                 )
 
     def overwrite_parameters(self):
