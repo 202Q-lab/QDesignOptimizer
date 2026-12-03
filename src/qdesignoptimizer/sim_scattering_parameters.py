@@ -24,10 +24,11 @@ equally wide resonance. A fit to a band without a resonance gives 0 or less.
 class ScatteringParametersStudy:
     """Driven-modal scattering parameter study, used to extract the kappa of a resonator.
 
-    When the study is part of a MiniStudy, the sweep is centred on the eigenmode frequency of
-    ``component_of_interest`` and starts from the eigenmode mesh. HFSS only accepts this mesh if
-    both simulations have the same geometry. The components, ports, open pins, buffer widths and
-    wire-bond options must therefore match those of the MiniStudy.
+    The study is part of a MiniStudy and is run by DesignAnalysis after the eigenmode simulation.
+    The sweep is centred on the eigenmode frequency of ``component_of_interest`` and starts from
+    the eigenmode mesh. HFSS only accepts this mesh if both simulations have the same geometry.
+    The components, ports, open pins, buffer widths and wire-bond options must therefore match
+    those of the MiniStudy.
 
     Args:
         qiskit_component_names (list): Names of Qiskit Metal components to include in the
@@ -41,17 +42,16 @@ class ScatteringParametersStudy:
         y_buffer_width_mm (float, optional): Width of simulation buffer space in y-direction
             in millimeters. Defaults to 0.5mm.
         render_qiskit_metal (Callable, optional): Function for rendering the design before
-            simulation, of the form ``render_qiskit_metal(design, **kwargs)``. Only used when
-            the study is run on its own. Within a DesignAnalysis it is replaced by the function
-            from DesignAnalysisState.
+            simulation, of the form ``render_qiskit_metal(design, **kwargs)``. DesignAnalysis
+            replaces it by the function from DesignAnalysisState.
         render_qiskit_metal_kwargs (dict, optional): Keyword arguments for the render_qiskit_metal
             function. Defaults to an empty dict.
         counts (int, optional): Number of frequency points in the sweep. Defaults to 25000.
             Lowering it is the main lever on scratch-disk usage: every adaptive pass stores
             field solutions for the swept points, and a 20-pass fine-meshed run at 25000
             points grew C:\\Temp to 35GB and filled the system disk.
-        component_of_interest (Mode, optional): Mode whose kappa is extracted. Required when the
-            study is part of a MiniStudy, and must then be one of its modes.
+        component_of_interest (Mode): Mode whose kappa is extracted. Must be one of the modes of
+            the MiniStudy.
         bandwidth (float, optional): Total bandwidth of the sweep in GHz. Defaults to 0.1GHz.
             Keep other resonances out of the sweep, since only one resonance is fitted and it
             may be the wrong one. The sweep should still be several times wider than kappa.
@@ -141,7 +141,8 @@ class ScatteringParametersStudy:
     ):
         """Simulate scattering parameters using HFSS.
 
-        Runs the HFSS simulation for the specified design and returns the results.
+        Runs the HFSS simulation for the specified design and returns the results. Uses the
+        connection to Ansys which DesignAnalysis has opened.
 
         Args:
             design (QDesign): The Qiskit Metal design object to simulate.

@@ -14,6 +14,7 @@ import pyEPR.ansys
 import pytest
 from qiskit_metal.analyses.quantization import EPRanalysis
 from qiskit_metal.designs.design_planar import DesignPlanar
+from qiskit_metal.qlibrary.core import QComponent
 from qiskit_metal.renderers.renderer_ansys.hfss_renderer import QHFSSRenderer
 from qiskit_metal.renderers.renderer_ansys.q3d_renderer import QQ3DRenderer
 
@@ -237,6 +238,16 @@ def qiskit_metal_design():
     return design
 
 
+class AirBridge(QComponent):
+    """Component without any geometry except for an air bridge."""
+
+    def make(self):
+        pass
+
+    def get_air_bridge_coordinates(self):
+        return [([1, 2, 0], [1.05, 2, 0])]
+
+
 def make_analysis(design, design_name="eig", nbr_passes=7, **kwargs):
     targets = {
         param(mode, quantity): 1e6 for mode in MODES for quantity in (FREQ, KAPPA)
@@ -244,7 +255,7 @@ def make_analysis(design, design_name="eig", nbr_passes=7, **kwargs):
     return DesignAnalysis(
         DesignAnalysisState(design, lambda *_, **__: None, targets),
         MiniStudy(
-            qiskit_component_names=[],
+            qiskit_component_names=list(design.components),
             port_list=PORTS,
             open_pins=[],
             modes=MODES,
@@ -302,6 +313,20 @@ def test_repeated_iterations_with_scattering_studies(ansys, design):
         assert [float(s.freq.removesuffix("GHz")) for s in scattering] == ansys.freqs
         for solved in scattering:
             assert solved.mesh_link == ("eig", "Setup : LastAdaptive")
+
+
+def test_same_air_bridges_in_eigenmode_and_scattering_design(ansys, design):
+    """HFSS refuses to reuse the eigenmode mesh if the geometries differ."""
+    AirBridge(design, "bridge")
+    study = scattering_study()
+    study.qiskit_component_names = ["bridge"]
+    run_iteration(make_analysis(design, scattering_parameters_studies=[study]), ansys)
+    eigenmode_bridges, scattering_bridges = (
+        ansys.active.GetDesign(name).editor.CreateBondwire.call_args_list
+        for name in ("eig", "eig_scattering")
+    )
+    assert len(eigenmode_bridges) == 1
+    assert eigenmode_bridges == scattering_bridges
 
 
 def test_connection_is_returned_to_the_eigenmode_design(ansys, design):
