@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 709" width="1000" height="709" font-family="Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-label="Which value a study runs with, by priority">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#52606d"/></marker></defs>
+<rect width="1000" height="709" fill="#ffffff"/>
+<text x="24" y="34" font-size="21" fill="#1f2933" font-weight="700" text-anchor="start">Which value does a study run with?</text>
+<text x="24" y="56" font-size="14" fill="#52606d" font-weight="400" text-anchor="start">In each row, the one furthest right that is set wins.</text>
+<path d="M786 50L968 50" stroke="#1f2933" stroke-width="2" fill="none" marker-end="url(#a)"/>
+<text x="876" y="40" font-size="13" fill="#1f2933" font-weight="600" text-anchor="middle">higher priority</text>
+<rect x="24" y="72" width="952" height="250" rx="10" fill="#eef5fc" stroke="#2b6cb0" stroke-width="1.6"/>
+<text x="42" y="99" font-size="17" fill="#2b6cb0" font-weight="700" text-anchor="start">1  Fixed when the study is made</text>
+<text x="42" y="118" font-size="13.5" fill="#52606d" font-weight="400" text-anchor="start">The study gets its own copy. A later change to the project or the template does not reach it.</text>
+<text x="42" y="152" font-size="15" fill="#1f2933" font-weight="700" text-anchor="start">MiniStudy</text>
+<text x="42" y="170" font-size="12" fill="#52606d" font-weight="400" text-anchor="start">what is simulated, how finely</text>
+<rect x="599.0" y="132" width="166.5" height="48" rx="6" fill="#ffffff" stroke="#2b6cb0" stroke-width="1.2"/>
+<text x="682.25" y="153" font-size="13" fill="#1f2933" font-weight="400" text-anchor="middle">the template</text>
+<text x="682.25" y="170" font-size="13" fill="#52606d" font-weight="400" text-anchor="middle">with its input filled in</text>
+<rect x="791.5" y="132" width="166.5" height="48" rx="6" fill="#2b6cb0" stroke="#2b6cb0" stroke-width="1.2"/>
+<text x="874.75" y="153" font-size="13" fill="#ffffff" font-weight="600" text-anchor="middle">edited in</text>
+<text x="874.75" y="170" font-size="13" fill="#ffffff" font-weight="400" text-anchor="middle">this study</text>
+<path d="M767.5 156L788.5 156" stroke="#52606d" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
+<text x="42" y="216" font-size="15" fill="#1f2933" font-weight="700" text-anchor="start">Opt targets</text>
+<text x="42" y="234" font-size="12" fill="#52606d" font-weight="400" text-anchor="start">what is tuned, how close</text>
+<rect x="406.5" y="196" width="166.5" height="48" rx="6" fill="#ffffff" stroke="#2b6cb0" stroke-width="1.2"/>
+<text x="489.75" y="217" font-size="13" fill="#1f2933" font-weight="400" text-anchor="middle">the project&#x27;s</text>
+<text x="489.75" y="234" font-size="13" fill="#52606d" font-weight="400" text-anchor="middle">opt_targets/</text>
+<rect x="599.0" y="196" width="166.5" height="48" rx="6" fill="#ffffff" stroke="#2b6cb0" stroke-width="1.2"/>
+<text x="682.25" y="217" font-size="13" fill="#1f2933" font-weight="400" text-anchor="middle">the template&#x27;s own</text>
+<text x="682.25" y="234" font-size="13" fill="#52606d" font-weight="400" text-anchor="middle">of the same name</text>
+<path d="M575.0 220L596.0 220" stroke="#52606d" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
+<rect x="791.5" y="196" width="166.5" height="48" rx="6" fill="#2b6cb0" stroke="#2b6cb0" stroke-width="1.2"/>
+<text x="874.75" y="217" font-size="13" fill="#ffffff" font-weight="600" text-anchor="middle">edited in</text>
+<text x="874.75" y="234" font-size="13" fill="#ffffff" font-weight="400" text-anchor="middle">this study</text>
+<path d="M767.5 220L788.5 220" stroke="#52606d" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
+<text x="42" y="280" font-size="15" fill="#1f2933" font-weight="700" text-anchor="start">Study settings</text>
+<text x="42" y="298" font-size="12" fill="#52606d" font-weight="400" text-anchor="start">iterations, checks, write back</text>
+<rect x="214.0" y="260" width="166.5" height="48" rx="6" fill="#ffffff" stroke="#2b6cb0" stroke-width="1.2"/>
+<text x="297.25" y="281" font-size="13" fill="#1f2933" font-weight="400" text-anchor="middle">the project&#x27;s</text>
+<text x="297.25" y="298" font-size="13" fill="#52606d" font-weight="400" text-anchor="middle">defaults</text>
+<rect x="406.5" y="260" width="166.5" height="48" rx="6" fill="#ffffff" stroke="#2b6cb0" stroke-width="1.2"/>
+<text x="489.75" y="281" font-size="13" fill="#1f2933" font-weight="400" text-anchor="middle">the sequence&#x27;s</text>
+<text x="489.75" y="298" font-size="13" fill="#52606d" font-weight="400" text-anchor="middle">defaults:</text>
+<path d="M382.5 284L403.5 284" stroke="#52606d" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
+<rect x="599.0" y="260" width="166.5" height="48" rx="6" fill="#ffffff" stroke="#2b6cb0" stroke-width="1.2"/>
+<text x="682.25" y="281" font-size="13" fill="#1f2933" font-weight="400" text-anchor="middle">the sequence&#x27;s</text>
+<text x="682.25" y="298" font-size="13" fill="#52606d" font-weight="400" text-anchor="middle">entry</text>
+<path d="M575.0 284L596.0 284" stroke="#52606d" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
+<rect x="791.5" y="260" width="166.5" height="48" rx="6" fill="#2b6cb0" stroke="#2b6cb0" stroke-width="1.2"/>
+<text x="874.75" y="281" font-size="13" fill="#ffffff" font-weight="600" text-anchor="middle">edited in</text>
+<text x="874.75" y="298" font-size="13" fill="#ffffff" font-weight="400" text-anchor="middle">this study</text>
+<path d="M767.5 284L788.5 284" stroke="#52606d" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
+<path d="M500.0 325L500.0 355" stroke="#1f2933" stroke-width="2" fill="none" marker-end="url(#a)"/>
+<text x="514.0" y="345" font-size="13.5" fill="#52606d" font-weight="400" text-anchor="start">waits on hold or in the queue</text>
+<rect x="24" y="360" width="952" height="186" rx="10" fill="#fdf4ec" stroke="#b7571b" stroke-width="1.6"/>
+<text x="42" y="387" font-size="17" fill="#b7571b" font-weight="700" text-anchor="start">2  Read when the study starts</text>
+<text x="42" y="406" font-size="13.5" fill="#52606d" font-weight="400" text-anchor="start">A change made while it waits still counts, and so does what the studies before it wrote back.</text>
+<text x="42" y="440" font-size="15" fill="#1f2933" font-weight="700" text-anchor="start">Design variables</text>
+<text x="42" y="458" font-size="12" fill="#52606d" font-weight="400" text-anchor="start">the geometry it starts from</text>
+<rect x="406.5" y="420" width="166.5" height="48" rx="6" fill="#ffffff" stroke="#b7571b" stroke-width="1.2"/>
+<text x="489.75" y="449" font-size="13" fill="#1f2933" font-weight="400" text-anchor="middle">the project&#x27;s</text>
+<rect x="599.0" y="420" width="166.5" height="48" rx="6" fill="#ffffff" stroke="#b7571b" stroke-width="1.2"/>
+<text x="682.25" y="441" font-size="13" fill="#1f2933" font-weight="400" text-anchor="middle">its campaign&#x27;s,</text>
+<text x="682.25" y="458" font-size="13" fill="#52606d" font-weight="400" text-anchor="middle">if that has its own</text>
+<path d="M575.0 444L596.0 444" stroke="#52606d" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
+<rect x="791.5" y="420" width="166.5" height="48" rx="6" fill="#b7571b" stroke="#b7571b" stroke-width="1.2"/>
+<text x="874.75" y="441" font-size="13" fill="#ffffff" font-weight="600" text-anchor="middle">set in</text>
+<text x="874.75" y="458" font-size="13" fill="#ffffff" font-weight="400" text-anchor="middle">this study</text>
+<path d="M767.5 444L788.5 444" stroke="#52606d" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
+<text x="42" y="504" font-size="15" fill="#1f2933" font-weight="700" text-anchor="start">Parameter targets</text>
+<text x="42" y="522" font-size="12" fill="#52606d" font-weight="400" text-anchor="start">the values to reach</text>
+<rect x="599.0" y="484" width="166.5" height="48" rx="6" fill="#ffffff" stroke="#b7571b" stroke-width="1.2"/>
+<text x="682.25" y="513" font-size="13" fill="#1f2933" font-weight="400" text-anchor="middle">the project&#x27;s</text>
+<rect x="791.5" y="484" width="166.5" height="48" rx="6" fill="#b7571b" stroke="#b7571b" stroke-width="1.2"/>
+<text x="874.75" y="505" font-size="13" fill="#ffffff" font-weight="600" text-anchor="middle">set in</text>
+<text x="874.75" y="522" font-size="13" fill="#ffffff" font-weight="400" text-anchor="middle">this study</text>
+<path d="M767.5 508L788.5 508" stroke="#52606d" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
+<text x="42" y="568" font-size="13.5" fill="#52606d" font-weight="400" text-anchor="start">Then each &quot;=&quot; value of the MiniStudy is worked out from these two.</text>
+<path d="M500.0 580L500.0 606" stroke="#1f2933" stroke-width="2" fill="none" marker-end="url(#a)"/>
+<rect x="24" y="611" width="952" height="78" rx="10" fill="#eef7f0" stroke="#2f7d4f" stroke-width="1.6"/>
+<text x="42" y="638" font-size="17" fill="#2f7d4f" font-weight="700" text-anchor="start">3  Written back when it ends</text>
+<text x="42" y="659" font-size="13.5" fill="#52606d" font-weight="400" text-anchor="start">The design variables it tuned go to its campaign&#x27;s, or else the project&#x27;s, so the next study starts from them.</text>
+<text x="42" y="677" font-size="13.5" fill="#52606d" font-weight="400" text-anchor="start">With write back on, only when every target is within its tolerance; set to always, off target too.</text>
+</svg>

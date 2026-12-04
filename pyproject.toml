@@ -17,6 +17,7 @@ dependencies = [
   "gdstk>=0.9",
   "geopandas>=1.0",
   "matplotlib>=3.10.8",
+  "mistune>=3.0",
   "numpy>=1.26.4,<2",
   "pandas>=2.3.3",
   "pint>=0.21.0",
@@ -34,7 +35,12 @@ dependencies = [
   "pyyaml>=6.0.3",
   "ipython>=9.10.0",
   "ipykernel",
+  "dash>=2.16",
 ]
+
+[project.scripts]
+qdo-seq = "qdesignoptimizer.sequencer.engine.cli:main"
+qdo-seq-gui = "qdesignoptimizer.sequencer.app.server:main"
 
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]
@@ -66,9 +72,12 @@ sphinx-mdinclude = "*"
 
 [tool.pytest.ini_options]
 testpaths = ['tests/']
+markers = [
+  "ansys: solves in Ansys (minutes to hours); runs only with QDO_ANSYS=1",
+]
 
 [[tool.mypy.overrides]]
-module = ["qiskit_metal.*", "matplotlib.*", "pyEPR.*", "pyaedt.*", "scipy.*"]
+module = ["qiskit_metal.*", "matplotlib.*", "pyEPR.*", "pyaedt.*", "scipy.*", "yaml.*"]
 ignore_missing_imports = true
 
 [tool.mypy]

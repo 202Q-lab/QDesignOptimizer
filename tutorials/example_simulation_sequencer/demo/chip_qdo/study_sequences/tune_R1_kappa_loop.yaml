@@ -1,0 +1,29 @@
+# A loop: R1's linewidth measured and its coupling stepped, round after
+# round, until kappa is within tolerance of its target (0.6 MHz). The
+# tolerance is the opt target's own (1%, opt_targets/resonators.yaml),
+# which wins over PARAM_SPECS (5%). The dummy solver's kappa grows as
+# coupling ** 2.2, the step assumes coupling ** 2: from the start values
+# (500 um) it goes -16.7%, +1.8%, -0.2%: on target in round 3. No Ansys.
+#
+# Queue it with
+#   python -m qdesignoptimizer.sequencer <this project> sequence tune_R1_kappa_loop
+# or Add -> "loop: Tune R1's linewidth" in the GUI, then Start. It becomes
+# L01, one entry in the queue; the report has a Tune-ups section.
+version: 1
+name: Tune R1's linewidth
+repeat:
+  studies:
+  - name: kappa
+    study: R1.linewidth
+    simulation_only: true     # measure only: the loop does the stepping
+    settings: {iterations: 1}
+    checks: []
+    analysis:
+      function: qdesignoptimizer.sequencer.analyses:last
+      args: {parameters: {resonator_R1_kappa: MHz}}
+  until: {after: kappa, output: resonator_R1_kappa}
+  set:                        # the step when kappa is off target
+    design_var_coupl_length_resonator_R1_tee:
+      value: "=v['design_var_coupl_length_resonator_R1_tee'] * (p['resonator_R1_kappa'] / r['kappa']['resonator_R1_kappa']) ** 0.5"
+      range: [200um, 1000um]
+  max_rounds: 4

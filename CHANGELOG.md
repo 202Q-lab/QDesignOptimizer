@@ -5,6 +5,34 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- `qdesignoptimizer.sequencer`: a queue of QDO studies run one at a time. A study is a
+  folder of editable YAML files made from a project's MiniStudy and opt-target templates; one
+  that ends on target writes its tuned design variables back for the next. With it come study
+  sequences, loops (studies repeated until an output is on target), parameter sweeps, analyses
+  of a study's results, campaigns with their own design variables, and reports (Markdown, PDF).
+  A Dash GUI (`qdo-seq-gui`, or `python -m qdesignoptimizer.sequencer.app`) and a CLI
+  (`qdo-seq`, or `python -m qdesignoptimizer.sequencer`) drive it;
+  `python -m qdesignoptimizer.sequencer guide` prints how an agent works the queue.
+- Tutorial `tutorials/example_simulation_sequencer/`: demo projects that run without Ansys,
+  and the coupled-transmon and tunable-coupler chips set up for the sequencer.
+- `qdesignoptimizer.estimation.initial_design`: first guesses of resonator lengths and junction
+  inductances from the target frequencies; `estimation.junction`: a transmon's or SQUID's
+  frequency from its junction's Ej, Lj or normal resistance.
+- `DesignAnalysis(ansys_pictures=...)` saves a picture of the model at every render in Ansys.
+
+### Fixed
+- Partitioned designs: each MiniStudy solves its own eigenmode design when several are in one
+  Ansys project.
+- `ANModOptimizer`: the minimization scales its variables, so that it no longer stops a few
+  percent from the target.
+- Tutorial `examples_coupled_transmon_chip`: the capacitance study of a readout resonator's kappa
+  (`main_kappa_target_resonator.ipynb`) treated the half-wave resonators as quarter-wave ones and
+  gave twice their kappa.
+
+### Changed
+- New dependencies: `dash` (the sequencer GUI) and `mistune` (its PDF reports).
+
 
 ## [0.2.0] - 2026-10-07
 

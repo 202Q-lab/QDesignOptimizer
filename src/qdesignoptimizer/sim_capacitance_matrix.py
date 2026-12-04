@@ -1,5 +1,6 @@
 """Study classes for capacitance matrix based simulations."""
 
+import os
 from abc import ABC, abstractmethod
 from typing import Callable, List, Literal, Optional, Union
 
@@ -11,7 +12,148 @@ from qdesignoptimizer.estimation.classical_model_decay_into_charge_line import (
     calculate_t1_limit_floating_lumped_mode_decay_into_chargeline,
     calculate_t1_limit_grounded_lumped_mode_decay_into_chargeline,
 )
+from qdesignoptimizer.logger import log
 from qdesignoptimizer.utils.names_parameters import CHARGE_LINE_LIMITED_T1, KAPPA
+
+#: The size of a saved Ansys picture, in pixels. Not 0 x 0 ("the window's
+#: size", pyEPR's and qiskit-metal's ``save_screenshot``): with that, AEDT
+#: 2022 R2 run from a script crashes (RPC error) and takes the simulation
+#: with it.
+ANSYS_PICTURE_SIZE = (1600, 1000)
+
+#: The ground plane's colour in a saved picture. Ansys draws it nearly in
+#: the substrate's colour, so the gaps cut into it hardly show; darker,
+#: they show as the substrate through it. Put back after the picture.
+GROUND_PICTURE_COLOUR = (150, 150, 150)
+
+
+def save_ansys_picture(renderer, path: Optional[str]) -> Optional[str]:
+    """Save a picture of the model as an Ansys renderer drew it, from above:
+    the drawn metal and the ground plane (in grey, its gaps showing), the
+    substrate and the box around the chip left out.
+
+    Never raises: Ansys's image export fails now and then (a COM error), and a
+    missing picture must not fail the simulation.
+
+    Args:
+        renderer: A qiskit-metal Ansys renderer (HFSS or Q3D), connected.
+        path (str, optional): The .png file; None saves nothing.
+
+    Returns:
+        The path when the picture was saved, else None.
+    """
+    if not path:
+        return None
+    try:
+        modeler = renderer.modeler._modeler  # pylint: disable=protected-access
+        try:
+            modeler.FitAll()
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass  # the view as it is, then
+        width, height = ANSYS_PICTURE_SIZE
+        # Ansys draws, and frames the picture on, only the objects selected:
+        # the components and the ground plane with its gaps, not the
+        # substrate or the box around the chip.
+        grounds = _ground_planes(renderer, modeler)
+        selections = ",".join(_drawn_objects(renderer, modeler) + grounds)
+        before = {name: _colour_of(modeler, name) for name in grounds}
+        for name in grounds:
+            _set_colour(modeler, name, GROUND_PICTURE_COLOUR)
+        try:
+            modeler.ExportModelImageToFile(
+                str(path),
+                width,
+                height,
+                [
+                    "NAME:SaveImageParams",
+                    "ShowAxis:=",
+                    "False",  # drawn over the components; the corner triad stays
+                    "ShowGrid:=",
+                    "False",
+                    "ShowRuler:=",
+                    "True",
+                    "ShowRegion:=",
+                    "Default",
+                    "Selections:=",
+                    selections,
+                    "Orientation:=",
+                    "top",  # the chip seen from above
+                ],
+            )
+        finally:
+            for name, colour in before.items():
+                if colour is not None:
+                    _set_colour(modeler, name, colour)
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        log.warning("No Ansys picture saved to %s: %s", path, error)
+        return None
+    return path if os.path.exists(path) else None
+
+
+def _chips(renderer) -> set:
+    try:
+        return set(renderer.design.chips)
+    except Exception:  # pylint: disable=broad-exception-caught
+        return {"main"}
+
+
+def _model_objects(modeler) -> List[str]:
+    names: List[str] = []
+    for group in ("Solids", "Sheets", "Lines"):
+        try:
+            names += [str(n) for n in modeler.GetObjectsInGroup(group)]
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass  # an empty group, or none of that kind
+    return names
+
+
+def _drawn_objects(renderer, modeler) -> List[str]:
+    """The model's objects but the chips' substrates (named after the chip),
+    their ground planes (``ground_<chip>_plane``) and an air region."""
+    chips = _chips(renderer)
+    around = chips | {f"ground_{chip}_plane" for chip in chips} | {"Region"}
+    return [n for n in _model_objects(modeler) if n not in around]
+
+
+def _ground_planes(renderer, modeler) -> List[str]:
+    """The chips' ground planes in the model."""
+    grounds = {f"ground_{chip}_plane" for chip in _chips(renderer)}
+    return [n for n in _model_objects(modeler) if n in grounds]
+
+
+def _colour_of(modeler, name: str) -> Optional[tuple]:
+    """An object's colour, ``(r, g, b)``; None when Ansys does not say.
+
+    AEDT gives it as one number, red in the lowest byte (``'9416591'``),
+    or as ``(r g b)``."""
+    try:
+        text = str(modeler.GetPropertyValue("Geometry3DAttributeTab", name, "Color"))
+        parts = text.strip().strip("()").split()
+        if len(parts) == 1:
+            value = int(parts[0])
+            return (value & 0xFF, (value >> 8) & 0xFF, (value >> 16) & 0xFF)
+        r, g, b = (int(x) for x in parts)
+        return (r, g, b)
+    except Exception:  # pylint: disable=broad-exception-caught
+        return None
+
+
+def _set_colour(modeler, name: str, colour: tuple) -> None:
+    """Colour one object; a failure leaves it as it was."""
+    r, g, b = colour
+    try:
+        modeler.ChangeProperty(
+            [
+                "NAME:AllTabs",
+                [
+                    "NAME:Geometry3DAttributeTab",
+                    ["NAME:PropServers", name],
+                    ["NAME:ChangedProps", ["NAME:Color", "R:=", r, "G:=", g, "B:=", b]],
+                ],
+            ]
+        )
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        log.warning("Could not colour %s in Ansys: %s", name, error)
 
 
 class CapacitanceMatrixStudy:
@@ -95,11 +237,14 @@ class CapacitanceMatrixStudy:
     def simulate_capacitance_matrix(
         self,
         design: QDesign,
+        picture: Optional[str] = None,
     ):
         """Run the capacitance matrix simulation for the specified design.
 
         Args:
             design (QDesign): The Qiskit Metal design to simulate.
+            picture (str, optional): A .png file: a picture of the model as rendered in
+                Q3D is saved there. None saves none.
 
         Returns:
             pandas.DataFrame: The simulated capacitance matrix in femtofarads (fF).
@@ -121,6 +266,7 @@ class CapacitanceMatrixStudy:
         lom_analysis.sim.run(
             components=self.qiskit_component_names, open_terminations=self.open_pins
         )
+        save_ansys_picture(lom_analysis.sim.renderer, picture)
         self.capacitance_matrix_fF = lom_analysis.sim.capacitance_matrix
         return self.capacitance_matrix_fF
 
