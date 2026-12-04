@@ -26,6 +26,7 @@ from qdesignoptimizer.sim_scattering_parameters import ScatteringParametersStudy
 from qdesignoptimizer.utils.names_parameters import FREQ, KAPPA, param
 
 MODES = ["resonator_1", "resonator_2"]
+GAPS = [f"gap_{i}" for i in range(9)]
 PORTS = [("tee", "prime_end", 50), ("tee", "prime_start", 50)]
 
 Solved = namedtuple("Solved", "project design kind setup passes freq mesh_link")
@@ -215,8 +216,10 @@ def fake_ansys(monkeypatch):
             index=pd.MultiIndex.from_tuples([("0", 0), ("0", 1)]),
         )
 
-    def render_design(self, **_):
+    def render_design(self, *_, **__):
         self.assign_perfE = []
+        self.chip_subtract_dict = {"main": set(GAPS)}
+        self.subtract_from_ground()
 
     def get_energy_shares(pinfo, _conductors, _jj_setup, freqs_GHz):
         # The fields which are read must be those of the eigenmodes
@@ -229,7 +232,7 @@ def fake_ansys(monkeypatch):
         (EPRanalysis, "get_frequencies", get_frequencies),
         (QHFSSRenderer, "render_design", render_design),
         (QHFSSRenderer, "get_params", lambda *_: None),
-        (QQ3DRenderer, "render_design", lambda *_, **__: None),
+        (QQ3DRenderer, "render_design", render_design),
         (QQ3DRenderer, "get_capacitance_matrix", lambda *_, **__: (capacitances, "fF")),
         (QQ3DRenderer, "get_capacitance_all_passes", lambda *_, **__: ({}, "fF")),
         (QQ3DRenderer, "get_convergence", lambda *_, **__: True),
@@ -376,6 +379,18 @@ def test_same_air_bridges_in_eigenmode_and_scattering_design(ansys, design):
     )
     assert len(eigenmode_bridges) == 1
     assert eigenmode_bridges == scattering_bridges
+
+
+def test_ground_plane_is_always_cut_in_the_same_order(ansys, design):
+    """The mesh depends on the order, and the order of a set changes with each Python session."""
+    analysis = make_analysis_with_all_study_types(design)
+    for _ in range(2):
+        run_iteration(analysis, ansys)
+    for name, nbr_renderings in [("eig", 2), ("Design_q3d", 4), ("eig_scattering", 4)]:
+        calls = ansys.active.GetDesign(name).editor.Subtract.call_args_list
+        assert [call.args[0][2::2] for call in calls] == [
+            ["ground_main_plane", ",".join(GAPS)]
+        ] * nbr_renderings
 
 
 def test_connection_is_returned_to_the_eigenmode_design(ansys, design):

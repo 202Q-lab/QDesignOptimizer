@@ -12,6 +12,7 @@ from qdesignoptimizer.estimation.classical_model_decay_into_charge_line import (
     calculate_t1_limit_grounded_lumped_mode_decay_into_chargeline,
 )
 from qdesignoptimizer.utils.names_parameters import CHARGE_LINE_LIMITED_T1, KAPPA
+from qdesignoptimizer.utils.utils import sort_ground_cutouts
 
 
 class CapacitanceMatrixStudy:
@@ -141,6 +142,7 @@ class CapacitanceMatrixStudy:
         )
         lom_analysis.sim.renderer.options["wb_offset"] = self.hfss_wire_bond_offset
 
+        sort_ground_cutouts(lom_analysis.sim.renderer)
         lom_analysis.sim.run(
             components=self.qiskit_component_names, open_terminations=self.open_pins
         )

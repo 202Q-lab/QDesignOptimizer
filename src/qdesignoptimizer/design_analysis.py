@@ -51,7 +51,7 @@ from qdesignoptimizer.utils.names_parameters import (
     param_nonlin,
     param_participation_ratio,
 )
-from qdesignoptimizer.utils.utils import draw_air_bridges
+from qdesignoptimizer.utils.utils import draw_air_bridges, sort_ground_cutouts
 
 MAX_KAPPA_RATIO = 5
 """Warn if the kappa of a scattering study differs by more than this factor from the kappa of the
@@ -545,6 +545,7 @@ class DesignAnalysis:
                     ], f"hfss_wire_bonds in {component} must be set to False for surface participation ratio analysis."
 
         # render design in HFSS
+        sort_ground_cutouts(self.renderer)
         self.renderer.render_design(
             selection=self.mini_study.qiskit_component_names,
             port_list=self.mini_study.port_list,

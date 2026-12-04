@@ -126,6 +126,26 @@ def close_ansys(sweep_recovery_files: bool = False) -> None:
                 pass
 
 
+def sort_ground_cutouts(renderer) -> None:
+    """Make an Ansys renderer cut the shapes out of the ground plane in a fixed order.
+
+    Qiskit Metal collects the names of the shapes in a set, whose order changes each time Python
+    starts. The mesh of Ansys depends on this order, so that the same design gave different results
+    in different Python sessions.
+
+    Args:
+        renderer: The HFSS or Q3D renderer. The order is fixed for its next ``render_design``.
+    """
+
+    def subtract_from_ground():
+        del renderer.subtract_from_ground  # back to the method of the class
+        for chip, shapes in renderer.chip_subtract_dict.items():
+            renderer.chip_subtract_dict[chip] = sorted(shapes)
+        renderer.subtract_from_ground()
+
+    renderer.subtract_from_ground = subtract_from_ground
+
+
 def draw_air_bridges(modeler, design, component_names: List[str]) -> None:
     """Draw the custom air bridges of the components in the active HFSS design.
 

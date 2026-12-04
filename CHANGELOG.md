@@ -47,6 +47,8 @@ All notable changes to this project will be documented in this file.
   loss to the modes.
 - Surface participation studies crashed while the screen of the computer was locked, since they copied
   the metal through the Windows clipboard
+- The same design gave another mesh, and therefore other results, in each new Python session, since the
+  gaps were cut out of the ground plane in a random order. They are now cut in alphabetical order.
 
 
 ## [0.2.0] - 2026-10-07

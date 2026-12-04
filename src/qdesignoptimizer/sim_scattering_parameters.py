@@ -11,7 +11,7 @@ from resonator_tools import circuit
 
 from qdesignoptimizer.logger import log
 from qdesignoptimizer.utils.names_parameters import Mode
-from qdesignoptimizer.utils.utils import draw_air_bridges
+from qdesignoptimizer.utils.utils import draw_air_bridges, sort_ground_cutouts
 
 MIN_FIT_R_SQUARED = 0.2
 """Fits explaining less of the S-parameter variation than this are rejected.
@@ -196,6 +196,7 @@ class ScatteringParametersStudy:
             self.hfss_wire_bond_threshold
         )
         scattering_analysis_renderer.clean_active_design()
+        sort_ground_cutouts(scattering_analysis_renderer)
         scattering_analysis_renderer.render_design(
             selection=self.qiskit_component_names,
             open_pins=self.open_pins,
