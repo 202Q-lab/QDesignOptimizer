@@ -12,6 +12,8 @@ All notable changes to this project will be documented in this file.
   `CapacitanceMatrixStudy` and the decay studies based on it
 - `close_ansys(sweep_recovery_files=True)` also deletes the recovery files of Ansys, which otherwise
   can block its next start
+- Warnings when the results of two modes may be mixed up: if the junction of a mode participates more
+  in another mode, and if a scattering study gives a very different kappa than the eigenmode simulation
 
 ### Changed
 - **The default wire bonds are smaller, which changes the simulated geometry.** The wire bond span

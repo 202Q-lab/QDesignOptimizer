@@ -33,6 +33,7 @@ from qdesignoptimizer.sim_capacitance_matrix import (
 )
 from qdesignoptimizer.sim_plot_progress import plot_progress  # type: ignore
 from qdesignoptimizer.sim_scattering_parameters import ScatteringParametersStudy
+from qdesignoptimizer.utils.names_design_variables import design_var_lj
 from qdesignoptimizer.utils.names_parameters import (
     CAPACITANCE,
     CHARGE_LINE_LIMITED_T1,
@@ -46,6 +47,10 @@ from qdesignoptimizer.utils.names_parameters import (
     param_participation_ratio,
 )
 from qdesignoptimizer.utils.utils import draw_air_bridges
+
+MAX_KAPPA_RATIO = 5
+"""Warn if the kappa of a scattering study differs by more than this factor from the kappa of the
+previous simulations. Correct fits have differed from the eigenmode kappa by a factor of 2."""
 
 
 class _ComGeometryModeler:
@@ -727,6 +732,38 @@ class DesignAnalysis:
                     param_participation_ratio(mode, junction)
                 ] = participation_ratio.iloc[mode_idx[mode], jj_idx]
 
+        self._warn_if_modes_have_swapped()
+
+    def _warn_if_modes_have_swapped(self):
+        """Warn if a junction participates most in another mode than its own.
+
+        Modes are named in the order of their target frequencies, so the names are wrong if the
+        simulated frequencies have another order. Junctions which do not belong to a simulated
+        mode according to their Lj_variable are not checked.
+        """
+        for junction, setup in self.jj_setups_to_include_in_epr.items():
+            participations = {
+                mode: self.system_optimized_params[
+                    param_participation_ratio(mode, junction)
+                ]
+                for mode in self.mini_study.modes
+            }
+            strongest = max(participations, key=lambda mode: participations[mode])
+            for mode in self.mini_study.modes:
+                if setup.get("Lj_variable") != design_var_lj(mode) or mode == strongest:
+                    continue
+                log.warning(
+                    "The junction of %s participates more in the mode named %s (%.2f) than in %s "
+                    "(%.2f). The modes have probably swapped order in frequency, so that their "
+                    "frequencies, kappas and nonlinearities are mixed up. Modes are named in the "
+                    "order of their target frequencies.",
+                    mode,
+                    strongest,
+                    participations[strongest],
+                    mode,
+                    participations[mode],
+                )
+
     def _update_optimized_params_capacitance_simulation(
         self,
         capacitance_matrix: pd.DataFrame,
@@ -798,8 +835,9 @@ class DesignAnalysis:
         fit_result = scattering_study.fit_resonator(
             scattering_study.port_list, eig_freq
         )
+        previous_kappa = self.system_optimized_params[param(mode, KAPPA)]
         if fit_result is None:
-            kappa = self.system_optimized_params[param(mode, KAPPA)]
+            kappa = previous_kappa
             log.warning(
                 "No resonance could be fitted in the scattering study for %s. "
                 "Keeping kappa = %s Hz from the previous simulations of this iteration. If the "
@@ -810,6 +848,19 @@ class DesignAnalysis:
         else:
             kappa = fit_result["fr"] * 1e9 / fit_result["Ql"]
             log.info("Scattering study for %s yields kappa = %s Hz", mode, kappa)
+            if (
+                kappa > MAX_KAPPA_RATIO * previous_kappa
+                or previous_kappa > MAX_KAPPA_RATIO * kappa
+            ):
+                log.warning(
+                    "The scattering study for %s yields kappa = %.3g Hz with a resonance at "
+                    "%.4f GHz, but the previous simulations of this iteration gave %.3g Hz. The "
+                    "fitted resonance may belong to another mode in the sweep.",
+                    mode,
+                    kappa,
+                    fit_result["fr"],
+                    previous_kappa,
+                )
 
         return kappa, Sij
 

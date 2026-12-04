@@ -9,11 +9,18 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from qdesignoptimizer import design_analysis
 from qdesignoptimizer.design_analysis import DesignAnalysis
 from qdesignoptimizer.design_analysis_types import MiniStudy, SurfaceProperties
 from qdesignoptimizer.sim_capacitance_matrix import ResonatorDecayIntoWaveguideStudy
 from qdesignoptimizer.sim_scattering_parameters import ScatteringParametersStudy
-from qdesignoptimizer.utils.names_parameters import FREQ, KAPPA, param
+from qdesignoptimizer.utils.names_design_variables import junction_setup
+from qdesignoptimizer.utils.names_parameters import (
+    FREQ,
+    KAPPA,
+    param,
+    param_participation_ratio,
+)
 
 QUBIT = "qubit_1"
 RESONATOR = "resonator_1"
@@ -356,6 +363,22 @@ class TestWorkflow:
             == EIGENMODE_KAPPAS[RESONATOR]
         )
 
+    @pytest.mark.parametrize(
+        "kappa, warns", [(47e3, True), (6e6, True), (5e5, False), (2e6, False)]
+    )
+    def test_warns_if_kappa_differs_strongly_from_the_eigenmode(
+        self, study, kappa, warns
+    ):
+        """The fit may belong to another mode, but it is still used."""
+        study.response = lambda freq: notch(freq, kappa=kappa)
+        analysis = make_design_analysis(make_mini_study(study))
+        with patch.object(design_analysis.log, "warning") as warning:
+            analysis.optimize_target({}, {})
+        messages = [call.args[0] % call.args[1:] for call in warning.call_args_list]
+        assert any("another mode in the sweep" in m for m in messages) == warns
+        result = analysis.system_optimized_params[param(RESONATOR, KAPPA)]
+        assert result == pytest.approx(kappa, rel=0.01)
+
     def test_cannot_be_combined_with_surface_properties(self, study):
         with pytest.raises(ValueError, match="surface_properties"):
             make_mini_study(study, surface_properties=SurfaceProperties())
@@ -434,3 +457,43 @@ class TestWorkflow:
     def test_component_of_interest_must_be_a_mode(self, component):
         with pytest.raises(ValueError, match="component_of_interest"):
             make_mini_study(make_study(component_of_interest=component))
+
+
+class TestSwappedModes:
+    def update_epr(self, participations, jj_setup, modes=(QUBIT, RESONATOR)):
+        """Update the EPR results of the modes with the given participations, ordered by frequency.
+
+        Returns:
+            list: Warnings
+        """
+        analysis = make_design_analysis(
+            make_mini_study(make_study(), modes, jj_setup=jj_setup)
+        )
+        analysis.extracted_junctions_for_epr()
+        with patch.object(design_analysis.log, "warning") as warning:
+            analysis._update_optimized_params_epr(
+                pd.DataFrame([QUBIT_FREQ * 1e3, RESONATOR_FREQ * 1e3]),
+                pd.DataFrame(np.ones((2, 2))),
+                pd.DataFrame(participations),
+            )
+        for junction in analysis.jj_setups_to_include_in_epr:
+            assert (
+                analysis.system_optimized_params[
+                    param_participation_ratio(QUBIT, junction)
+                ]
+                == participations[0][0]
+            )
+        return [call.args[0] % call.args[1:] for call in warning.call_args_list]
+
+    @pytest.mark.parametrize("modes", [(QUBIT, RESONATOR), (RESONATOR, QUBIT)])
+    def test_warns_if_the_modes_have_swapped(self, modes):
+        setup = junction_setup(QUBIT)
+        assert self.update_epr([[0.95], [0.01]], setup, modes) == []
+        (message,) = self.update_epr([[0.09], [0.87]], setup, modes)
+        assert f"named {RESONATOR} (0.87) than in {QUBIT} (0.09)" in message
+
+    @pytest.mark.parametrize(
+        "setup", [{"jj": {}}, {"jj": {"Lj_variable": "Lj"}}, junction_setup("qubit_10")]
+    )
+    def test_junction_of_unknown_mode_is_not_checked(self, setup):
+        assert self.update_epr([[0.09], [0.87]], setup) == []
