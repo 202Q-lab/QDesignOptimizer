@@ -796,12 +796,16 @@ def _commit_pending(project, state: dict) -> None:
         "by": f"loop {state['id']}",
     }
     try:
-        if not project.set_values(campaign, values, **source):
-            # There already: written just before the runner was killed,
-            # perhaps without the record of who wrote it.
-            was = {k: (n or {}).get("before") for k, n in pending["notes"].items()}
-            new = {k: v for k, v in values.items() if was.get(k) not in (None, v)}
-            project.note_values(campaign, new, was, **source)
+        done = project.set_values(campaign, values, **source)
+        # There already: written just before the runner was killed,
+        # perhaps without the record of who wrote it.
+        was = {k: (n or {}).get("before") for k, n in pending["notes"].items()}
+        new = {
+            k: v
+            for k, v in values.items()
+            if k not in done and was.get(k) not in (None, v)
+        }
+        project.note_values(campaign, new, was, **source)
     except Exception as exc:  # noqa: BLE001 -- stays pending: Resume retries
         state["status"] = FAILED
         state["message"] = f"writing {sorted(values)} failed: {exc}; Resume writes it"

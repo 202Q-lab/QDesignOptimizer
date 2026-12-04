@@ -3,6 +3,7 @@ compared with today's."""
 
 from __future__ import annotations
 
+import difflib
 import io
 import json
 import shutil
@@ -18,9 +19,9 @@ from qdesignoptimizer.sequencer.backends.qdo import QDOBackend
 from qdesignoptimizer.sequencer.engine import cli
 from qdesignoptimizer.sequencer.engine import code_change as cc
 from qdesignoptimizer.sequencer.engine import kept_code as kc
-from qdesignoptimizer.sequencer.engine import packages, report
+from qdesignoptimizer.sequencer.engine import loop, packages, report
 from qdesignoptimizer.sequencer.engine import state as st
-from qdesignoptimizer.sequencer.engine.code_table import rows_of
+from qdesignoptimizer.sequencer.engine.code_table import TOO_LARGE, compare
 from qdesignoptimizer.sequencer.engine.imports import imported
 from qdesignoptimizer.sequencer.engine.runner import Runner
 from qdesignoptimizer.sequencer.engine.workspace import Workspace
@@ -349,6 +350,38 @@ def test_the_table_names_the_commits(project):
     assert f"| before (commit {two[:8]}) |" in kc.table_of(project).read_text("utf-8")
 
 
+def rows_of(old, new):
+    return compare(old, new)[0]
+
+
+def test_a_long_file_is_compared_around_its_changes():
+    lines = [f"{n}" for n in range(60_000)]
+
+    def text(some):
+        return "\n".join(some).encode("ascii")
+
+    edited = [*lines[:40_000], "new", *lines[40_000:]]
+    rows, diff = compare(text(lines), text(edited))
+    assert [tuple(r) for r in rows] == [("40001", None, "new")]
+    around = " 39997\n 39998\n 39999\n+new\n 40000\n 40001\n 40002"
+    assert diff == f"@@ -39998,6 +39998,7 @@\n{around}"
+    # Changed all over, it would take minutes.
+    other = [x if n % 2 else f"{x}.5" for n, x in enumerate(lines)]
+    assert compare(text(lines), text(other)) == (
+        [("", TOO_LARGE, TOO_LARGE)],
+        TOO_LARGE,
+    )
+
+
+def test_a_diff_is_as_difflib_writes_it():
+    old = [f"{n}" for n in range(40)]
+    new = ["0", "x", *old[5:20], "y", "z", *old[20:39], "w"]
+    for a, b in ((old, new), (new, old), (old, []), ([], old)):
+        made = compare("\n".join(a).encode(), "\n".join(b).encode())[1]
+        said = "\n".join(list(difflib.unified_diff(a, b, lineterm=""))[2:])
+        assert made == said
+
+
 def test_the_rows_of_a_change():
     rows = [tuple(r) for r in rows_of(b"a\nb\nc\n", b"new\na\nB\nc\n")]
     assert rows == [("1", None, "new"), ("2 → 3", "b", "B")]
@@ -434,6 +467,80 @@ def test_two_files_of_one_name_are_both_kept(project, tmp_path):
     assert change.file == "imported_2/kc_x.py" and "+X = 3" in change.diff
 
 
+def test_a_file_that_is_named_and_not_there_stops_no_comparison(project):
+    table = project.root / "table.csv"
+    table.write_text("1\n", "utf-8")
+    old = project.backend.code_files
+    never = project.root / "never.csv"
+    project.backend.code_files = lambda: [*old(), str(table), str(never)]
+    version = st.result_of(_run(project))["code"]
+    _write(project.root, kc_wing="WING = 2\n")
+    assert [c.file for c in kc.changes(project, version)] == ["kc_wing.py"]
+    table.unlink()
+    found = {c.file: c.what for c in kc.changes(project, version)}
+    assert found == {"kc_wing.py": "changed", "table.csv": "removed"}
+    assert kc.changed_design(project, [version])
+
+
+def test_a_file_saved_while_it_is_compared_is_read_again(project, monkeypatch):
+    version = st.result_of(_run(project))["code"]
+    _write(project.root, kc_wing="WING = 2\n")
+    real, saved = kc._now, []
+
+    def saved_after(*args):
+        found = real(*args)
+        if not saved:
+            saved.append(_write(project.root, kc_wing="WING = 3\n"))
+        return found
+
+    monkeypatch.setattr(kc, "_now", saved_after)
+    (change,) = kc.changes(project, version)
+    assert "+WING = 3" in change.diff
+    _write(project.root, kc_wing="WING = 2\n")
+    (change,) = kc.changes(project, version)
+    assert "+WING = 2" in change.diff
+
+
+def test_the_commits_of_other_repositories_are_said(project, tmp_path, monkeypatch):
+    lab = tmp_path / "lab"
+    monkeypatch.syspath_prepend(str(lab))
+    _write(lab, kc_out="OUT = 1\n")
+    _write(project.root, code="import kc_out\n")
+
+    def git(folder, *args):
+        who = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=0"]
+        done = subprocess.run(
+            ["git", *who, *args], cwd=folder, check=True, capture_output=True
+        )
+        return done.stdout.decode().strip()
+
+    def commits():
+        return st.result_of(_run(project))["versions"]["project"]
+
+    try:
+        for folder, name in ((project.root, "code.py"), (lab, "kc_out.py")):
+            git(folder, "init", "-q")
+            git(folder, "add", name)
+            git(folder, "commit", "-q", "-m", "one")
+    except (OSError, subprocess.CalledProcessError):
+        pytest.skip("no git")
+    mine, theirs = git(project.root, "rev-parse", "HEAD"), git(lab, "rev-parse", "HEAD")
+    others = {str(lab.resolve()): theirs}
+    assert commits() == {"commit": mine, "others": others}
+    _write(lab, kc_out="OUT = 2\n")
+    assert commits() == {"commit": mine, "others": others, "changes": "code"}
+    both = f"commit {mine[:8]}, lab {theirs[:8]}"
+    table = kc.table_of(project).read_text("utf-8")
+    assert f"| before ({both}) | after ({both} + changes not committed) |" in table
+    # In no repository at all: no commit has it.
+    _write(tmp_path / "loose", kc_loose="L = 1\n")
+    monkeypatch.syspath_prepend(str(tmp_path / "loose"))
+    _write(project.root, code="import kc_loose\n")
+    git(project.root, "commit", "-q", "-a", "-m", "two")
+    mine = git(project.root, "rev-parse", "HEAD")
+    assert commits() == {"commit": mine, "changes": "code"}
+
+
 def test_a_hook_that_fails_stops_no_study(project):
     def broken():
         raise RuntimeError("no list")
@@ -492,6 +599,45 @@ def test_a_promoted_value_keeps_the_code_it_was_worked_out_with(tuned):
     _write(tuned.root, kc_wing="WING = 2\n")
     tuned.promote("wider")
     assert tuned.backend.value_codes()["A_value"] == old
+
+
+def test_a_value_found_to_hold_in_a_campaign_is_promoted_as_such(tuned):
+    held = tuned.store_values()["A_value"]
+    tuned.new_campaign("again")
+    _write(tuned.root, kc_wing="WING = 2\n")
+
+    def marked():
+        return kc.changed_design(tuned, tuned.backend.value_codes("").values())
+
+    assert tuned.promote("again") == {} and marked()
+    tuned.set_values("again", {"A_value": held}, why="it holds")
+    assert marked()
+    assert tuned.promote("again") == {"A_value": held}
+    assert not marked() and tuned.store_values()["A_value"] == held
+    assert tuned.promote("again") == {}
+
+
+def test_a_loop_killed_while_it_wrote_still_records_every_value(project, monkeypatch):
+    monkeypatch.setattr(loop, "_after_step", lambda state: None)
+    store = project.backend.store_path
+    store.write_text(json.dumps({"A_value": 9.0, "B_value": 5.0}), "utf-8")
+    project.set_values("", {"A_value": "7"}, why="by hand")
+    same = project.store_values()["A_value"]
+    _write(project.root, kc_wing="WING = 2\n")
+    project.commit({"B_value": 6.0})  # and killed, before the record
+    state = {
+        "id": "L01",
+        "round": 1,
+        "pending": {
+            "kind": "step",
+            "values": {"A_value": same, "B_value": 6.0},
+            "notes": {"A_value": {"before": same}, "B_value": {"before": 5.0}},
+        },
+        "rounds": [{"round": 1}],
+    }
+    loop._commit_pending(project, state)
+    now = cc.code_version(project)
+    assert project.backend.value_codes("") == {"A_value": now, "B_value": now}
 
 
 def test_the_report_names_studies_and_values_of_other_code(tuned):

@@ -150,7 +150,9 @@ class Project:
         not every value that differs, which would also undo what the
         parent changed meanwhile. ``names`` promotes exactly those. Only
         values that differ from the parent's are written, and the write
-        is recorded like a study's (``promoted_from`` in the record).
+        is recorded like a study's (``promoted_from`` in the record). So is
+        a value that is the same in both, when the parent's was worked out
+        with other code than today's and the campaign's with today's.
         Returns what changed.
 
         Raises:
@@ -167,7 +169,7 @@ class Project:
                 f"campaign {key!r} has no store of its own: its studies "
                 "already write where promoting would"
             )
-        values = self.store_values(key)
+        values = own = self.store_values(key)
         base_path = cp.folder_of(self.root, key) / cp.BASE_FILE
         base = st.read_json(base_path)
         if names is not None:
@@ -179,6 +181,19 @@ class Project:
             values = {k: v for k, v in values.items() if base.get(k, object()) != v}
         before = self.store_values(parent)
         updates = {k: v for k, v in values.items() if before.get(k) != v}
+        ask = getattr(self.backend, "value_codes", None)
+        codes = dict(ask(key)) if ask is not None else {}
+        theirs = dict(ask(parent)) if ask is not None else {}
+        outdated = changed_design(self, [*codes.values(), *theirs.values()])
+        held = {
+            k: before[k]
+            for k in (codes if names is None else names)
+            if k in before
+            and before[k] == own[k]
+            and theirs.get(k) in outdated
+            and k in codes
+            and codes[k] not in outdated
+        }
 
         def settle() -> None:
             # Promoted (or already equal above): the new starting point.
@@ -191,17 +206,15 @@ class Project:
             elif names is None:
                 st.write_json(base_path, self.store_values(key))
 
-        if not updates:
-            settle()
-            return {}
-        changed = self.commit(updates, parent)
-        changed = updates if changed is None else changed
+        changed: dict[str, Any] = {}
+        if updates:
+            wrote = self.commit(updates, parent)
+            changed = dict(updates if wrote is None else wrote)
         settle()
         hook = getattr(self.backend, "note_commit", None)
-        ask = getattr(self.backend, "value_codes", None)
         if hook is None:
-            return dict(changed)
-        codes = dict(ask(key)) if ask is not None and changed else {}
+            return changed
+        changed.update(held)
         # Each with the code it was worked out with, not today's.
         for code in sorted({codes.get(k, "") for k in changed}):
             some = {k: v for k, v in changed.items() if codes.get(k, "") == code}
@@ -218,7 +231,7 @@ class Project:
             if parent:
                 source["campaign"] = parent
             hook(some, {k: before.get(k) for k in some}, source)
-        return dict(changed)
+        return changed
 
     def set_values(
         self, key: str, values: dict[str, Any], why: str = "", by: str = ""

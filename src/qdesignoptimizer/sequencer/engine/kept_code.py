@@ -31,7 +31,6 @@ code. Only the files a design is built from count for that (the backend's
 from __future__ import annotations
 
 import ast
-import difflib
 import hashlib
 import logging
 import os
@@ -47,11 +46,11 @@ from .code_table import (
     TOO_LARGE,
     Row,
     code_at,
-    lines_of,
-    rows_of,
+    commits_text,
+    compare,
     section,
 )
-from .packages import commit_of, is_edited
+from .packages import code_commits
 from .queue import _rename
 
 log = logging.getLogger("qdesignoptimizer.sequencer.code")
@@ -147,8 +146,6 @@ def take(project, hashes: dict[str, str]) -> Copy | None:
     contents = {}
     listed: dict[str, dict[str, Any]] = {}
     for key, one in _now(project, hashes).items():
-        if one.digest == "missing":
-            continue
         content = one.path.read_bytes()
         if _digest(content) != one.digest:
             return None
@@ -201,16 +198,17 @@ def keep_now(project) -> str:
     return copy.version
 
 
-def note_used(project, version: str, what: str) -> dict[str, str]:
+def note_used(project, version: str, what: str) -> dict[str, Any]:
     """Note that a version of the code is used now (``what``: for what),
     and if it is another than the last one add what changed to the table
-    ``changes.md``. Returns the project's git commit: ``{"commit"}``, and
-    ``"changes"``, the folder that has them, if its code has some that are
-    not committed; {} without git."""
-    commit: dict[str, str] = {}
+    ``changes.md``. Returns the project's git commit: ``{"commit"}``, with
+    ``"others"`` (``{folder: commit}``) for the other repositories its code
+    is in, and ``"changes"``, the folder that has them, if some of the code
+    is in no commit; {} without git."""
+    commit: dict[str, Any] = {}
     try:
-        commit = commit_of(Path(project.root))
-        if commit and is_edited(Path(project.root), code_hashes(project)):
+        commit, edited = code_commits(Path(project.root), code_hashes(project))
+        if edited:
             commit["changes"] = CODE_DIR
         if find(project, version) is not None:
             _note(project, version, commit, what)
@@ -219,7 +217,7 @@ def note_used(project, version: str, what: str) -> dict[str, str]:
     return commit
 
 
-def _note(project, version: str, commit: dict[str, str], what: str) -> None:
+def _note(project, version: str, commit: dict[str, Any], what: str) -> None:
     folder = Path(project.out) / CODE_DIR
     used = {"version": version, "used": st.now(), **commit}
     with st.file_lock(folder / ".versions.lock", wait=10.0):
@@ -227,8 +225,9 @@ def _note(project, version: str, commit: dict[str, str], what: str) -> None:
         last = seen[-1] if seen else None
         if last and last["version"] == version:
             # Committed since: from now on it is the code of that commit.
-            if {k: last[k] for k in ("commit", "changes") if k in last} != commit:
-                seen[-1] = {**used, "used": last["used"]}
+            used["used"] = last["used"]
+            if used != last:
+                seen[-1] = used
                 st.write_json(folder / USED_FILE, seen)
             return
         if last:
@@ -247,10 +246,23 @@ def _note(project, version: str, commit: dict[str, str], what: str) -> None:
         st.write_json(folder / USED_FILE, [*seen, used])
 
 
+class _Saved(Exception):
+    """A file was saved while it was compared."""
+
+
 def changes(project, version: str, other: str | None = None) -> list[Change] | None:
     """What differs in a project's code between ``version`` and now (or
     the version ``other``): [] for nothing, None when a copy is not
     there to compare."""
+    for _ in range(3):
+        try:
+            return _changes(project, version, other)
+        except _Saved:
+            continue
+    return None
+
+
+def _changes(project, version: str, other: str | None) -> list[Change] | None:
     hashes = code_hashes(project)
     to = version_of(hashes) if other is None else other
     if not version or not to:
@@ -279,16 +291,19 @@ def changes(project, version: str, other: str | None = None) -> list[Change] | N
             continue
         a = _read(old.path) if old else None
         b = _read(new.path) if new else None
+        if new and other is None and (b is None or _digest(b) != new.digest):
+            raise _Saved
         if (old and a is None) or (new and b is None):
-            return None  # deleted from the copy, or being saved
+            return None  # deleted from the copy
+        rows, diff = compare(a, b)
         found.append(
             Change(
                 there.name,
                 what,
                 design,
                 _same_code(there.name, a, b),
-                _diff(a or b"", b or b""),
-                rows_of(a, b),
+                diff,
+                rows,
             )
         )
     if len(known) > 500:
@@ -341,7 +356,7 @@ def versions_text(versions: dict[str, dict]) -> str:
             for x in (
                 name,
                 str(one.get("version") or ""),
-                f"(commit {one['commit'][:8]}" if one.get("commit") else "",
+                f"(commit {commits_text(one)}" if one.get("commit") else "",
             )
             if x
         )
@@ -379,7 +394,8 @@ def _digest(content: bytes) -> str:
 
 def _now(project, hashes: dict[str, str]) -> dict[str, _File]:
     """The project's code files as they are, by where they are from the
-    project's folder (so a project that moved compares with itself)."""
+    project's folder (so a project that moved compares with itself). One
+    that is named but is not there is left out."""
     hook = getattr(project.backend, "design_code", None)
     design = None if hook is None else {str(p) for p in hook()}
     hook = getattr(project.backend, "code_names", None)
@@ -388,7 +404,8 @@ def _now(project, hashes: dict[str, str]) -> dict[str, _File]:
     out: dict[str, _File] = {}
     names: set[str] = {LIST_FILE}
     # The project's own first: they lie in the copy as they do in it.
-    for text in sorted(hashes, key=lambda t: (root not in Path(t).parents, t)):
+    there = [text for text, digest in hashes.items() if digest != "missing"]
+    for text in sorted(there, key=lambda t: (root not in Path(t).parents, t)):
         path = Path(text)
         try:
             key = Path(os.path.relpath(path, root)).as_posix()
@@ -450,15 +467,6 @@ def _read(path: Path) -> bytes | None:
         return path.read_bytes()
     except OSError:
         return None
-
-
-def _diff(old: bytes, new: bytes) -> str:
-    both = lines_of(old, new)
-    if isinstance(both, str):
-        return both
-    a, b = both
-    # Without its two header lines: the file is named beside it.
-    return "\n".join(list(difflib.unified_diff(a, b, lineterm=""))[2:])
 
 
 def _same_code(name: str, old: bytes | None, new: bytes | None) -> bool:

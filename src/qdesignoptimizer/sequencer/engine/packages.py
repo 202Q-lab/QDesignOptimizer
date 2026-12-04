@@ -59,19 +59,46 @@ def commit_of(folder: Path, diff: bool = False) -> dict[str, str]:
     return found
 
 
-def is_edited(folder: Path, files: Iterable[str | Path]) -> bool:
-    """Whether one of ``files`` is not as in the commit of the git folder
-    ``folder`` is in (those outside of it are not looked at)."""
-    top = _git(Path(folder), "rev-parse", "--show-toplevel")
-    if not top:
-        return False
-    root = Path(top.strip()).resolve()
-    inside = [p for p in (Path(f).resolve() for f in files) if root in p.parents]
-    if not inside:
-        return False
-    names = [p.relative_to(root).as_posix() for p in inside]
+def code_commits(
+    folder: Path, files: Iterable[str | Path]
+) -> tuple[dict[str, Any], bool]:
+    """The git commits ``files`` are in: that of ``folder``, ``{"commit"}``,
+    with ``"others"``, ``{repository: commit}``, of those in other ones; and
+    whether a file is in none of them as it is. ``({}, False)`` when
+    ``folder`` is not under git."""
+    found: dict[str, Any] = dict(commit_of(folder))
+    if not found:
+        return {}, False
+    inside: dict[Path | None, list[Path]] = {}
+    for path in (Path(f).resolve() for f in files):
+        inside.setdefault(_repository(path), []).append(path)
+    edited = bool(inside.pop(None, []))
+    home = _repository(Path(folder).resolve() / "any")
+    others = {}
+    for top, some in sorted((t, s) for t, s in inside.items() if t is not None):
+        if top != home:
+            commit = commit_of(top).get("commit")
+            if commit is None:
+                edited = True
+                continue
+            others[str(top)] = commit
+        edited = edited or _is_edited(top, some)
+    if others:
+        found["others"] = others
+    return found, edited
+
+
+def _repository(path: Path) -> Path | None:
+    """The top folder of the git repository a file is in."""
+    return next((p for p in path.parents if (p / ".git").exists()), None)
+
+
+def _is_edited(top: Path, files: list[Path]) -> bool:
+    """Whether one of ``files``, all in the repository ``top``, is not as
+    in its commit."""
+    names = [p.relative_to(top).as_posix() for p in files]
     asked = ("status", "--porcelain", "--ignored", "--untracked-files=all", "--")
-    return bool((_git(root, "--literal-pathspecs", *asked, *names) or "").strip())
+    return bool((_git(top, "--literal-pathspecs", *asked, *names) or "").strip())
 
 
 def _git(folder: Path, *args: str) -> str | None:
