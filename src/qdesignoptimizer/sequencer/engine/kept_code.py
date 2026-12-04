@@ -1,14 +1,29 @@
-"""The code each study ran with, kept: ``out/code/<version>/``.
+"""The code each study ran with, kept in its own folder: ``<study>/code/``.
 
 ``result.json`` has only the version of the project's code (``code``, a
-hash, see ``code_change.py``). Here are the files it stands for, one copy
-per version however many studies ran with it: those the project names and
-every file of the user's own they import (``imports.py``). They lie as
-they are imported (``design.py``, ``lab/pads.py``), with ``files.json``
-saying where each was.
+hash, see ``code_change.py``). The files it stands for lie beside it, all
+of them, so a study folder that is moved or archived needs no other:
 
-With them a study can say what changed in the code since it ran, and a
-value whether the chip it was worked out on is still drawn by the same
+* the project's own files as they lie in the project (``design.py``,
+  ``simulations/sequencer.py``);
+* in ``imported/`` those from elsewhere that they import (``imports.py``),
+  as they are imported (``from coupler.pads import ...``:
+  ``imported/coupler/pads.py``);
+* in ``packages/`` the changes not committed of a package used from a git
+  folder;
+* ``files.json``: where each file was.
+
+In the project's ``out/code/`` are
+
+* ``<version>/``: the same for the code a design variable was set by hand
+  with, which is in no study's folder;
+* ``large/``: the files over ``LARGE_BYTES``, kept once for all studies;
+* ``changes.md``: the table of every change of the code
+  (``code_table.py``), and ``versions.json``, the versions in the order
+  they were used.
+
+With the copies a study can say what changed in the code since it ran, and
+a value whether the chip it was worked out on is still drawn by the same
 code. Only the files a design is built from count for that (the backend's
 ``design_code``); an edit of comments alone does not.
 """
@@ -27,20 +42,49 @@ from typing import Any, Iterable, NamedTuple
 
 from . import state as st
 from .code_change import code_hashes, version_of
-from .packages import commit_of
+from .code_table import (
+    HEAD,
+    TOO_LARGE,
+    Row,
+    code_at,
+    lines_of,
+    rows_of,
+    section,
+)
+from .packages import commit_of, is_edited
 from .queue import _rename
 
 log = logging.getLogger("qdesignoptimizer.sequencer.code")
 
 CODE_DIR = "code"
+#: In it: the files from outside the project, the packages' changes, and
+#: the list of all files.
+IMPORTED = "imported"
+PACKAGES_DIR = "packages"
 LIST_FILE = "files.json"
+USED_FILE = "versions.json"
+TABLE_FILE = "changes.md"
+#: A larger file (a layout the design reads) is kept once, in
+#: ``out/code/large/<hash>/``: a copy per study would fill the disk.
+LARGE_DIR = "large"
+LARGE_BYTES = 5_000_000
 
 
 class _File(NamedTuple):
-    name: str  # as imported: lab/pads.py
+    name: str  # in the copy: design.py, imported/coupler/pads.py
     path: Path  # where its contents are
     digest: str
     design: bool
+    large: bool = False
+
+
+class Copy(NamedTuple):
+    """The contents of one version of the code, read and not yet written."""
+
+    version: str
+    #: The files: their contents by name, but not the large ones'.
+    contents: dict[str, bytes]
+    listed: dict[str, dict[str, Any]]
 
 
 class Change(NamedTuple):
@@ -55,65 +99,152 @@ class Change(NamedTuple):
     text_only: bool
     #: The lines that changed, as a unified diff.
     diff: str
+    #: The same as a table.
+    rows: list[Row]
 
 
-def folder_of(project, version: str) -> Path:
-    """Where the code of a version is kept (it may not be there)."""
-    return Path(project.out) / CODE_DIR / (version or "none")
+def of_study(folder: Path) -> Path | None:
+    """Where a study's copy of the code is; None without one."""
+    path = Path(folder) / CODE_DIR
+    return path if (path / LIST_FILE).is_file() else None
 
 
-def is_kept(project, version: str) -> bool:
-    """Whether a copy of a version's code is there."""
-    return bool(version) and (folder_of(project, version) / LIST_FILE).is_file()
+def table_of(project) -> Path | None:
+    """The table of every change of the code; None before the first."""
+    path = Path(project.out) / CODE_DIR / TABLE_FILE
+    return path if path.is_file() else None
 
 
-def keep(project, hashes: dict[str, str]) -> bool:
-    """Keep a copy of the code ``hashes`` (``code_hashes``) is of, unless
-    there is one. False when a file is no longer what was hashed: then the
-    code changed meanwhile and nothing is kept."""
-    version = version_of(hashes)
-    if not version or is_kept(project, version):
-        return True
-    folder = folder_of(project, version)
-    part = folder.with_name(f".{version}-{uuid.uuid4().hex[:8]}")
-    listed = {}
+def find(project, version: str) -> Path | None:
+    """A copy of a version's code: the one kept for a value set by hand or
+    that of a study which ran with it; None without one."""
+    if not version:
+        return None
+    path = Path(project.out) / CODE_DIR / version
+    if _version_in(path) == version:
+        return path
+    # {study folder: version}, read once: there may be thousands.
+    known: dict[Path, str] = project.__dict__.setdefault("_code_of_studies", {})
+    archive = Path(project.out) / "archive"
+    folders = project.queue.completed()
+    folders += sorted(archive.iterdir()) if archive.is_dir() else []
+    for folder in folders:
+        if folder not in known:
+            copy = of_study(folder)
+            if copy is None and not (folder / st.RESULT_FILE).is_file():
+                continue  # only just started: it may come
+            known[folder] = _version_in(copy) if copy else ""
+        if known[folder] == version:
+            copy = of_study(folder)
+            if copy is not None:
+                return copy
+    return None
+
+
+def take(project, hashes: dict[str, str]) -> Copy | None:
+    """Read the code ``hashes`` (``code_hashes``) is of. None when a file
+    is no longer what was hashed: the code changed meanwhile."""
+    contents = {}
+    listed: dict[str, dict[str, Any]] = {}
+    for key, one in _now(project, hashes).items():
+        if one.digest == "missing":
+            continue
+        content = one.path.read_bytes()
+        if _digest(content) != one.digest:
+            return None
+        listed[key] = {
+            "file": one.name,
+            "hash": one.digest,
+            "design": one.design,
+            "from": str(one.path),
+        }
+        if one.large:
+            large = f"{LARGE_DIR}/{one.digest}/{one.path.name}"
+            listed[key]["large"] = f"{CODE_DIR}/{large}"
+            _write(Path(project.out) / CODE_DIR / large, content)
+        else:
+            contents[one.name] = content
+    return Copy(version_of(hashes), contents, listed)
+
+
+def write(copy: Copy, folder: Path) -> None:
+    """Write a copy of the code to ``folder``, whole or not at all."""
+    folder = Path(folder)
+    if (folder / LIST_FILE).is_file():
+        return
+    part = folder.with_name(f".{folder.name}-{uuid.uuid4().hex[:8]}")
     try:
-        for key, one in _now(project, hashes).items():
-            if one.digest == "missing":
-                continue
-            content = one.path.read_bytes()
-            if _digest(content) != one.digest:
-                return False
-            place = part / one.name
-            place.parent.mkdir(parents=True, exist_ok=True)
-            place.write_bytes(content)
-            listed[key] = {
-                "file": one.name,
-                "hash": one.digest,
-                "design": one.design,
-                "from": str(one.path),
-            }
-        part.mkdir(parents=True, exist_ok=True)
-        st.write_json(part / LIST_FILE, listed)
+        for name, content in copy.contents.items():
+            _write(part / name, content)
+        st.write_json(part / LIST_FILE, {"version": copy.version, "files": copy.listed})
         try:
             _rename(part, folder)
         except OSError:
-            if not is_kept(project, version):  # else another process did
+            if not (folder / LIST_FILE).is_file():  # else another process did
                 raise
-        return True
     finally:
         shutil.rmtree(part, ignore_errors=True)
 
 
 def keep_now(project) -> str:
-    """Keep the project's code as it is; its version ("" when there is none,
-    or no copy could be made)."""
+    """Keep the project's code as it is, for a value set by hand; its
+    version ("" when there is none, or no copy could be made)."""
     try:
-        hashes = code_hashes(project)
-        return version_of(hashes) if keep(project, hashes) else ""
+        copy = take(project, code_hashes(project))
+        if copy is None or not copy.version:
+            return ""
+        write(copy, Path(project.out) / CODE_DIR / copy.version)
     except Exception as exc:  # noqa: BLE001 -- the value is set without
         log.warning("no copy of the code is kept: %s", exc)
         return ""
+    note_used(project, copy.version, "a design variable was set")
+    return copy.version
+
+
+def note_used(project, version: str, what: str) -> dict[str, str]:
+    """Note that a version of the code is used now (``what``: for what),
+    and if it is another than the last one add what changed to the table
+    ``changes.md``. Returns the project's git commit: ``{"commit"}``, and
+    ``"changes"``, the folder that has them, if its code has some that are
+    not committed; {} without git."""
+    commit: dict[str, str] = {}
+    try:
+        commit = commit_of(Path(project.root))
+        if commit and is_edited(Path(project.root), code_hashes(project)):
+            commit["changes"] = CODE_DIR
+        if find(project, version) is not None:
+            _note(project, version, commit, what)
+    except Exception as exc:  # noqa: BLE001 -- a study must not fail on it
+        log.warning("the table of code changes is not written: %s", exc)
+    return commit
+
+
+def _note(project, version: str, commit: dict[str, str], what: str) -> None:
+    folder = Path(project.out) / CODE_DIR
+    used = {"version": version, "used": st.now(), **commit}
+    with st.file_lock(folder / ".versions.lock", wait=10.0):
+        seen = st.read_json(folder / USED_FILE) or []
+        last = seen[-1] if seen else None
+        if last and last["version"] == version:
+            # Committed since: from now on it is the code of that commit.
+            if {k: last[k] for k in ("commit", "changes") if k in last} != commit:
+                seen[-1] = {**used, "used": last["used"]}
+                st.write_json(folder / USED_FILE, seen)
+            return
+        if last:
+            table = folder / TABLE_FILE
+            old = table.read_text("utf-8") if table.is_file() else HEAD
+            new = section(
+                f"{used['used']}, {what}: {last['version']} → {version}",
+                code_at(last["version"], last),
+                code_at(version, commit),
+                changes(project, last["version"], version),
+            )
+            # The newest first, below the few lines that explain the table.
+            at = old.find("\n## ")
+            at = len(old) if at < 0 else at
+            st.write_text(table, old[:at] + new + old[at:])
+        st.write_json(folder / USED_FILE, [*seen, used])
 
 
 def changes(project, version: str, other: str | None = None) -> list[Change] | None:
@@ -140,14 +271,24 @@ def changes(project, version: str, other: str | None = None) -> list[Change] | N
             continue
         there = new or old
         assert there is not None
-        a, b = _content(old), _content(new)
+        what = "changed" if old and new else "added" if new else "removed"
+        design = bool((old and old.design) or (new and new.design))
+        if (old and old.large) or (new and new.large):
+            row = Row("", TOO_LARGE if old else None, TOO_LARGE if new else None)
+            found.append(Change(there.name, what, design, False, TOO_LARGE, [row]))
+            continue
+        a = _read(old.path) if old else None
+        b = _read(new.path) if new else None
+        if (old and a is None) or (new and b is None):
+            return None  # deleted from the copy, or being saved
         found.append(
             Change(
                 there.name,
-                "changed" if old and new else "added" if new else "removed",
-                bool((old and old.design) or (new and new.design)),
-                bool(old and new) and _same_code(there.name, a, b),
-                _diff(a, b),
+                what,
+                design,
+                _same_code(there.name, a, b),
+                _diff(a or b"", b or b""),
+                rows_of(a, b),
             )
         )
     if len(known) > 500:
@@ -215,26 +356,20 @@ def mark(files: list[str]) -> str:
     return f"design code changed since: {', '.join(files)}" if files else ""
 
 
-def keep_versions(project) -> dict[str, dict[str, str]]:
-    """What a study starting now runs with, for its ``result.json``:
-    ``{package: {"version"}}``, for one under git also its ``"commit"`` and,
-    changed since that, ``"changes"``: the file they are kept in. The
-    project's own commit is ``"project"``."""
+def keep_versions(project, folder: Path) -> dict[str, dict[str, str]]:
+    """The packages the study in ``folder``, starting now, runs with, for
+    its ``result.json``: ``{package: {"version"}}``, for one under git also
+    its ``"commit"`` and, changed since that, ``"changes"``: the file in
+    the study's folder that has them."""
     hook = getattr(project.backend, "code_packages", None)
     out: dict[str, dict[str, str]] = {}
     for name, one in (hook() if hook is not None else {}).items():
         one = dict(one)
         text = one.pop("diff", "")
         if text:
-            file = f"{name}-{_digest(text.encode('utf-8'))}.diff"
-            path = Path(project.out) / CODE_DIR / file
-            if not path.is_file():
-                st.write_text(path, text)
-            one["changes"] = f"{CODE_DIR}/{file}"
+            one["changes"] = f"{CODE_DIR}/{PACKAGES_DIR}/{name}.diff"
+            st.write_text(Path(folder) / one["changes"], text)
         out[name] = one
-    own = commit_of(Path(project.root))
-    if own:
-        out["project"] = own
     return out
 
 
@@ -249,57 +384,87 @@ def _now(project, hashes: dict[str, str]) -> dict[str, _File]:
     design = None if hook is None else {str(p) for p in hook()}
     hook = getattr(project.backend, "code_names", None)
     known = {} if hook is None else dict(hook())
+    root = Path(project.root).resolve()
     out: dict[str, _File] = {}
-    names: set[str] = set()
-    for text, digest in sorted(hashes.items()):
+    names: set[str] = {LIST_FILE}
+    # The project's own first: they lie in the copy as they do in it.
+    for text in sorted(hashes, key=lambda t: (root not in Path(t).parents, t)):
         path = Path(text)
-        base = known.get(text, path.name)
-        name, n = base, 2
-        while name.lower() in names or name == LIST_FILE:
-            name, n = f"{n}/{base}", n + 1
-        names.add(name.lower())
         try:
-            key = Path(os.path.relpath(path, project.root)).as_posix()
+            key = Path(os.path.relpath(path, root)).as_posix()
         except ValueError:  # on another drive
             key = path.as_posix()
-        out[key] = _File(name, path, digest, design is None or text in design)
+        own = root in path.parents
+        base = key if own else known.get(text, path.name)
+        name, n = base if own else f"{IMPORTED}/{base}", 2
+        while name.lower() in names:
+            # Two of one name, from two folders.
+            name, n = f"{n}/{base}" if own else f"{IMPORTED}_{n}/{base}", n + 1
+        names.add(name.lower())
+        try:
+            large = path.stat().st_size > LARGE_BYTES
+        except OSError:
+            large = False
+        out[key] = _File(
+            name, path, hashes[text], design is None or text in design, large
+        )
     return out
 
 
 def _kept(project, version: str) -> dict[str, _File] | None:
-    folder = folder_of(project, version)
-    listed = st.read_json(folder / LIST_FILE)
-    if not isinstance(listed, dict):
+    folder = find(project, version)
+    listed = None if folder is None else st.read_json(folder / LIST_FILE)
+    if folder is None or not isinstance(listed, dict):
         return None
     return {
         key: _File(
-            one["file"], folder / one["file"], one["hash"], bool(one.get("design"))
+            one["file"],
+            folder / one["file"],
+            one["hash"],
+            bool(one.get("design")),
+            "large" in one,
         )
-        for key, one in listed.items()
+        for key, one in listed["files"].items()
     }
 
 
-def _content(one: _File | None) -> bytes:
-    if one is None:
-        return b""
+def _version_in(copy: Path) -> str:
     try:
-        return one.path.read_bytes()
+        return str((st.read_json(copy / LIST_FILE) or {}).get("version") or "")
+    except (OSError, ValueError):
+        return ""
+
+
+def _write(path: Path, content: bytes) -> None:
+    """Write a file unless it is there (the large ones: whole or not)."""
+    if path.is_file() and path.stat().st_size == len(content):
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(f".{uuid.uuid4().hex[:8]}")
+    part.write_bytes(content)
+    os.replace(part, path)
+
+
+def _read(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
     except OSError:
-        return b""
+        return None
 
 
 def _diff(old: bytes, new: bytes) -> str:
-    if b"\0" in old or b"\0" in new:
-        return "(not text)"
-    a, b = (x.decode("utf-8", "replace").splitlines() for x in (old, new))
+    both = lines_of(old, new)
+    if isinstance(both, str):
+        return both
+    a, b = both
     # Without its two header lines: the file is named beside it.
     return "\n".join(list(difflib.unified_diff(a, b, lineterm=""))[2:])
 
 
-def _same_code(name: str, old: bytes, new: bytes) -> bool:
+def _same_code(name: str, old: bytes | None, new: bytes | None) -> bool:
     """Whether two versions of a Python file do the same: they differ in
     comments, docstrings or layout only."""
-    if not name.endswith(".py"):
+    if old is None or new is None or not name.endswith(".py"):
         return False
     try:
         return _meaning(old) == _meaning(new)

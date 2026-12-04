@@ -65,6 +65,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from . import kept_code as kc
 from . import state as st
 from .backend import StepResult
 from .code_change import (
@@ -76,7 +77,6 @@ from .code_change import (
     version_of,
 )
 from .job import ON_TARGET, JobError, load_job, parse_completed
-from .kept_code import keep, keep_versions
 from .lease import describe, read_lease
 from .project import Project
 from .queue import INPUTS, QueueError, load_job_from
@@ -122,6 +122,7 @@ class Runner:
         self._passed: set[tuple[str, str]] = set()  # reasons said once
         self._waiting = ""  # what it waits for, as last said
         self._code: dict[str, dict[str, str]] = {}  # code loaded, per project
+        self._copies: dict[str, kc.Copy | None] = {}  # its files, per project
         self._broken: dict[str, dict[str, str]] = {}  # code that did not load
         # The study being handled (set per study by _loop).
         self.project = next(iter(self.workspace.projects.values()))
@@ -536,18 +537,24 @@ class Runner:
 
     def _reload_if_changed(self, project) -> bool:
         """Reload a project's code before its next study if it changed
-        since it was loaded, and keep a copy of it (``kept_code``). False
+        since it was loaded, and read a copy of it for the study. False
         if it does not load: nothing of that project may run until it does
         (``self.state.message`` says why); it is tried again once the files
         change again."""
         for _ in range(5):
             if not self._reload(project):
                 return False
+            name = self.workspace.name_of(project)
+            copy = self._copies.get(name)
+            if copy is not None and copy.version == version_of(self._code[name]):
+                break
+            self._copies[name] = None
             try:
-                if keep(project, self._code[self.workspace.name_of(project)]):
-                    break
+                self._copies[name] = kc.take(project, self._code[name])
             except Exception as exc:  # noqa: BLE001 -- studies run without
                 log.warning("no copy of the code is kept: %s", exc)
+                break
+            if self._copies[name] is not None:
                 break
             # Saved between the load and the copy: load that instead.
         return True
@@ -950,12 +957,22 @@ class Runner:
             self.workspace.name_of(self.project), folder.name
         )
         self.state.save(out)
-        version = version_of(self._code.get(self.workspace.name_of(self.project), {}))
+        name = self.workspace.name_of(self.project)
+        version = version_of(self._code.get(name, {}))
+        copy = self._copies.get(name)
+        if version and copy is not None and copy.version == version:
+            try:
+                kc.write(copy, folder / kc.CODE_DIR)
+            except Exception as exc:  # noqa: BLE001 -- the study runs without
+                log.warning("%s: no copy of the code is kept: %s", shown, exc)
         try:
-            ran_with = keep_versions(self.project)
+            ran_with = kc.keep_versions(self.project, folder)
         except Exception as exc:  # noqa: BLE001 -- the study runs without
             log.warning("%s: the package versions are not recorded: %s", shown, exc)
             ran_with = {}
+        if version:
+            commit = kc.note_used(self.project, version, f"study {job_id}")
+            ran_with.update({"project": commit} if commit else {})
         record = {
             "id": job_id,
             self.backend.words.task: job.task,

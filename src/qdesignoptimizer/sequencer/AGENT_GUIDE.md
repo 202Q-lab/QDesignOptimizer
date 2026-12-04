@@ -411,8 +411,12 @@ repeat:
 
 If the chip's code changes (`design.py`, `names.py`, ... and the files
 they import) the runner reloads it before its next study, and records the
-code version each study used (`code` in `result.json`). A copy of that
-code is in `out/code/<version>/`. `code <study>` shows what changed since
+code version each study used (`code` in `result.json`). All of that code is
+in the study's own folder, in `code/`: the project's files as they lie in
+the project, those from elsewhere in `code/imported/` as they are imported.
+Every change from one version to the next is a table in
+`out/code/changes.md` (file, row, before, after, with the git commits),
+newest first. `code <study>` shows what changed since
 the study ran (`--against <study>`: between two of them). Where it says
 "design code changed since" (a study, a report, the design variables), the
 value was worked out on a chip drawn by other code: check that the change
@@ -448,6 +452,8 @@ A completed study is `out/completed/<id>_<start time>/`:
 - `inputs/` (the files as queued) and `resolved/` (as run, every value
   filled in; `resolved/r.json`: what it read of other studies, and from
   which studies);
+- `code/`: the project's code it ran with (`files.json` there: where each
+  file was);
 - `iterations.json` (per iteration: design variables, measured
   parameters, matrices); for a sweep `points.json` and `point_NN/` (each
   point's own folder, with its `study.log`);

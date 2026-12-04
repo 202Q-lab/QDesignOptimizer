@@ -59,6 +59,21 @@ def commit_of(folder: Path, diff: bool = False) -> dict[str, str]:
     return found
 
 
+def is_edited(folder: Path, files: Iterable[str | Path]) -> bool:
+    """Whether one of ``files`` is not as in the commit of the git folder
+    ``folder`` is in (those outside of it are not looked at)."""
+    top = _git(Path(folder), "rev-parse", "--show-toplevel")
+    if not top:
+        return False
+    root = Path(top.strip()).resolve()
+    inside = [p for p in (Path(f).resolve() for f in files) if root in p.parents]
+    if not inside:
+        return False
+    names = [p.relative_to(root).as_posix() for p in inside]
+    asked = ("status", "--porcelain", "--ignored", "--untracked-files=all", "--")
+    return bool((_git(root, "--literal-pathspecs", *asked, *names) or "").strip())
+
+
 def _git(folder: Path, *args: str) -> str | None:
     """What git says in ``folder``; None without git or a repository."""
     try:

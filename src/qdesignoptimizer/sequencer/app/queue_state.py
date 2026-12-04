@@ -47,6 +47,7 @@ from ..engine.code_change import (
     sequence_of,
     went_on,
 )
+from ..engine.code_table import code_at
 from ..engine.job import (
     JOB_FILE,
     JobError,
@@ -1516,7 +1517,7 @@ class Bridge:
             "job": raw,
             "files": files,
             "result": result,
-            "code": _code_of(project, result),
+            "code": _code_of(project, folder, result),
             "points": _points_of(folder) if kind == "completed" else [],
             "settings_keys": sorted(project.backend.settings_keys()),
             "optimization": project.words.optimization,
@@ -3598,7 +3599,7 @@ def _value_sources(project, name: str, campaign: str = "") -> dict:
     }
 
 
-def _code_of(project, result: dict) -> dict[str, Any]:
+def _code_of(project, folder, result: dict) -> dict[str, Any]:
     """The code a completed study ran with and what changed in it since
     (``kept_code``); {} for a study that did not record it."""
     version = str(result.get("code") or "")
@@ -3613,10 +3614,10 @@ def _code_of(project, result: dict) -> dict[str, Any]:
         "summary": kc.summary(found),
         "design": any(c.design and not c.text_only for c in found or []),
         "changes": [c._asdict() for c in found or []],
+        "before": code_at(version, (result.get("versions") or {}).get("project") or {}),
+        "table": str(kc.table_of(project) or ""),
         "versions": kc.versions_text(result.get("versions") or {}),
-        "folder": (
-            str(kc.folder_of(project, version)) if kc.is_kept(project, version) else ""
-        ),
+        "folder": str(kc.of_study(folder) or ""),
     }
 
 

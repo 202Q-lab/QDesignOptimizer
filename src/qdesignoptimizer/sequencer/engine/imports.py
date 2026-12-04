@@ -11,6 +11,7 @@ from __future__ import annotations
 import ast
 import importlib
 import importlib.util
+import os
 import sys
 import sysconfig
 import time
@@ -30,7 +31,7 @@ class Imported(NamedTuple):
     """What some files import."""
 
     #: The files themselves and the ones they import, of no package, each
-    #: with the name it is imported by: ``design.py``, ``lab/pads.py``.
+    #: with the name it is imported by: ``design.py``, ``coupler/pads.py``.
     files: dict[Path, str]
     #: The installed packages they import (``numpy``, ``qiskit_metal``).
     packages: set[str]
@@ -43,6 +44,9 @@ def imported(starts: Iterable[str | Path]) -> Imported:
     importlib.invalidate_caches()
     #: Each file, with the folder it is imported from (None: not known).
     files: dict[Path, Path | None] = {}
+    #: Files where one imports the other relative to itself: they are only
+    #: found again in the same folders.
+    together: list[tuple[Path, Path]] = []
     packages: set[str] = set()
     tops: dict[str, tuple[list[Path], Path | None] | None] = {}
     todo: list[tuple[Path, Path | None]] = [(Path(p).resolve(), None) for p in starts]
@@ -56,7 +60,9 @@ def imported(starts: Iterable[str | Path]) -> Imported:
             if level:
                 parts = module.split(".") if module else []
                 folders = list(path.parents)[level - 1 : level]
-                todo += [(p, root) for p in _modules(folders, None, parts, names)]
+                for p in _modules(folders, None, parts, names):
+                    together.append((path, p))
+                    todo.append((p, None))
                 continue
             top, *parts = module.split(".")
             if top in sys.stdlib_module_names:
@@ -74,13 +80,42 @@ def imported(starts: Iterable[str | Path]) -> Imported:
                 (p, above.resolve() if above else None)
                 for p in _modules(inside, own, parts, names)
             ]
-    return Imported({p: _name(p, root) for p, root in files.items()}, packages)
+    return Imported(_names(files, together), packages)
 
 
-def _name(path: Path, root: Path | None) -> str:
-    if root is not None and root in path.parents:
-        return path.relative_to(root).as_posix()
-    return path.name
+def _names(
+    files: dict[Path, Path | None], together: list[tuple[Path, Path]]
+) -> dict[Path, str]:
+    """Each file's path below the folder it is imported from. For a file no
+    import names (the design, a data file) that is the nearest such folder
+    it is in, else its own, or the one above all it imports relatively."""
+    group = {path: {path} for path in files}
+    for one, other in together:
+        # (A linked folder may be on another drive.)
+        if group[one] is not group[other] and one.anchor == other.anchor:
+            group[one] |= group[other]
+            for path in group[other]:
+                group[path] = group[one]
+    top = {
+        path: Path(os.path.commonpath([p.parent for p in members]))
+        for path, members in group.items()
+    }
+    roots = {root for root in files.values() if root is not None}
+    out: dict[Path, str] = {}
+    # The highest first: a file further down is in its folder.
+    for path in sorted(files, key=lambda p: (len(top[p].parts), p)):
+        known = files[path]
+        if known is not None and known in path.parents:
+            root = known
+        else:
+            around = {top[path], *top[path].parents}
+            # First that of a file it is imported relatively with.
+            theirs = {r for r in map(files.get, group[path]) if r is not None}
+            above = around & theirs or around & roots
+            root = max(above, key=lambda r: len(r.parts), default=top[path])
+            roots.add(root)
+        out[path] = path.relative_to(root).as_posix()
+    return out
 
 
 def _imports(path: Path) -> list[tuple[int, str, tuple[str, ...]]]:

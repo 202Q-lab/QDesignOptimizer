@@ -177,6 +177,11 @@ class FakeBackend(SwitchableStore):
         path = self.root / "code.py"
         return sorted(imported([path]).files) if path.exists() else []
 
+    def code_names(self) -> dict[str, str]:
+        """The name each of ``code_files`` is imported by."""
+        found = imported([self.root / "code.py"]).files
+        return {str(p): name for p, name in found.items()}
+
     def reload(self) -> None:
         self.calls.append(("reload", ""))
 

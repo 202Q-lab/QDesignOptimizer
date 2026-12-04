@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -18,6 +20,7 @@ from qdesignoptimizer.sequencer.engine import code_change as cc
 from qdesignoptimizer.sequencer.engine import kept_code as kc
 from qdesignoptimizer.sequencer.engine import packages, report
 from qdesignoptimizer.sequencer.engine import state as st
+from qdesignoptimizer.sequencer.engine.code_table import rows_of
 from qdesignoptimizer.sequencer.engine.imports import imported
 from qdesignoptimizer.sequencer.engine.runner import Runner
 from qdesignoptimizer.sequencer.engine.workspace import Workspace
@@ -67,6 +70,50 @@ def test_every_file_of_ones_own_is_found(tmp_path, monkeypatch):
     }
     assert found.packages == {"numpy", "qdesignoptimizer"}
     assert not any(name in sys.modules for name in ("kc_design", "kc_lab"))
+
+
+def test_the_folder_a_file_is_in_is_kept(tmp_path, monkeypatch):
+    def names(*starts):
+        return set(imported([tmp_path / s for s in starts]).files.values())
+
+    # A design named by its path, that nothing imports by name.
+    _write(
+        tmp_path / "chips",
+        design="from .coupler import pads, wide\nfrom .coupler.gap import g\n",
+        coupler__pads="from .. import names\n",
+        coupler__wide="",
+        coupler__gap="",
+        names="",
+        two__design="from ..coupler import pads\n",
+    )
+    (tmp_path / "chips/coupler/pads.gds").write_bytes(b"gds")
+    coupler = {"coupler/pads.py", "coupler/wide.py", "coupler/gap.py"}
+    expected = {"design.py", "names.py", "coupler/pads.gds"} | coupler
+    assert names("chips/design.py", "chips/coupler/pads.gds") == expected
+    assert names("chips/coupler/pads.gds", "chips/design.py") == expected
+    assert names("chips/two/design.py") == {
+        "two/design.py",
+        "coupler/pads.py",
+        "names.py",
+    }
+    # Imported by name as well: below the folder it is imported from.
+    monkeypatch.syspath_prepend(str(tmp_path))
+    _write(tmp_path, kc_main="from chips.design import x\n")
+    for starts in (
+        ("chips/design.py", "kc_main.py"),
+        ("kc_main.py", "chips/design.py"),
+    ):
+        assert names(*starts) == {
+            "kc_main.py",
+            "chips/design.py",
+            "chips/names.py",
+            *(f"chips/{name}" for name in coupler),
+        }
+    # Also when another import is from the folder further down.
+    monkeypatch.syspath_prepend(str(tmp_path / "chips"))
+    _write(tmp_path, kc_main="import kc_low\nfrom chips.design import x\n")
+    _write(tmp_path / "chips", kc_low="")
+    assert names("kc_main.py") >= {"kc_low.py", "chips/coupler/pads.py"}
 
 
 def test_a_file_that_does_not_parse_still_counts(tmp_path):
@@ -159,15 +206,164 @@ def _run(project, **kwargs):
     return next(p for p in project.queue.completed() if p.name.startswith(job_id))
 
 
-def test_a_study_keeps_the_code_it_ran_with(project):
-    folder = _run(project)
-    version = st.result_of(folder)["code"]
-    kept = kc.folder_of(project, version)
-    assert (kept / "code.py").read_text("utf-8") == "import kc_wing\nPAD = 1\n"
-    assert (kept / "kc_wing.py").is_file()
+def _files(copy):
+    return {p.relative_to(copy).as_posix() for p in copy.rglob("*") if p.is_file()}
+
+
+def test_every_study_has_the_code_it_ran_with_in_its_folder(project):
+    first, second = _run(project), _run(project)
+    for folder in (first, second):
+        copy = kc.of_study(folder)
+        assert copy == folder / "code"
+        assert _files(copy) == {"code.py", "kc_wing.py", "files.json"}
+        assert (copy / "code.py").read_text("utf-8") == "import kc_wing\nPAD = 1\n"
+    version = st.result_of(first)["code"]
     assert kc.changes(project, version) == []
-    _run(project)  # the same code: no second copy
-    assert [p.name for p in (project.out / "code").iterdir()] == [version]
+    assert kc.table_of(project) is None  # nothing changed
+    assert not (project.out / "code" / version).exists()
+    again = project.queue.requeue(first, project.words)
+    assert not (project.queue.folder(again) / "code").exists()
+
+
+def test_the_project_keeps_its_folders_and_the_rest_is_in_imported(
+    project, tmp_path, monkeypatch
+):
+    monkeypatch.syspath_prepend(str(tmp_path / "elsewhere"))
+    _write(
+        project.root,
+        code="import kc_wing, kc_pad, kc_lab.pads\n",
+        simulations__code="OTHER = 1\n",
+    )
+    _write(
+        tmp_path / "elsewhere",
+        kc_pad="P = 1\n",
+        kc_lab__pads="from . import shapes\n",
+        kc_lab__shapes="S = 1\n",
+    )
+    (tmp_path / "elsewhere/kc_lab/__init__.py").write_text("", "utf-8")
+    old = project.backend.code_files
+    more = project.root / "simulations/code.py"
+    project.backend.code_files = lambda: [*old(), str(more)]
+    first = _run(project)
+    copy = kc.of_study(first)
+    assert _files(copy) >= {
+        "code.py",
+        "simulations/code.py",
+        "imported/kc_pad.py",
+        "imported/kc_lab/pads.py",
+        "imported/kc_lab/shapes.py",
+    }
+    listed = json.loads((copy / "files.json").read_text("utf-8"))
+    assert listed["version"] == st.result_of(first)["code"]
+    (one,) = (f for f in listed["files"].values() if f["file"] == "imported/kc_pad.py")
+    assert Path(one["from"]) == (tmp_path / "elsewhere/kc_pad.py").resolve()
+    _write(tmp_path / "elsewhere", kc_lab__shapes="S = 2\n")
+    (change,) = kc.changes(project, listed["version"])
+    assert change.file == "imported/kc_lab/shapes.py"
+
+
+def test_a_study_without_its_copy_takes_none_from_the_others(project):
+    first = _run(project)
+    _write(project.root, kc_wing="WING = 2\n")
+    second = _run(project)
+    one, two = (st.result_of(f)["code"] for f in (first, second))
+    shutil.rmtree(first)
+    project.__dict__.pop("_code_changes")
+    assert kc.changes(project, one, two) is None
+    _write(project.root, kc_wing="WING = 3\n")
+    (change,) = kc.changes(project, two)
+    assert "-WING = 2" in change.diff
+    # Archived, it has its code with it.
+    project.archive([second])
+    project.__dict__.pop("_code_changes")
+    assert len(kc.changes(project, two)) == 1
+
+
+def test_a_large_file_is_kept_once_for_all_studies(project, monkeypatch):
+    monkeypatch.setattr(kc, "LARGE_BYTES", 1000)
+    layout_file = project.root / "pads.gds"
+    layout_file.write_bytes(b"\0" * 2000)
+    old = project.backend.code_files
+    project.backend.code_files = lambda: [*old(), str(layout_file)]
+    first = _run(project)
+    _write(project.root, kc_wing="WING = 2\n")
+    _run(project)
+    assert "pads.gds" not in _files(kc.of_study(first))
+    (kept,) = (project.out / "code" / "large").rglob("pads.gds")
+    assert kept.read_bytes() == b"\0" * 2000
+    version = st.result_of(first)["code"]
+    assert [c.file for c in kc.changes(project, version)] == ["kc_wing.py"]
+    layout_file.write_bytes(b"\1" * 2000)
+    found = {c.file: c for c in kc.changes(project, version)}
+    assert "too large" in found["pads.gds"].rows[0].after
+
+
+def test_every_change_of_the_code_is_in_one_table(project):
+    _run(project)
+    _write(project.root, kc_wing="# a | b\nWING = 2\n", kc_new="N = 1\n")
+    _write(project.root, code="import kc_wing, kc_new\nPAD = 1\n")
+    job = st.result_of(_run(project))["id"]
+    _run(project)  # the same code: no second table
+    table = kc.table_of(project).read_text("utf-8")
+    assert table.count("## ") == 1 and f"study {job}:" in table
+    assert "| file | row | before (version " in table
+    assert "| code.py | 1 | `import kc_wing` | `import kc_wing, kc_new` |" in table
+    assert "| kc_new.py |  |  | (new file, 1 lines) |" in table
+    assert "| kc_wing.py | 1 | `WING = 1` | `# a \\| b` |" in table
+    assert "| kc_wing.py | 2 |  | `WING = 2` |" in table
+    _write(project.root, kc_wing="WING = 3\n")
+    kc.keep_now(project)
+    table = kc.table_of(project).read_text("utf-8")
+    assert table.startswith("# Changes of the project's code")
+    assert table.index("WING = 3") < table.index("import kc_wing, kc_new")
+
+
+def test_the_table_names_the_commits(project):
+    def git(*args):
+        who = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=0"]
+        done = subprocess.run(
+            ["git", *who, *args], cwd=project.root, check=True, capture_output=True
+        )
+        return done.stdout.decode().strip()
+
+    try:
+        git("init", "-q")
+        git("add", "code.py", "kc_wing.py", "sequencer.py")
+        git("commit", "-q", "-m", "one")
+    except (OSError, subprocess.CalledProcessError):
+        pytest.skip("no git")
+    one = git("rev-parse", "HEAD")
+    ran = st.result_of(_run(project))
+    assert ran["versions"]["project"] == {"commit": one}
+    _write(project.root, kc_wing="WING = 2\n")
+    ran = st.result_of(_run(project))
+    assert ran["versions"]["project"] == {"commit": one, "changes": "code"}
+    head = f"| before (commit {one[:8]}) | after (commit {one[:8]} + changes not"
+    assert head in kc.table_of(project).read_text("utf-8")
+    # Committed afterwards: the next change is from that commit.
+    git("commit", "-q", "-a", "-m", "two")
+    two = git("rev-parse", "HEAD")
+    _run(project)
+    _write(project.root, kc_wing="WING = 3\n")
+    _run(project)
+    assert f"| before (commit {two[:8]}) |" in kc.table_of(project).read_text("utf-8")
+
+
+def test_the_rows_of_a_change():
+    rows = [tuple(r) for r in rows_of(b"a\nb\nc\n", b"new\na\nB\nc\n")]
+    assert rows == [("1", None, "new"), ("2 → 3", "b", "B")]
+    assert rows_of(b"a\n\n", b"a\n")[0].before == ""
+    assert "line ends" in rows_of(b"a\n", b"a\r\n")[0].after
+    assert rows_of(b"\0", b"\0\1")[0].after == "(not text)"
+    assert "too large" in rows_of(b"a\n" * 2_000_000, b"a")[0].after
+    assert rows_of(b"a\nb\n", None)[0].before == "(a file of 2 lines)"
+
+
+def test_a_table_that_cannot_be_written_stops_no_study(project):
+    _run(project)
+    (project.out / "code" / "versions.json").write_text("{broken", "utf-8")
+    assert st.result_of(_run(project))["status"] == st.DONE
+    assert kc.keep_now(project)
 
 
 def test_an_edit_of_an_imported_file_is_a_code_change(project):
@@ -207,8 +403,7 @@ def test_comments_docstrings_and_layout_do_not_count(project):
 def test_code_without_a_copy_cannot_be_compared(project):
     folder = _run(project)
     version = st.result_of(folder)["code"]
-    for path in sorted((project.out / "code").rglob("*"), reverse=True):
-        path.unlink() if path.is_file() else path.rmdir()
+    shutil.rmtree(folder / "code")
     assert kc.changes(project, version) == []  # it is today's
     _write(project.root, kc_wing="WING = 2\n")
     assert kc.changes(project, version) is None
@@ -219,23 +414,24 @@ def test_code_without_a_copy_cannot_be_compared(project):
 def test_a_file_saved_while_it_is_copied_is_not_kept_as_the_old_one(project):
     hashes = cc.code_hashes(project)
     _write(project.root, kc_wing="WING = 2\n")
-    assert kc.keep(project, hashes) is False
-    assert list((project.out / "code").glob("*")) == []
-    assert kc.keep_now(project) == cc.code_version(project)
+    assert kc.take(project, hashes) is None
+    version = kc.keep_now(project)
+    assert version == cc.code_version(project)
+    # For a value set by hand: in no study's folder.
+    assert kc.find(project, version) == project.out / "code" / version
 
 
-def test_two_files_of_one_name_are_both_kept(project):
-    (project.root / "lib").mkdir()
-    _write(project.root, lib__code="OTHER = 1\n")
-    both = [project.root / "code.py", project.root / "lib/code.py"]
+def test_two_files_of_one_name_are_both_kept(project, tmp_path):
+    both = [tmp_path / "a/kc_x.py", tmp_path / "b/kc_x.py"]
+    _write(tmp_path, a__kc_x="X = 1\n", b__kc_x="X = 2\n")
     project.backend.code_files = lambda: both
     version = kc.keep_now(project)
-    kept = kc.folder_of(project, version)
-    assert (kept / "code.py").read_text("utf-8").endswith("PAD = 1\n")
-    assert (kept / "2/code.py").read_text("utf-8") == "OTHER = 1\n"
-    _write(project.root, lib__code="OTHER = 2\n")
+    copy = kc.find(project, version)
+    assert (copy / "imported/kc_x.py").read_text("utf-8") == "X = 1\n"
+    assert (copy / "imported_2/kc_x.py").read_text("utf-8") == "X = 2\n"
+    _write(tmp_path, b__kc_x="X = 3\n")
     (change,) = kc.changes(project, version)
-    assert change.file == "2/code.py" and "+OTHER = 2" in change.diff
+    assert change.file == "imported_2/kc_x.py" and "+X = 3" in change.diff
 
 
 def test_a_hook_that_fails_stops_no_study(project):
@@ -325,7 +521,8 @@ def test_a_completed_study_shows_what_changed(project):
     assert data["code"]["design"] is True
     shown = str(layout.details(data, {"task": "task"}))
     assert "the design's code changed since: kc_wing.py" in shown
-    assert "+WING = 2" in shown
+    assert "Th('now')" in shown and "before (version " in shown
+    assert "Td(children='WING = 1'" in shown and "Td(children='WING = 2'" in shown
 
 
 def test_the_command_line_shows_what_changed(project, capsys):

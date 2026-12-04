@@ -397,7 +397,8 @@ Once the package is installed, `qdo-seq` and `qdo-seq-gui` are the same
 two commands (`qdo-seq <project> list`, `qdo-seq-gui <project>`).
 
 A completed study is in `out/completed/<id>_<start time>/`: the files it
-ran from (`inputs/` as queued, `resolved/` as run), `result.json`,
+ran from (`inputs/` as queued, `resolved/` as run), the project's code it
+ran with (`code/`), `result.json`,
 `study.log`, `convergence.png`, a picture of what it simulated, and QDO's
 own `.npy` and `_design_variables.json`.
 
@@ -610,8 +611,13 @@ qdesignoptimizer.sequencer guide` prints them. A chip project's own
   restart it: the whole sequence is queued again as a new sequence
   (`s008`, same name, each study noting `restarted_from: s007`) and the
   rest of the old one goes on hold; its results stay.
-- **The code each study ran with is kept**, one copy per version, in
-  `out/code/<version>/`, and `result.json` has the versions of
+- **The code each study ran with is kept** in its own folder, in `code/`:
+  the project's files as they lie in the project, and in `code/imported/`
+  those from elsewhere, as they are imported (`from coupler.pads import ...` is
+  `imported/coupler/pads.py`). Only a file over 5 MB (a large GDS) is kept once
+  for all studies, in `out/code/large/`. `out/code/changes.md` is a table
+  of every change, newest first: file, row, before and after, with the git
+  commits. `result.json` has the versions of
   QDesignOptimizer and qiskit-metal (with the git commit, and the changes
   not committed, of one used from a git folder). A completed study shows
   what changed in the code since, line by line (or `code <study>`). A

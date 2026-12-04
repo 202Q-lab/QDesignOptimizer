@@ -780,8 +780,11 @@ def _code(args, workspace: Workspace) -> int:
     result = st.result_of(path)
     version = str(result.get("code") or "")
     print(f"{path.name} ran with code {version or '(not recorded)'}")
-    if kc.is_kept(project, version):
-        print(f"  kept in {kc.folder_of(project, version).resolve()}")
+    if kc.of_study(path) is not None:
+        print(f"  kept in {(path / kc.CODE_DIR).resolve()}")
+    table = kc.table_of(project)
+    if table is not None:
+        print(f"  every change of the code: {table.resolve()}")
     if result.get("versions"):
         print(f"  {kc.versions_text(result['versions'])}")
     other = None

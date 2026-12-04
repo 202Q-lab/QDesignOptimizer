@@ -2159,19 +2159,20 @@ def _points_table(points: list) -> Any:
     )
 
 
-#: Lines of a file's changes shown; the command ``code`` prints them all.
+#: Rows of a file's changes shown; the command ``code`` prints them all.
 CODE_LINES = 400
 
 
 def _code_view(code: dict) -> Any:
     """What changed in the project's code since a study ran: a line, and
-    when opened the changed lines and where its own copy is."""
+    when opened the table of the changed lines and where its copy is."""
 
-    def line(text: str) -> Any:
-        # Green or red behind what was added or taken away.
-        colour = {"+": "#2e6b3a", "-": "#7d3535"}.get(text[:1])
-        style = {"background": colour} if colour else {}
-        return html.Div(text or " ", style=style)
+    def cell(text: str | None, colour: str) -> Any:
+        # Red or green behind a line that was, or is; nothing where none is.
+        style = {"whiteSpace": "pre-wrap", "fontFamily": "monospace"}
+        if text is not None:
+            style["background"] = colour
+        return html.Td(text or "", style=style)
 
     parts: list[Any] = []
     if code.get("versions"):
@@ -2180,19 +2181,37 @@ def _code_view(code: dict) -> Any:
         parts.append(
             html.Div(f"The code it ran with: {code['folder']}", className="qs-small")
         )
+    if code.get("table"):
+        parts.append(
+            html.Div(f"Every change of the code: {code['table']}", className="qs-small")
+        )
+    rows = []
     for change in code.get("changes") or []:
-        text = change["diff"].splitlines()
-        more = len(text) - CODE_LINES
         note = " (comments or layout only)" if change["text_only"] else ""
-        parts += [
-            html.Div([html.B(change["file"]), f" {change['what']}{note}"]),
-            html.Pre(
-                [line(t) for t in text[:CODE_LINES]]
-                + ([line(f"... {more} more lines")] if more > 0 else []),
-                className="qs-pre",
-                style={"maxHeight": "320px"},
-            ),
-        ]
+        for row, before, after in change["rows"][:CODE_LINES]:
+            rows.append(
+                html.Tr(
+                    [
+                        html.Td(change["file"] + note),
+                        html.Td(row),
+                        cell(before, "#fbdcdc"),
+                        cell(after, "#d6f2dc"),
+                    ]
+                )
+            )
+        more = len(change["rows"]) - CODE_LINES
+        if more > 0:
+            rows.append(html.Tr([html.Td(change["file"]), html.Td(f"{more} more")]))
+    if rows:
+        head = ("file", "row", f"before ({code['before']})", "now")
+        parts.append(
+            html.Div(
+                html.Table(
+                    [html.Tr([html.Th(h) for h in head]), *rows], className="qs-table"
+                ),
+                style={"maxHeight": "420px", "overflow": "auto", "marginTop": "6px"},
+            )
+        )
     summary = f"Code: {code['summary']}"
     return html.Details(
         [html.Summary(html.B(summary) if code.get("design") else summary), *parts],

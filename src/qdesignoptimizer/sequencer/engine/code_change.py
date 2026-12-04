@@ -4,7 +4,7 @@ A project names its code (``code_files()`` on the backend: for QDO the
 chip's ``design.py``, ``names.py``, its ``sequencer.py`` ... and the files
 these import). Every run records the version of that code it ran with
 (``code`` in result.json, a hash of the files' contents; the files
-themselves are in ``out/code/<version>/``, see ``kept_code.py``).
+themselves are in its ``code/``, see ``kept_code.py``).
 
 * A study on its own just runs on the code there is when it starts: the
   runner reloads the project's code before the next study whenever it
