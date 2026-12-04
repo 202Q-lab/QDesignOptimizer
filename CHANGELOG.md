@@ -12,8 +12,14 @@ All notable changes to this project will be documented in this file.
   `CapacitanceMatrixStudy` and the decay studies based on it
 - `close_ansys(sweep_recovery_files=True)` also deletes the recovery files of Ansys, which otherwise
   can block its next start
-- Warnings when the results of two modes may be mixed up: if the junction of a mode participates more
-  in another mode, and if a scattering study gives a very different kappa than the eigenmode simulation
+- The eigenmodes are identified by their fields, so that their results belong to the right mode even if
+  the modes have another order in frequency than their targets. A mode is recognized by the energy in
+  its junction (`junction_setup(mode)`) and in the current on its component (`name_mode(mode)`). The
+  eigenmode results have a new column `Mode` with the names. Modes without a junction or component of
+  their own are still named in the order of their target frequencies.
+- Warnings when the results of two modes may be mixed up: if the eigenmodes are a mixture of several
+  modes, if the junction of a mode participates more in another mode, and if a scattering study gives a
+  very different kappa than the eigenmode simulation
 
 ### Changed
 - **The default wire bonds are smaller, which changes the simulated geometry.** The wire bond span

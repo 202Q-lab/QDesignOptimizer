@@ -18,6 +18,7 @@ from qiskit_metal.qlibrary.core import QComponent
 from qiskit_metal.renderers.renderer_ansys.hfss_renderer import QHFSSRenderer
 from qiskit_metal.renderers.renderer_ansys.q3d_renderer import QQ3DRenderer
 
+from qdesignoptimizer import design_analysis
 from qdesignoptimizer.design_analysis import DesignAnalysis
 from qdesignoptimizer.design_analysis_types import DesignAnalysisState, MiniStudy
 from qdesignoptimizer.sim_capacitance_matrix import CapacitanceMatrixStudy
@@ -214,10 +215,19 @@ def fake_ansys(monkeypatch):
             index=pd.MultiIndex.from_tuples([("0", 0), ("0", 1)]),
         )
 
+    def render_design(self, **_):
+        self.assign_perfE = []
+
+    def get_energy_shares(pinfo, _conductors, _jj_setup, freqs_GHz):
+        # The fields which are read must be those of the eigenmodes
+        assert isinstance(pinfo.setup, pyEPR.ansys.HfssEMSetup)
+        return pd.DataFrame(index=range(len(freqs_GHz)))
+
+    monkeypatch.setattr(design_analysis, "get_energy_shares", get_energy_shares)
     capacitances = pd.DataFrame([[1.0, -1.0], [-1.0, 1.0]], ["a", "b"], ["a", "b"])
     for owner, name, replacement in [
         (EPRanalysis, "get_frequencies", get_frequencies),
-        (QHFSSRenderer, "render_design", lambda *_, **__: None),
+        (QHFSSRenderer, "render_design", render_design),
         (QHFSSRenderer, "get_params", lambda *_: None),
         (QQ3DRenderer, "render_design", lambda *_, **__: None),
         (QQ3DRenderer, "get_capacitance_matrix", lambda *_, **__: (capacitances, "fF")),

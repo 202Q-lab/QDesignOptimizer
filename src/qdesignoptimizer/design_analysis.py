@@ -26,6 +26,11 @@ from qdesignoptimizer.design_analysis_types import (
     SimulationResults,
 )
 from qdesignoptimizer.logger import dict_log_format, log
+from qdesignoptimizer.mode_identification import (
+    assign_modes,
+    get_energy_shares,
+    get_mode_shares,
+)
 from qdesignoptimizer.sim_capacitance_matrix import (
     CapacitanceMatrixStudy,
     ModeDecayStudy,
@@ -217,6 +222,9 @@ class DesignAnalysis:
         a larger system. True: will disable automatic checks for which modes are required.
 
     """
+
+    _identified_modes: Optional[Dict[Mode, int]] = None
+    """Eigenmode index of each mode in the latest eigenmode simulation, if it could be identified."""
 
     def __init__(
         self,
@@ -550,9 +558,56 @@ class DesignAnalysis:
         eig_results["Freq. (Hz)"] = eig_results["Freq. (GHz)"] * 1e9
         eig_results["Kappas (Hz)"] = eig_results["Kappas (kHz)"] * 1e3
 
+        self._identify_modes(eig_results)
         self._update_optimized_params(eig_results)
 
         return eig_results
+
+    def _identify_modes(self, eig_results: pd.DataFrame):
+        """Identify the eigenmodes by their fields and add their names to the eigenmode results.
+
+        If this fails, the modes are named in the order of their target frequencies.
+        """
+        self._identified_modes = None
+        target_order = [mode for mode, _ in self.get_simulated_modes_sorted()]
+        # The surfaces for the participation ratios unite all metal into a single object
+        conductors = (
+            [] if self.mini_study.surface_properties else self.renderer.assign_perfE
+        )
+        try:
+            energy_shares = get_energy_shares(
+                self.pinfo,
+                conductors,
+                self.mini_study.jj_setup,
+                eig_results["Freq. (GHz)"],
+            )
+            mode_shares = get_mode_shares(
+                energy_shares,
+                target_order,
+                self.mini_study.jj_setup,
+                self.mini_study.qiskit_component_names,
+            )
+            self._identified_modes = assign_modes(mode_shares, target_order)
+        except Exception as error:
+            log.warning(
+                "The eigenmodes could not be identified by their fields (%s: %s). They are named in "
+                "the order of their target frequencies.",
+                type(error).__name__,
+                error,
+            )
+        else:
+            log.info(
+                "Share of the energy of each eigenmode in the modes\n%s",
+                mode_shares.round(3).to_string(),
+            )
+
+        mode_idx = self._get_mode_idx_map()
+        eig_results["Mode"] = sorted(mode_idx, key=lambda mode: mode_idx[mode])
+        if list(eig_results["Mode"]) != target_order:
+            log.info(
+                "The eigenmodes have another order in frequency than their targets: %s",
+                ", ".join(eig_results["Mode"]),
+            )
 
     def run_epr(self):
         """Run EPR, requires design with junctions."""
@@ -683,7 +738,7 @@ class DesignAnalysis:
 
     def _update_optimized_params(self, eig_result: pd.DataFrame):
 
-        for idx, (mode, freq) in enumerate(self.get_simulated_modes_sorted()):
+        for mode, idx in self._get_mode_idx_map().items():
             freq = eig_result["Freq. (Hz)"].iloc[idx]
             decay = eig_result["Kappas (Hz)"].iloc[idx]
 
@@ -697,6 +752,8 @@ class DesignAnalysis:
         Returns:
             dict: object {mode: idx}
         """
+        if self._identified_modes is not None:
+            return self._identified_modes
         all_modes = self.get_simulated_modes_sorted()
         mode_idx = {}
         for idx_i, (mode, _) in enumerate(all_modes):
@@ -737,9 +794,9 @@ class DesignAnalysis:
     def _warn_if_modes_have_swapped(self):
         """Warn if a junction participates most in another mode than its own.
 
-        Modes are named in the order of their target frequencies, so the names are wrong if the
-        simulated frequencies have another order. Junctions which do not belong to a simulated
-        mode according to their Lj_variable are not checked.
+        This means that the modes are mixed, or that they could not be identified by their fields
+        and have another order in frequency than their targets. Junctions which do not belong to a
+        simulated mode according to their Lj_variable are not checked.
         """
         for junction, setup in self.jj_setups_to_include_in_epr.items():
             participations = {
@@ -754,9 +811,8 @@ class DesignAnalysis:
                     continue
                 log.warning(
                     "The junction of %s participates more in the mode named %s (%.2f) than in %s "
-                    "(%.2f). The modes have probably swapped order in frequency, so that their "
-                    "frequencies, kappas and nonlinearities are mixed up. Modes are named in the "
-                    "order of their target frequencies.",
+                    "(%.2f). The frequencies, kappas and nonlinearities of these modes are probably "
+                    "mixed up.",
                     mode,
                     strongest,
                     participations[strongest],
@@ -803,7 +859,7 @@ class DesignAnalysis:
 
     def _get_eigenmode_result(self, mode: Mode) -> pd.Series:
         """Get the eigenmode result of a mode."""
-        # Eigenmode results are ordered by frequency, not as in mini_study.modes
+        # Eigenmode results are ordered by frequency
         return self.eig_result.iloc[self._get_mode_idx_map()[mode]]
 
     def _run_scattering_study(
@@ -888,8 +944,10 @@ class DesignAnalysis:
                 figures of the scattering studies as png files. Needs plot_settings.
 
         Note:
-            Assumes modes are simulated in the same order as target frequencies for correct assignment.
-            Mismatched orders will cause incorrect parameter mapping.
+            The eigenmodes are identified by the share of their energy in the junctions and the
+            conductors of each mode. A mode owns the component ``name_mode(mode)`` and the junctions
+            of ``junction_setup(mode)``. Modes which have neither of them are named in the order of
+            their target frequencies.
         """
         if not system_optimized_params == {}:
             self.is_system_optimized_params_initialized = True
