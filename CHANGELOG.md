@@ -45,6 +45,8 @@ All notable changes to this project will be documented in this file.
   the chip in the eigenmode simulation, since their coordinates in mm were read as metres. They are
   now also perfect conductors, since the aluminum of HFSS is not superconducting and would add a
   loss to the modes.
+- Surface participation studies crashed while the screen of the computer was locked, since they copied
+  the metal through the Windows clipboard
 
 
 ## [0.2.0] - 2026-10-07

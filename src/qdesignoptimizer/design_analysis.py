@@ -127,9 +127,42 @@ class _ComGeometryModeler:
             ],
         )
 
-    def clone(self, name):
-        self._oeditor.Copy(["NAME:Selections", "Selections:=", name])
-        return list(self._oeditor.Paste())
+    def clone(self, name, new_name):
+        """Copy an object in place, without the clipboard.
+
+        Copy and Paste of HFSS use the Windows clipboard, which is not available
+        while the screen is locked. HFSS refuses to duplicate with zero shift, so the
+        copy is made 1 mm to the side and moved back.
+        """
+        copy = self._oeditor.DuplicateAlongLine(
+            ["NAME:Selections", "Selections:=", name, "NewPartsModelFlag:=", "Model"],
+            [
+                "NAME:DuplicateToAlongLineParameters",
+                "CreateNewObjects:=",
+                True,
+                "XComponent:=",
+                "1mm",
+                "YComponent:=",
+                "0mm",
+                "ZComponent:=",
+                "0mm",
+                "NumClones:=",
+                "2",  # the original and one copy
+            ],
+            ["NAME:Options", "DuplicateAssignments:=", False],
+        )[0]
+        self.move(copy, ["-1mm", "0mm", "0mm"])
+        self._oeditor.ChangeProperty(
+            [
+                "NAME:AllTabs",
+                [
+                    "NAME:Geometry3DAttributeTab",
+                    ["NAME:PropServers", copy],
+                    ["NAME:ChangedProps", ["NAME:Name", "Value:=", new_name]],
+                ],
+            ]
+        )
+        return new_name
 
     def thicken_sheet(self, name, thickness, both_sides=False):
         self._oeditor.ThickenSheet(
@@ -667,8 +700,7 @@ class DesignAnalysis:
         self._geom.section("main", "XY")
         cloned_polygon_names = []
         for obj in filtered_metal:
-            self._geom.clone(obj)
-            cloned_polygon_names.append(obj + "1")
+            cloned_polygon_names.append(self._geom.clone(obj, obj + "1"))
             self._geom.subtract("main_Section1", cloned_polygon_names[-1], False)
         self._geom.subtract("main_Section1", filtered_metal, True)
         self._geom.create_group("main_Section1", group_name="substrate_air")
@@ -676,8 +708,7 @@ class DesignAnalysis:
         # metal-substrate
         cloned_polygon_name = []
         for obj in filtered_metal:
-            self._geom.clone(obj)
-            cloned_polygon_name.append(obj + "2")
+            cloned_polygon_name.append(self._geom.clone(obj, obj + "2"))
         self._geom.unite(cloned_polygon_name, False)
         self._geom.create_group(cloned_polygon_name, group_name="metal_substrate")
 
