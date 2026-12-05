@@ -8,6 +8,9 @@ All notable changes to this project will be documented in this file.
 ### Added
 - Scattering parameter studies, which extract the kappa of a resonator by fitting a driven-modal
   simulation (`ScatteringParametersStudy`, set through `MiniStudy.scattering_parameters_studies`)
+- New dependency `resonator-tools`, which fits the scattering parameters. It is imported with
+  `qdesignoptimizer`, so existing environments need a new `poetry install`
+  (or `pip install resonator-tools==2.1.0`)
 - `hfss_wire_bond_size`, `hfss_wire_bond_offset` and `hfss_wire_bond_threshold` options for
   `CapacitanceMatrixStudy` and the decay studies based on it
 - `close_ansys(sweep_recovery_files=True)` also deletes the recovery files of Ansys, which otherwise
