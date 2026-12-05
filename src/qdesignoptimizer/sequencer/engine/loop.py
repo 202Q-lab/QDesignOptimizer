@@ -53,7 +53,7 @@ from typing import Any
 from . import state as st
 from .backend import SequenceEntry, SequenceSpec
 from .job import parse_completed
-from .kept_code import changed_design
+from .kept_code import changed_design, find, same_code
 
 log = logging.getLogger("qdesignoptimizer.sequencer.loop")
 
@@ -809,7 +809,15 @@ def _code_of(project, state: dict, block: dict) -> str | None:
             runs += _done_runs(project, sid)[-1:]
     codes = [str(c) for c in (st.result_of(p).get("code") for p in runs) if c]
     outdated = changed_design(project, codes)
-    return next((c for c in codes if c in outdated), codes[-1] if codes else None)
+    # One there is no copy of may be other code: ``set_values`` then takes
+    # no value as found to hold, and records today's code, which can be
+    # marked later on.
+    kept = [c for c in codes if find(project, c) is not None]
+    unknown = [c for c in codes if c not in kept and not same_code(project, c)]
+    return next(
+        (c for c in kept if c in outdated),
+        unknown[-1] if unknown else kept[-1] if kept else None,
+    )
 
 
 def _done_runs(project, job_id: str) -> list[Path]:

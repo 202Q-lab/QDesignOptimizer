@@ -77,6 +77,7 @@ from .code_change import (
 )
 from .job import ON_TARGET, JobError, load_job, parse_completed
 from .lease import describe, read_lease
+from .packages import note_loaded
 from .project import Project
 from .queue import INPUTS, QueueError, load_job_from
 from .resolve import results_for, write_record
@@ -193,6 +194,8 @@ class Runner:
             )
             self._open_log()
             log.info("runner started in %s", out)
+            # The commits of the packages loaded with the projects.
+            note_loaded()
             _keep_awake(True)  # a multi-hour queue must not let Windows sleep
             aborted: list[str] = []
             for project in self.workspace.projects.values():
@@ -427,8 +430,8 @@ class Runner:
         except Exception:  # noqa: BLE001 -- logged; the study is fine
             log.exception("%s: could not record the values that hold", shown)
             return
-        if not mine or mine in outdated:
-            return
+        if not mine or mine in outdated or kc.find(self.project, mine) is None:
+            return  # without a copy it could never be marked again
         held = {
             k: v
             for k, v in found.items()
@@ -485,11 +488,15 @@ class Runner:
         pauses at a study being edited: nothing after it is looked at."""
         edited, waiting, undecided, broken = [], [], {}, []
         codes: dict[str, dict[str, str]] = {}  # as it is now, per project
+        # Why each sequence waits: worked out once per look at the queue.
+        seen: dict[str, str] = {}
         for key in keys:
             project, job_id = self.workspace.locate(key)
             name = self.workspace.name_of(project)
             if name not in codes:
-                codes[name] = code_hashes(project, fresh=True)
+                # Asked again of a project whose code did not load: a file
+                # it lacked may be there now.
+                codes[name] = code_hashes(project, fresh=name in self._broken)
             if name in self._broken and codes[name] == self._broken[name]:
                 # Its code does not load; the other projects go on.
                 if name not in broken:
@@ -535,9 +542,11 @@ class Runner:
                     key, f"{key} waits for {why}: running the next study first"
                 )
                 continue
-            held = hold_reason(project, job, version_of(codes[name]))
+            sequence = self.workspace.key(name, sequence_of(job))
+            if sequence not in seen:
+                seen[sequence] = hold_reason(project, job, version_of(codes[name]))
+            held = seen[sequence]
             if held:
-                sequence = self.workspace.key(name, sequence_of(job))
                 undecided[sequence] = held
                 self._say_once(
                     key, f"{key} waits: {held}: running the next study first"
@@ -579,7 +588,21 @@ class Runner:
             if self._copies[name][0] is not None:
                 break
             # Saved between the load and the copy: load that instead.
+        if self._copies[name][0] is None:
+            # Without a copy, the commit still says what it is.
+            self._copies[name] = None, kc.commit_now(project, self._code[name])
         return True
+
+    def _held_now(self, job_id: str) -> bool:
+        """Whether a study ``_next`` picked waits for a decision on its
+        sequence after all, with the code as it is just before it starts
+        (``_next`` looked with a list of the files kept up to 30 s)."""
+        try:
+            job = load_job(self.project.queue.folder(job_id), self.project.words)
+        except Exception:  # noqa: BLE001 -- its own check reports it
+            return False
+        name = self.workspace.name_of(self.project)
+        return bool(hold_reason(self.project, job, version_of(self._code[name])))
 
     def _reload(self, project) -> bool:
         name = self.workspace.name_of(project)
@@ -675,6 +698,8 @@ class Runner:
                     self.state.save(out)
                 time.sleep(WAIT_S)
                 continue
+            if self._held_now(job_id):
+                continue  # the list of files asked again shows other code
             shown = key
             # Claim first, check second: from here on the GUI cannot
             # edit the folder, so the study that runs is the one checked.
@@ -822,7 +847,8 @@ class Runner:
         for run in runs:  # newest first
             if run == Path(folder) or not (run / sw.POINTS_FILE).is_file():
                 continue
-            if (st.result_of(run).get("code") or "") != (version or ""):
+            ran = str(st.result_of(run).get("code") or "")
+            if ran != (version or "") and not kc.same_code(self.project, ran, version):
                 continue
             if any(held(run / d / n) != mine[d, n] for d, n in parts):
                 continue
@@ -912,6 +938,7 @@ class Runner:
                 self.backend.resolve_inputs(place, point_job)
                 self.backend.before_step(point_job)
                 step = self.backend.run(place, point_job)
+                note_loaded()  # the packages the run loaded first
                 record.update(status=st.DONE, message=step.message)
                 record.update(_last_iteration(place))
                 record["outputs"] = dict(step.outputs)
@@ -1055,6 +1082,7 @@ class Runner:
             else:
                 self.backend.before_step(job)
                 result = self.backend.run(folder, job)
+                note_loaded()  # the packages the run loaded first
             if job.analysis and not stopped:
                 # After the run, before the checks and the write-back: a
                 # failing analysis writes nothing back.

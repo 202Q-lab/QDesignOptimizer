@@ -167,20 +167,35 @@ def take(project, hashes: dict[str, str]) -> Copy | None:
 def write(copy: Copy, folder: Path) -> None:
     """Write a copy of the code to ``folder``, whole or not at all."""
     folder = Path(folder)
-    if (folder / LIST_FILE).is_file():
+    if _version_in(folder) == copy.version:
         return
     part = folder.with_name(f".{folder.name}-{uuid.uuid4().hex[:8]}")
+    old = folder.with_name(f".{folder.name}-old-{uuid.uuid4().hex[:8]}")
+    moved = False
     try:
         for name, content in copy.contents.items():
             _write(part / name, content)
         st.write_json(part / LIST_FILE, {"version": copy.version, "files": copy.listed})
+        if (folder / LIST_FILE).is_file() and not _version_in(folder):
+            # Kept by an earlier release, without its version: ``find``
+            # would never take it. (One with it is another process's.)
+            _rename(folder, old)
+            moved = True
         try:
             _rename(part, folder)
         except OSError:
-            if not (folder / LIST_FILE).is_file():  # else another process did
+            if moved and not folder.exists():
+                try:
+                    _rename(old, folder)  # put back: better than none
+                    moved = False
+                except OSError:
+                    pass
+            if _version_in(folder) != copy.version:  # else another process did
                 raise
     finally:
         shutil.rmtree(part, ignore_errors=True)
+        if moved:
+            shutil.rmtree(old, ignore_errors=True)
 
 
 def take_now(project, hashes: dict[str, str]) -> tuple[Copy | None, dict[str, Any]]:
@@ -191,21 +206,29 @@ def take_now(project, hashes: dict[str, str]) -> tuple[Copy | None, dict[str, An
     copy = take(project, hashes)
     if copy is None:
         return None, {}
-    commit: dict[str, Any] = {}
-    try:
-        commit, edited = code_commits(Path(project.root), hashes)
-        if edited:
-            commit["changes"] = CODE_DIR
-    except Exception as exc:  # noqa: BLE001 -- kept without
-        log.warning("the commit of the code is not known: %s", exc)
+    commit = commit_now(project, hashes)
     if code_hashes(project) != hashes:
         return None, {}  # saved meanwhile
     return copy, commit
 
 
-def keep_now(project) -> str:
-    """Keep the project's code as it is, for a value set by hand; its
-    version ("" when there is none, or no copy could be made)."""
+def commit_now(project, hashes: dict[str, str]) -> dict[str, Any]:
+    """The project's git commit, for the code ``hashes`` is of (as in
+    ``take_now``); {} when it cannot be told."""
+    try:
+        commit, edited = code_commits(Path(project.root), hashes)
+    except Exception as exc:  # noqa: BLE001 -- recorded without
+        log.warning("the commit of the code is not known: %s", exc)
+        return {}
+    if edited:
+        commit["changes"] = CODE_DIR
+    return commit
+
+
+def keep_now(project, what: str = "a design variable was set") -> str:
+    """Keep the project's code as it is, for a value set by hand (or
+    ``what`` else it is kept for, in the table of changes); its version
+    ("" when there is none, or no copy could be made)."""
     try:
         for _ in range(3):
             copy, commit = take_now(project, code_hashes(project, fresh=True))
@@ -217,7 +240,7 @@ def keep_now(project) -> str:
     except Exception as exc:  # noqa: BLE001 -- the value is set without
         log.warning("no copy of the code is kept: %s", exc)
         return ""
-    note_used(project, copy.version, commit, "a design variable was set")
+    note_used(project, copy.version, commit, what)
     return copy.version
 
 
@@ -288,8 +311,10 @@ def _changes(project, version: str, other: str | None) -> list[Change] | None:
     if (version, to) in known:
         return list(known[version, to])
     before = _kept(project, version)
+    if before is None:
+        return None
     after = _now(project, hashes) if other is None else _kept(project, other)
-    if before is None or after is None:
+    if after is None:
         return None
     _drop_moved(before, after)
     found = []
@@ -342,6 +367,41 @@ def _drop_moved(before: dict[str, _File], after: dict[str, _File]) -> None:
             del before[old], after[name]
 
 
+def same_code(project, version: str, other: str | None = None) -> bool:
+    """Whether ``version`` of the code is the same as ``other`` (today's
+    for None): the same version, or copies of the two in which no file is
+    otherwise (a file only moved, or a version counted otherwise before).
+    An edit of comments alone counts as a change here."""
+    if not version:
+        return False
+    hashes = code_hashes(project)
+    today = version_of(hashes)
+    if version == (today if other is None else other):
+        return True
+    if other in (None, today) and version == _counted_before(hashes):
+        return True  # a study that ran before copies were kept
+    try:
+        return changes(project, version, other) == []
+    except Exception:  # noqa: BLE001 -- not known to be the same
+        _log_once(project, version)
+        return False
+
+
+def _counted_before(hashes: dict[str, str]) -> str:
+    """The version of ``hashes`` as it was counted before copies of the
+    code were kept: in the order of the files' full paths."""
+    return version_of(dict(sorted(hashes.items())))
+
+
+def _log_once(project, version: str) -> None:
+    """Say that a version cannot be compared, once (it is asked again at
+    each look at the queue)."""
+    logged: set = project.__dict__.setdefault("_code_logged", set())
+    if version not in logged:
+        logged.add(version)
+        log.exception("%s: its code cannot be compared", version)
+
+
 def changed_design(project, versions: Iterable[str]) -> dict[str, list[str]]:
     """Of ``versions``, those whose design code is not today's:
     ``{version: [the files that changed]}``. One without a copy is left
@@ -351,7 +411,7 @@ def changed_design(project, versions: Iterable[str]) -> dict[str, list[str]]:
         try:
             found = changes(project, version) or []
         except Exception:  # noqa: BLE001 -- a mark is left out, nothing else
-            log.exception("%s: its code cannot be compared", version)
+            _log_once(project, version)
             continue
         files = [c.file for c in found if c.design and not c.text_only]
         if files:
@@ -450,23 +510,27 @@ def _kept(project, version: str) -> dict[str, _File] | None:
     listed = None if folder is None else st.read_json(folder / LIST_FILE)
     if folder is None or not isinstance(listed, dict):
         return None
-    return {
-        one["file"]: _File(
-            one["file"],
-            folder / one["file"],
-            one["hash"],
-            bool(one.get("design")),
-            "large" in one,
-        )
-        for one in listed["files"].values()
-    }
+    try:
+        return {
+            one["file"]: _File(
+                one["file"],
+                folder / one["file"],
+                one["hash"],
+                bool(one.get("design")),
+                "large" in one,
+            )
+            for one in listed["files"].values()
+        }
+    except (KeyError, TypeError, AttributeError):
+        return None  # a damaged list: not compared
 
 
 def _version_in(copy: Path) -> str:
     try:
-        return str((st.read_json(copy / LIST_FILE) or {}).get("version") or "")
+        listed = st.read_json(copy / LIST_FILE)
     except (OSError, ValueError):
         return ""
+    return str(listed.get("version") or "") if isinstance(listed, dict) else ""
 
 
 def _write(path: Path, content: bytes) -> None:

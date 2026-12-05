@@ -38,7 +38,7 @@ from .job import (
     parse_completed,
     slug_name,
 )
-from .kept_code import changed_design, keep_now
+from .kept_code import changed_design, find, keep_now
 from .lease import LeaseHeld, check_free, drop_lease, lease_guard
 from .loading import load_backend
 from .queue import HOLD, FolderQueue, QueueError, _rename, started_key
@@ -193,6 +193,8 @@ class Project:
             and theirs.get(k) in outdated
             and k in codes
             and codes[k] not in outdated
+            # Without a copy it could never be marked again.
+            and find(self, codes[k]) is not None
         }
 
         def settle() -> None:
@@ -291,14 +293,24 @@ class Project:
         updates = {k: v for k, v in values.items() if before.get(k) != v}
         ask = getattr(self.backend, "value_codes", None)
         codes = dict(ask(key)) if ask is not None and len(updates) < len(values) else {}
+        given = code
+        if code and find(self, code) is None:
+            # No copy of it to compare with later: recorded with today's.
+            code = None
         outdated = changed_design(self, [*codes.values(), code or ""])
         held = {
             k: v
             for k, v in values.items()
             if k not in updates and codes.get(k, "") in outdated
         }
-        if code in outdated:
-            held = {}  # worked out with other code than today's again
+        if given is not None and (code is None or code in outdated):
+            # Worked out with other code than today's, or with code there
+            # is no copy of: not known to hold with today's.
+            held = {}
+        if code is None and (updates or held):
+            code = keep_now(self)
+            if not code:
+                held = {}  # without a copy it could never be marked again
         changed = {}
         if updates:
             wrote = self.commit(updates, key)

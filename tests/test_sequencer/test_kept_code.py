@@ -164,12 +164,20 @@ def test_the_folders_a_source_adds_are_worked_out(tmp_path):
     # What refers to itself comes to an end.
     again = [f"x = f{n}(x, x) + x" for n in range(40)]
     assert folders(*again, "sys.path.append(x)") == []
+    deep = ["p = Path(__file__)", *["p = p / 'x'"] * 250, "sys.path.append(str(p))"]
+    folders(*deep)  # no RecursionError
+    # Only folders the file can be said to add.
+    assert folders("sys.path.insert(0, os.sep.join(['a', 'b']))") == []
+    assert folders("sys.path.append('lab')", "sys.path.append(os.getcwd())") == []
+    local = ["def f():", "    LAB = 'C:/'", "LAB = str(Path(__file__).parent)"]
+    assert folders(*local, "sys.path.append(LAB)") == [tmp_path / "a/b"]
 
 
 def test_a_file_named_like_a_standard_module_is_found(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(tmp_path))
-    _write(tmp_path, kc_std="import trace, statistics, time\n", trace="T = 1\n")
-    _write(tmp_path, time="never imported: built in\n")
+    _write(tmp_path, kc_std="import trace, statistics, time, types\n", trace="")
+    # Never read: built in, and loaded before anything of the project's.
+    _write(tmp_path, time="", types="")
     found = imported([tmp_path / "kc_std.py"])
     assert set(found.files.values()) == {"kc_std.py", "trace.py"}
     assert found.packages == set()
@@ -448,6 +456,14 @@ def test_a_commit_made_while_a_study_is_checked_is_not_its(project, monkeypatch)
     Runner(project).run()
     (folder,) = (p for p in project.queue.completed() if p.name.startswith(job_id))
     assert now["commit"] == "two"
+    assert st.result_of(folder)["versions"]["project"] == {"commit": "one"}
+
+
+def test_a_study_without_a_copy_of_its_code_has_its_commit(project, monkeypatch):
+    monkeypatch.setattr(kc, "code_commits", lambda *_: ({"commit": "one"}, False))
+    monkeypatch.setattr(kc, "take", lambda *_: None)
+    folder = _run(project)
+    assert kc.of_study(folder) is None
     assert st.result_of(folder)["versions"]["project"] == {"commit": "one"}
 
 
@@ -900,3 +916,228 @@ def test_the_command_line_shows_what_changed(project, capsys):
     assert "-WING = 1\n+WING = 3" in out and "kept in" in out
     assert cli.main([adapter, "code", first.name, "--against", second.name]) == 0
     assert "-WING = 1\n+WING = 2" in capsys.readouterr().out
+
+
+# -- what the last reviews found ------------------------------------------------------
+
+
+def test_a_folder_joined_by_another_name_is_found(tmp_path):
+    def folders(*lines):
+        found = added(ast.parse("\n".join(lines)), tmp_path / "a/b/design.py")
+        return [Path(f) for f in (*found.front, *found.back)]
+
+    lib = [tmp_path / "a/b/lib"]
+    assert (
+        folders(
+            "from os.path import join, dirname",
+            "sys.path.insert(0, join(dirname(__file__), 'lib'))",
+        )
+        == lib
+    )
+    assert (
+        folders(
+            "import os.path as osp",
+            "sys.path.append(osp.join(osp.dirname(__file__), 'lib'))",
+        )
+        == lib
+    )
+    assert (
+        folders(
+            "from pathlib import Path as P",
+            "sys.path.append(str(P(__file__).parent / 'lib'))",
+        )
+        == lib
+    )
+    # Worked out inside a function, with its own names.
+    assert (
+        folders(
+            "def setup(here=None):",
+            "    lab = os.path.dirname(__file__)",
+            "    sys.path.insert(0, os.path.join(lab, 'lib'))",
+            "    sys.path.append(here)",
+            "here = 'C:/elsewhere'",
+        )
+        == lib
+    )
+    # A join of the file's own is no path's, nor one of a text named path.
+    own = ("def join(*a):", "    pass", "sys.path.append(join('C:/a', 'b'))")
+    assert folders(*own) == []
+    assert folders("path = 'C:/x'", "sys.path.append(path.join(['C:/a', 'b']))") == []
+    # Given by a function to the module's name.
+    assert (
+        folders(
+            "ROOT = None",
+            "def setup():",
+            "    global ROOT",
+            "    ROOT = os.path.dirname(__file__)",
+            "setup()",
+            "sys.path.insert(0, os.path.join(ROOT, 'lib'))",
+        )
+        == lib
+    )
+    # Made absolute from the folder a process started in: none.
+    assert folders("sys.path.append(os.path.abspath('lib'))") == []
+    assert folders("sys.path.append(str(Path('lib').resolve()))") == []
+
+
+def test_a_file_named_like_a_standard_module_counts_the_same_everywhere():
+    import statistics  # noqa: F401 -- loaded here, not in a new worker
+
+    from qdesignoptimizer.sequencer.engine import imports
+
+    assert not imports._taken("statistics")
+    assert imports._taken("re") and imports._taken("sys")
+    # What it takes as loaded is, in every process that opens a project.
+    src = Path(imports.__file__).parents[3]
+    code = (
+        f"import sys; sys.path.insert(0, {str(src)!r}); "
+        "import qdesignoptimizer.sequencer.engine.project; "
+        "from qdesignoptimizer.sequencer.engine.imports import _LOADED_FIRST; "
+        "print(sorted(n for n in _LOADED_FIRST if n not in sys.modules))"
+    )
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", code],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=120,
+    )
+    assert done.stdout.strip() == "[]"
+
+
+def test_the_files_are_still_known_while_the_backend_cannot_say(project, monkeypatch):
+    version = cc.code_version(project, fresh=True)
+
+    def restarting():
+        raise RuntimeError("the worker is restarting")
+
+    monkeypatch.setattr(project.backend, "code_files", restarting)
+    assert cc.code_version(project, fresh=True) == version
+    _write(project.root, kc_wing="WING = 2\n")
+    assert cc.code_version(project) not in ("", version)
+
+
+def test_a_damaged_copy_is_not_compared_and_said_once(project, caplog):
+    folder = _run(project)
+    version = st.result_of(folder)["code"]
+    damaged = {"version": version, "files": {"code.py": {}}}
+    (folder / "code/files.json").write_text(json.dumps(damaged), "utf-8")
+    _write(project.root, kc_wing="WING = 2\n")
+    assert kc.changes(project, version) is None
+    assert not kc.same_code(project, version) and not kc.same_code(project, version)
+    assert kc.changed_design(project, [version]) == {}
+    assert "cannot be compared" not in caplog.text
+
+
+def test_opening_a_project_reads_no_git(project, monkeypatch):
+    from qdesignoptimizer.sequencer.engine import runner as runner_module
+    from qdesignoptimizer.sequencer.engine.project import open_project
+
+    noted = []
+    monkeypatch.setattr(packages, "note_loaded", lambda: noted.append("open"))
+    monkeypatch.setattr(runner_module, "note_loaded", lambda: noted.append("run"))
+    open_project(project.root / "sequencer.py")
+    assert noted == []
+    # Where studies run: once the projects are open, and after each run.
+    _run(project)
+    assert noted.count("run") >= 2
+
+
+def test_a_value_set_without_a_copy_of_the_code_keeps_its_mark(tuned, monkeypatch):
+    from qdesignoptimizer.sequencer.engine import project as project_module
+
+    _write(tuned.root, kc_wing="WING = 2\n")
+    assert _marked(tuned)
+    monkeypatch.setattr(project_module, "keep_now", lambda project, *what: "")
+    value = tuned.store_values()["A_value"]
+    assert tuned.set_values("", {"A_value": value}, why="it holds") == {}
+    assert _marked(tuned)
+
+
+def test_a_loops_value_of_code_without_a_copy_has_todays(project):
+    store = project.backend.store_path
+    store.write_text(json.dumps({"A_value": 9.0, "B_value": 5.0}), "utf-8")
+    first = _run(project)
+    old = st.result_of(first)["code"]
+    shutil.rmtree(first / "code")
+    project.__dict__.pop("_code_of_studies", None)
+    _write(project.root, kc_wing="WING = 2\n")
+    state = {"until_run": first.name, "latest": {}}
+    # Other code, of which there is no copy: none of its values holds.
+    assert loop._code_of(project, state, {"B_value": {"value": 6.0}}) == old
+    project.set_values("", {"B_value": 6.0}, why="a loop", code=old)
+    assert project.backend.value_codes("")["B_value"] == cc.code_version(project)
+    _write(project.root, kc_wing="WING = 3\n")
+    assert _marked(project)
+
+
+def test_a_campaign_value_of_code_without_a_copy_takes_no_mark_away(tuned):
+    held = tuned.store_values()["A_value"]
+    tuned.new_campaign("again")
+    _write(tuned.root, kc_wing="WING = 2\n")
+    assert _marked(tuned)
+    source = {
+        "study": "",
+        "task": "",
+        "code": "0123456789ab",  # a study's whose copy is gone
+        "set_by": "me",
+        "why": "it holds",
+        "folder": "",
+        "written": st.now(),
+        "campaign": "again",
+    }
+    tuned.backend.note_commit({"A_value": held}, {"A_value": held}, source)
+    assert tuned.backend.value_codes("again")["A_value"] == "0123456789ab"
+    assert tuned.promote("again") == {}
+    assert _marked(tuned)
+
+
+def test_a_decision_holds_once_a_file_is_only_moved(project, tmp_path, monkeypatch):
+    lib = tmp_path / "lib"
+    monkeypatch.syspath_prepend(str(lib))
+    _write(lib, a_far="A = 1\n")  # imported/a_far.py, after code.py
+    _write(project.root, code="import kc_wing, a_far\n")
+    cc.decide(project, "s001", cc.CONTINUE)
+    decided = cc.decisions(project)["s001"]["code"]
+    assert kc.find(project, decided) is not None
+    (lib / "a_far.py").rename(project.root / "a_far.py")  # before it now
+    assert cc.code_version(project, fresh=True) != decided
+    assert kc.same_code(project, decided)
+    # Said so in the table, not as an empty one.
+    kc.keep_now(project)
+    assert "Files only moved" in kc.table_of(project).read_text("utf-8")
+
+
+def test_a_study_from_before_copies_were_kept_is_of_todays_code(
+    project, tmp_path, monkeypatch
+):
+    outside = tmp_path / "outside"
+    monkeypatch.syspath_prepend(str(outside))
+    _write(outside, kc_far="F = 1\n")
+    _write(project.root, code="import kc_wing, kc_far\n")
+    hashes = cc.code_hashes(project, fresh=True)
+    before = dict(sorted(hashes.items()))  # by full path, as it was counted
+    assert list(before) != list(hashes)
+    old = cc.version_of(before)
+    assert kc.same_code(project, old)
+    _write(project.root, kc_wing="WING = 2\n")
+    assert not kc.same_code(project, old)
+
+
+def test_a_copy_kept_by_an_earlier_release_is_written_anew(project):
+    version = cc.code_version(project, fresh=True)
+    earlier = Path(project.out) / kc.CODE_DIR / version
+    earlier.mkdir(parents=True)
+    (earlier / "files.json").write_text(json.dumps({"files": {}}), "utf-8")
+    assert kc.keep_now(project) == version
+    assert kc.find(project, version) == earlier
+    assert "code.py" in _files(earlier)
+    # Another process's, with its version, is left as it is.
+    listed = earlier / "files.json"
+    stamp = listed.stat().st_mtime_ns
+    kc.write(kc.take(project, cc.code_hashes(project)), earlier)
+    assert listed.stat().st_mtime_ns == stamp
+    # A list that is no list at all is no copy.
+    listed.write_text("[]", "utf-8")
+    project.__dict__.pop("_code_of_studies", None)
+    assert kc.find(project, version) is None

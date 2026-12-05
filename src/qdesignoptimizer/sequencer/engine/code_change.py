@@ -42,7 +42,9 @@ CONTINUE, RESTART = "continue", "restart"
 
 
 #: How long the list of a project's code files is kept: asking a backend
-#: in a worker process is a round trip, and the list hardly changes.
+#: in a worker process is a round trip, and the list hardly changes. It is
+#: asked again before a study starts and before a copy is kept
+#: (``code_hashes(fresh=True)``).
 FILES_KEPT_S = 30.0
 #: In a copy of the code (``kept_code.py``): the list of its files, and the
 #: files from outside the project.
@@ -59,19 +61,23 @@ def code_names(project) -> dict[str, str]:
     kept = project.__dict__.get("_code_files")
     if kept is not None and time.monotonic() - kept[0] < FILES_KEPT_S:
         return dict(kept[1])
-
-    def ask(name: str) -> Any:
-        hook = getattr(project.backend, name, None)
-        try:
-            return (hook() if hook is not None else None) or {}
-        except Exception:  # noqa: BLE001 -- no code named, nothing compared
-            return {}
-
+    try:
+        hook = getattr(project.backend, "code_files", None)
+        files = {str(Path(p)) for p in (hook() if hook is not None else None) or []}
+        hook = getattr(project.backend, "code_names", None)
+        known = dict((hook() if hook is not None else None) or {})
+    except Exception:  # noqa: BLE001 -- asked again next time
+        # Not known this instant (a worker restarting): the last list
+        # there was (kept apart: the one above is dropped when the code
+        # changes), rather than "no code", which would let a held
+        # sequence run on. Asked again only as the list would be: a
+        # worker that is asked starts again, which takes seconds.
+        known = dict(project.__dict__.get("_code_files_known") or {})
+        project.__dict__["_code_files"] = (time.monotonic(), known)
+        return dict(known)
     root = Path(project.root).resolve()
-    known = ask("code_names")
     out: dict[str, str] = {}
     taken = {LIST_FILE}
-    files = {str(Path(p)) for p in ask("code_files")}
     for text in sorted(files, key=lambda t: (root not in Path(t).parents, t)):
         path = Path(text)
         own = root in path.parents
@@ -84,6 +90,7 @@ def code_names(project) -> dict[str, str]:
         out[text] = name
     out = dict(sorted(out.items(), key=lambda item: item[1]))
     project.__dict__["_code_files"] = (time.monotonic(), out)
+    project.__dict__["_code_files_known"] = out
     return dict(out)
 
 
@@ -135,7 +142,10 @@ def code_version(project, fresh: bool = False) -> str:
 
 
 def version_of(hashes: dict[str, str]) -> str:
-    """The short hash of a ``code_hashes`` result ("" for none)."""
+    """The short hash of a ``code_hashes`` result ("" for none), in its
+    order: two files of one name that swap contents are other code. The
+    same files under other names (moved) give another version, which
+    ``kept_code.same_code`` finds to be the same code."""
     if not hashes:
         return ""
     text = "\n".join(f"{Path(k).name} {v}" for k, v in hashes.items())
@@ -186,11 +196,20 @@ def hold_reason(project, job: Job, current: str | None = None) -> str:
     current = code_version(project) if current is None else current
     if not current:
         return ""
+    from .kept_code import same_code
+
+    def same(version: str) -> bool:
+        # Compared through the copies when the versions differ: a file
+        # only moved is the same code.
+        return version == current or (
+            current == code_version(project) and same_code(project, version)
+        )
+
     before = ran_with(project, sequence)
-    if not before or before <= {current}:
+    if not before or all(same(v) for v in before):
         return ""
     decided = decisions(project).get(sequence) or {}
-    if decided.get("choice") == CONTINUE and decided.get("code") == current:
+    if decided.get("choice") == CONTINUE and same(str(decided.get("code") or "")):
         return ""
     return (
         f"the code changed since {sequence} began: continue it on the new "
@@ -237,7 +256,12 @@ def decide(project, sequence: str, choice: str, workspace=None) -> list[str]:
     """
     if choice not in (CONTINUE, RESTART):
         raise QueueError(f"choose {CONTINUE} or {RESTART}, not {choice!r}")
-    current = code_version(project, fresh=True)
+    from .kept_code import keep_now
+
+    # Kept, so the decision still holds once a file is only moved.
+    current = keep_now(project, f"{sequence}: {choice}") or code_version(
+        project, fresh=True
+    )
     record: dict[str, Any] = {"choice": choice, "code": current, "at": st.now()}
     made: list[str] = []
     from .loop import is_loop_id, restart_round

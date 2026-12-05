@@ -21,12 +21,18 @@ _loaded: dict[str, dict[str, str]] = {}
 
 def note_loaded() -> None:
     """Read the git commits of the packages loaded so far, for
-    ``versions``: called right after a project was loaded."""
+    ``versions``: called where studies run, once the projects are loaded
+    and after each run (a package is often first imported by a study),
+    and at each ``versions``. Not when a project is opened: a command
+    that runs no study would wait for git."""
     for name in PACKAGES:
         if name in sys.modules and name not in _loaded:
-            folder = _folder(name)
-            if folder is not None and not _in_library(folder):
-                _loaded[name] = commit_of(folder, diff=True)
+            try:
+                folder = _folder(name)
+                if folder is not None and not _in_library(folder):
+                    _loaded[name] = commit_of(folder, diff=True)
+            except Exception:  # noqa: BLE001 -- read at the next versions()
+                continue
 
 
 def versions(names: Iterable[str] = ()) -> dict[str, dict[str, Any]]:

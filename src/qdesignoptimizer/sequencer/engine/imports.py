@@ -16,7 +16,7 @@ import sys
 import sysconfig
 import time
 from functools import lru_cache
-from importlib.machinery import PathFinder
+from importlib.machinery import FrozenImporter, PathFinder
 from pathlib import Path
 from typing import Iterable, NamedTuple
 
@@ -25,6 +25,17 @@ from .search_folders import Added, added
 #: Recorded as packages (``packages.py``) and not followed, also when they
 #: are not installed but on the path: a project's own code is what it adds.
 PACKAGES = ("qdesignoptimizer", "qiskit_metal", "pyEPR")
+#: Modules of Python's own library that every process here has loaded
+#: before a project's code: Python itself, and the sequencer on its way
+#: to it. A file of the project's of one of these names is never read.
+_LOADED_FIRST = frozenset(
+    "abc ast base64 bisect calendar codecs collections contextlib copyreg "
+    "datetime dis encodings enum fnmatch functools genericpath importlib "
+    "inspect io keyword linecache locale ntpath opcode operator os pathlib "
+    "posixpath re reprlib select selectors shutil site stat string struct "
+    "sysconfig tempfile textwrap threading token tokenize types typing "
+    "warnings weakref zipimport".split()
+)
 
 
 class _Read(NamedTuple):
@@ -96,8 +107,8 @@ def _follow(starts: Iterable[str | Path], folders: Added) -> tuple[Imported, Add
                     todo.append((p, None))
                 continue
             top, *parts = module.split(".")
-            if top in sys.builtin_module_names:
-                continue  # no file can take its place
+            if _taken(top):
+                continue  # no file of the project's can take its place
             if top not in tops:
                 tops[top] = None if top in PACKAGES else _own(top, folders)
             found = tops[top]
@@ -186,7 +197,11 @@ def _said(path: Path) -> _Read:
                 and not first.value.startswith(".")
             ):
                 found.append((0, first.value, ()))
-    _read[path] = _Read(stamp, found, added(tree, path))
+    try:
+        adds = added(tree, path)
+    except Exception:  # noqa: BLE001 -- what it imports still counts
+        adds = Added([], [])
+    _read[path] = _Read(stamp, found, adds)
     return _read[path]
 
 
@@ -217,6 +232,19 @@ def _in(folders: list[Path], name: str) -> tuple[list[Path], list[Path]]:
         if (folder / name).is_dir():
             inside.append(folder / name)
     return [], inside
+
+
+def _taken(top: str) -> bool:
+    """Whether Python would never read a file of this name: a module built
+    into it or frozen into it (``os``), or one of its own library that is
+    loaded before a project's code (``types``, ``re``). A file ``trace.py``
+    of the project's is read. Not what this process has loaded: that
+    differs between the GUI, the runner and a worker."""
+    if top in sys.builtin_module_names:
+        return True
+    if top not in sys.stdlib_module_names:
+        return False
+    return top in _LOADED_FIRST or FrozenImporter.find_spec(top) is not None
 
 
 def _spec(top: str, folders: Added):

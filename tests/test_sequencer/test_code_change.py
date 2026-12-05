@@ -6,6 +6,7 @@ reloads too and says its pictures are out of date."""
 from __future__ import annotations
 
 import io
+import json
 
 import pytest
 
@@ -54,6 +55,42 @@ def _half_run_sequence(project, n=3):
     for job_id in ids[1:]:
         project.unpark(job_id)
     return ids
+
+
+def test_the_same_code_counted_as_another_version_holds_nothing(project):
+    ids = _half_run_sequence(project)
+    (folder,) = project.queue.completed()
+    # As an earlier release counted it, or with a file moved.
+    for path, key in (
+        (folder / "result.json", "code"),
+        (folder / "code/files.json", "version"),
+    ):
+        data = json.loads(path.read_text("utf-8"))
+        data[key] = "0123456789ab"
+        path.write_text(json.dumps(data), "utf-8")
+    project.__dict__.pop("_code_of_studies", None)
+    assert cc.hold_reason(project, project.job(ids[1])) == ""
+    _change_code(project)
+    assert cc.hold_reason(project, project.job(ids[1]))
+
+
+def test_a_file_made_after_the_list_was_read_holds_the_sequence(project, monkeypatch):
+    monkeypatch.syspath_prepend(str(project.root))
+    _change_code(project, "import kc_cc_late\n")
+    ids = _half_run_sequence(project)
+    monkeypatch.setattr(cc, "FILES_KEPT_S", 3600.0)
+    late = project.root / "kc_cc_late.py"
+    real = Runner._advance_loops
+
+    def made_meanwhile(self):  # after the runner read the list
+        if not late.exists():
+            late.write_text("X = 1\n", "utf-8")
+        return real(self)
+
+    monkeypatch.setattr(Runner, "_advance_loops", made_meanwhile)
+    Runner(project).run()
+    assert project.queue.ids() == ids[1:]
+    assert len(project.queue.completed()) == 1
 
 
 def test_a_run_records_the_code_it_ran_with(project):

@@ -166,6 +166,9 @@ def section(title: str, before: str, after: str, files: Iterable[Any] | None) ->
     ``files``: ``kept_code.Change``s, None when they cannot be compared."""
     if files is None:
         return f"\n## {title}\n\nNo copy of the code before: not compared.\n"
+    files = list(files)
+    if not files:
+        return f"\n## {title}\n\nFiles only moved: the code is the same.\n"
     out = [
         f"\n## {title}\n",
         f"| file | row | before ({before}) | after ({after}) |",

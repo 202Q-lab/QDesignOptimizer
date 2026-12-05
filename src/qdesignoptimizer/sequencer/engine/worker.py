@@ -415,6 +415,8 @@ def serve(port: int, ref: str) -> None:
             else:
                 _, name, args, kwargs = message
                 value = getattr(backend, name)(*args, **kwargs)
+                if name == "run":
+                    note_loaded()  # the packages the run loaded first
             reply: tuple[str, Any] = ("ok", value)
         except BaseException as exc:  # noqa: BLE001 -- sent back
             reply = ("err", _portable(exc))
