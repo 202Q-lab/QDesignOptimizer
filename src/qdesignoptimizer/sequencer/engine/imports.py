@@ -16,15 +16,28 @@ import sys
 import sysconfig
 import time
 from functools import lru_cache
+from importlib.machinery import PathFinder
 from pathlib import Path
 from typing import Iterable, NamedTuple
+
+from .search_folders import Added, added
 
 #: Recorded as packages (``packages.py``) and not followed, also when they
 #: are not installed but on the path: a project's own code is what it adds.
 PACKAGES = ("qdesignoptimizer", "qiskit_metal", "pyEPR")
 
-#: ``{file: ((its time and size), its imports)}``.
-_read: dict[Path, tuple[tuple[int, int], list[tuple[int, str, tuple[str, ...]]]]] = {}
+
+class _Read(NamedTuple):
+    """What a file says."""
+
+    stamp: tuple[int, int]  # its time and size
+    #: ``(level, module, names)``
+    imports: list[tuple[int, str, tuple[str, ...]]]
+    adds: Added
+
+
+_NOTHING = _Read((0, 0), [], Added([], []))
+_read: dict[Path, _Read] = {}
 
 
 class Imported(NamedTuple):
@@ -40,8 +53,23 @@ class Imported(NamedTuple):
 def imported(starts: Iterable[str | Path]) -> Imported:
     """The files ``starts`` import, directly or through another, with the
     ``starts``. The standard library and installed packages are not
-    followed."""
+    followed. Folders these files add to where Python looks are looked in,
+    also before the files have run."""
     importlib.invalidate_caches()
+    starts = list(starts)
+    folders = Added([], [])
+    while True:
+        found, more = _follow(starts, folders)
+        if more == folders:
+            return found
+        # A file further on adds a folder: the ones before may import from it.
+        folders = more
+
+
+def _follow(starts: Iterable[str | Path], folders: Added) -> tuple[Imported, Added]:
+    """``imported`` with ``folders`` looked in too, and the folders all the
+    files found add."""
+    more = Added(list(folders.front), list(folders.back))
     #: Each file, with the folder it is imported from (None: not known).
     files: dict[Path, Path | None] = {}
     #: Files where one imports the other relative to itself: they are only
@@ -56,22 +84,26 @@ def imported(starts: Iterable[str | Path]) -> Imported:
             files[path] = files[path] or root
             continue
         files[path] = root
-        for level, module, names in _imports(path):
+        said = _said(path)
+        for mine, all_of_them in zip(said.adds, more):
+            all_of_them += [f for f in mine if f not in all_of_them]
+        for level, module, names in said.imports:
             if level:
                 parts = module.split(".") if module else []
-                folders = list(path.parents)[level - 1 : level]
-                for p in _modules(folders, None, parts, names):
+                around = list(path.parents)[level - 1 : level]
+                for p in _modules(around, None, parts, names):
                     together.append((path, p))
                     todo.append((p, None))
                 continue
             top, *parts = module.split(".")
-            if top in sys.stdlib_module_names:
-                continue
+            if top in sys.builtin_module_names:
+                continue  # no file can take its place
             if top not in tops:
-                tops[top] = None if top in PACKAGES else _own(top)
+                tops[top] = None if top in PACKAGES else _own(top, folders)
             found = tops[top]
             if found is None:
-                if top in PACKAGES or _installed(top):
+                standard = top in sys.stdlib_module_names
+                if not standard and (top in PACKAGES or _installed(top, folders)):
                     packages.add(top)
                 continue
             inside, own = found
@@ -80,7 +112,7 @@ def imported(starts: Iterable[str | Path]) -> Imported:
                 (p, above.resolve() if above else None)
                 for p in _modules(inside, own, parts, names)
             ]
-    return Imported(_names(files, together), packages)
+    return Imported(_names(files, together), packages), more
 
 
 def _names(
@@ -118,22 +150,22 @@ def _names(
     return out
 
 
-def _imports(path: Path) -> list[tuple[int, str, tuple[str, ...]]]:
-    """A file's imports, ``(level, module, names)``; [] for one that is
-    not Python or does not read."""
+def _said(path: Path) -> _Read:
+    """What a file imports and adds; nothing for one that is not Python or
+    does not read."""
     if path.suffix != ".py":
-        return []
+        return _NOTHING
     try:
         stat = path.stat()
         stamp = (stat.st_mtime_ns, stat.st_size)
         known = _read.get(path)
         # A file written just now may change again under the same time.
         recent = time.time() - stat.st_mtime < 2.0
-        if known is not None and known[0] == stamp and not recent:
-            return known[1]
+        if known is not None and known.stamp == stamp and not recent:
+            return known
         tree = ast.parse(path.read_bytes())
     except (OSError, SyntaxError, ValueError):
-        return []
+        return _NOTHING
     found: list[tuple[int, str, tuple[str, ...]]] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -154,8 +186,8 @@ def _imports(path: Path) -> list[tuple[int, str, tuple[str, ...]]]:
                 and not first.value.startswith(".")
             ):
                 found.append((0, first.value, ()))
-    _read[path] = (stamp, found)
-    return found
+    _read[path] = _Read(stamp, found, added(tree, path))
+    return _read[path]
 
 
 def _modules(
@@ -187,10 +219,21 @@ def _in(folders: list[Path], name: str) -> tuple[list[Path], list[Path]]:
     return [], inside
 
 
-def _spec(top: str):
+def _spec(top: str, folders: Added):
+    """Where a top-level module is, as if nothing were imported yet."""
+    package = None
+    for where in (folders.front, None, folders.back):  # None: as Python does
+        try:
+            spec = PathFinder.find_spec(top, where)
+        except Exception:  # noqa: BLE001 -- not importable: not found
+            continue
+        if spec is not None and spec.has_location:
+            return spec
+        # A folder without __init__.py: only where nothing else is.
+        package = package or spec
     try:
-        return importlib.util.find_spec(top)
-    except Exception:  # noqa: BLE001 -- not importable: not found
+        return package or importlib.util.find_spec(top)
+    except Exception:  # noqa: BLE001
         return None
 
 
@@ -223,15 +266,15 @@ def _places(spec) -> list[Path]:
     return ([Path(origin)] if origin else []) + inside
 
 
-def _installed(top: str) -> bool:
-    spec = _spec(top)
+def _installed(top: str, folders: Added) -> bool:
+    spec = _spec(top, folders)
     return spec is not None and any(_in_library(p) for p in _places(spec))
 
 
-def _own(top: str) -> tuple[list[Path], Path | None] | None:
+def _own(top: str, folders: Added) -> tuple[list[Path], Path | None] | None:
     """The folders and the file of a top-level module of the user's own;
     None for an installed, built-in or missing one."""
-    spec = _spec(top)
+    spec = _spec(top, folders)
     if spec is None:
         return None
     places = _places(spec)

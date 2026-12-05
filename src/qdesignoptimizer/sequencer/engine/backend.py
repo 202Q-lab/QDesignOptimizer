@@ -221,13 +221,16 @@ class StepResult:
     ``outputs`` and ``updates`` are deliberately apart. Outputs are what
     was simulated or measured and never reach the store; updates are the
     store values the study proposes, and the engine commits them only
-    after every check passed.
+    after every check passed. ``held`` are store values the study tuned and
+    found right as they are: nothing is written, but the record says that
+    they hold with today's code.
     """
 
     outputs: dict[str, Any] = field(default_factory=dict)
     updates: dict[str, Any] = field(default_factory=dict)
     files: list[str] = field(default_factory=list)
     message: str = ""
+    held: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass

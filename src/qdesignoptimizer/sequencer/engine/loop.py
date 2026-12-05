@@ -53,6 +53,7 @@ from typing import Any
 from . import state as st
 from .backend import SequenceEntry, SequenceSpec
 from .job import parse_completed
+from .kept_code import changed_design
 
 log = logging.getLogger("qdesignoptimizer.sequencer.loop")
 
@@ -703,7 +704,12 @@ def _entry_done(project, state: dict, run: Path, record: dict) -> None:
             except Exception as exc:  # noqa: BLE001 -- the loop says why
                 _end(state, FAILED, f"finally: {exc}")
                 return
-            state["pending"] = {"kind": "finally", "values": values, "notes": notes}
+            state["pending"] = {
+                "kind": "finally",
+                "values": values,
+                "notes": notes,
+                "code": _code_of(project, state, final),
+            }
             return
         _end(state, CONVERGED, "on target")
         return
@@ -763,7 +769,12 @@ def _end_of_step(project, state: dict) -> None:
                 f"step: {exc}",
             )
             return
-        state["pending"] = {"kind": "set", "values": values, "notes": notes}
+        state["pending"] = {
+            "kind": "set",
+            "values": values,
+            "notes": notes,
+            "code": _code_of(project, state, block),
+        }
         return
     _after_step(state)
 
@@ -786,6 +797,28 @@ def _after_step(state: dict) -> None:
     _round(state)
 
 
+def _code_of(project, state: dict, block: dict) -> str | None:
+    """The version of the project's code the values of ``set:`` are worked
+    out with: that of the studies they read and of until's. Where these ran
+    with several, one the design is no longer drawn by, if there is any.
+    None when they do not say."""
+    read = _reads(block)
+    runs = [project.queue.completed_dir / state["until_run"]]
+    for name, sid in (state.get("latest") or {}).items():
+        if name in read:
+            runs += _done_runs(project, sid)[-1:]
+    codes = [str(c) for c in (st.result_of(p).get("code") for p in runs) if c]
+    outdated = changed_design(project, codes)
+    return next((c for c in codes if c in outdated), codes[-1] if codes else None)
+
+
+def _done_runs(project, job_id: str) -> list[Path]:
+    """The runs of a study that succeeded, the oldest first."""
+    return [
+        p for p in project.runs_of(job_id) if st.result_of(p).get("status") == st.DONE
+    ]
+
+
 def _commit_pending(project, state: dict) -> None:
     pending = state["pending"]
     values = pending["values"]
@@ -794,6 +827,8 @@ def _commit_pending(project, state: dict) -> None:
         "why": f"loop {state['id']} round {state['round']}: "
         + ("finally" if pending["kind"] == "finally" else "step"),
         "by": f"loop {state['id']}",
+        # The studies' code: the project's may have been edited since.
+        "code": pending.get("code"),
     }
     try:
         done = project.set_values(campaign, values, **source)
@@ -992,9 +1027,7 @@ def _evaluate(project, state: dict, block: dict) -> tuple[dict, dict]:
     v = _until_values(project, state) or dict(store)
     r = {}
     for name, sid in (state.get("latest") or {}).items():
-        runs = [
-            p for p in project.runs_of(sid) if st.result_of(p).get("status") == st.DONE
-        ]
+        runs = _done_runs(project, sid)
         if runs:
             r[name] = outputs_of(runs[-1], project.words)
     p_hook = getattr(project.backend, "parameter_targets", None)

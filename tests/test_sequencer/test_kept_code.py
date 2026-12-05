@@ -3,7 +3,9 @@ compared with today's."""
 
 from __future__ import annotations
 
+import ast
 import difflib
+import importlib
 import io
 import json
 import shutil
@@ -21,9 +23,10 @@ from qdesignoptimizer.sequencer.engine import code_change as cc
 from qdesignoptimizer.sequencer.engine import kept_code as kc
 from qdesignoptimizer.sequencer.engine import loop, packages, report
 from qdesignoptimizer.sequencer.engine import state as st
-from qdesignoptimizer.sequencer.engine.code_table import TOO_LARGE, compare
+from qdesignoptimizer.sequencer.engine.code_table import LINE_CHARS, TOO_LARGE, compare
 from qdesignoptimizer.sequencer.engine.imports import imported
 from qdesignoptimizer.sequencer.engine.runner import Runner
+from qdesignoptimizer.sequencer.engine.search_folders import added
 from qdesignoptimizer.sequencer.engine.workspace import Workspace
 
 from .helpers import make_project
@@ -117,6 +120,61 @@ def test_the_folder_a_file_is_in_is_kept(tmp_path, monkeypatch):
     assert names("kc_main.py") >= {"kc_low.py", "chips/coupler/pads.py"}
 
 
+def test_a_folder_the_design_itself_adds_is_looked_in(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    _write(
+        tmp_path / "chip",
+        kc_adds="import sys, os\nfrom pathlib import Path\n"
+        "HERE = Path(__file__).resolve().parent\n"
+        'for _f in (HERE.parent / "lab", HERE / "parts"):\n'
+        "    sys.path.insert(0, str(_f))\n"
+        "import kc_in_lab, kc_in_parts\n",
+        parts__kc_in_parts="import kc_last\n",
+    )
+    _write(
+        tmp_path / "lab",
+        kc_in_lab="import os, sys\n"
+        'sys.path.append(os.path.join(os.path.dirname(__file__), "..", "more"))\n',
+    )
+    _write(tmp_path / "more", kc_last="")
+    expected = {"kc_adds.py", "kc_in_lab.py", "kc_in_parts.py", "kc_last.py"}
+    found = imported([tmp_path / "chip/kc_adds.py"])
+    assert set(found.files.values()) == expected
+    # The same once it has run.
+    for folder in ("lab", "chip/parts", "more"):
+        sys.path.insert(0, str(tmp_path / folder))
+    assert imported([tmp_path / "chip/kc_adds.py"]) == found
+
+
+def test_the_folders_a_source_adds_are_worked_out(tmp_path):
+    def folders(*lines):
+        found = added(ast.parse("\n".join(lines)), tmp_path / "a/b/design.py")
+        return [Path(f) for f in (*found.front, *found.back)]
+
+    assert folders(
+        "HERE = Path(__file__).resolve().parent",
+        "HERE = HERE.parent",
+        "sys.path.append(str(HERE / 'lib'))",
+    ) == [tmp_path / "a/b/lib", tmp_path / "a/lib"]
+    parents = "sys.path[:0] = [f'{Path(__file__).parents[1]}/x']"
+    assert folders(parents) == [tmp_path / "a/x"]
+    up = "sys.path += [os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')]"
+    assert folders(up) == [tmp_path / "a"]
+    assert folders("sys.path.append(os.environ['LAB'])", "path.append('x')") == []
+    # What refers to itself comes to an end.
+    again = [f"x = f{n}(x, x) + x" for n in range(40)]
+    assert folders(*again, "sys.path.append(x)") == []
+
+
+def test_a_file_named_like_a_standard_module_is_found(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(tmp_path))
+    _write(tmp_path, kc_std="import trace, statistics, time\n", trace="T = 1\n")
+    _write(tmp_path, time="never imported: built in\n")
+    found = imported([tmp_path / "kc_std.py"])
+    assert set(found.files.values()) == {"kc_std.py", "trace.py"}
+    assert found.packages == set()
+
+
 def test_a_file_that_does_not_parse_still_counts(tmp_path):
     _write(tmp_path, kc_broken="def f(:\n")
     assert list(imported([tmp_path / "kc_broken.py"]).files.values()) == [
@@ -186,6 +244,32 @@ def test_a_package_under_git_has_its_commit_and_what_is_not_committed(tmp_path):
     _write(tmp_path, lib__a="A = 2\n", lib__new="B = 3\n")
     diff = packages.commit_of(tmp_path / "lib", diff=True)["diff"]
     assert "+A = 2" in diff and "+B = 3" in diff
+    # As git applies it, the new file too.
+    (tmp_path / "some.diff").write_text(diff, "utf-8", newline="\n")
+    _write(tmp_path, lib__a="A = 1\n")
+    (tmp_path / "lib/new.py").unlink()
+    git("apply", "some.diff")
+    assert (tmp_path / "lib/a.py").read_text("utf-8") == "A = 2\n"
+    assert (tmp_path / "lib/new.py").read_text("utf-8") == "B = 3\n"
+
+
+def test_a_package_is_recorded_as_it_was_when_it_was_loaded(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setattr(packages, "PACKAGES", ("kc_package",))
+    monkeypatch.setattr(packages, "_loaded", {})
+    (tmp_path / "kc_package").mkdir()
+    (tmp_path / "kc_package/__init__.py").write_text("", "utf-8")
+    commits = iter(["1", "2", "3"])
+    monkeypatch.setattr(
+        packages, "commit_of", lambda folder, diff=False: {"commit": next(commits)}
+    )
+    asked = lambda: packages.versions()["kc_package"]["commit"]  # noqa: E731
+    assert asked() == "1" and asked() == "2"  # not loaded: as it is on disk
+    monkeypatch.setitem(
+        sys.modules, "kc_package", importlib.import_module("kc_package")
+    )
+    packages.note_loaded()
+    assert asked() == "3" and asked() == "3"
 
 
 # -- kept, and compared ------------------------------------------------------------
@@ -350,6 +434,23 @@ def test_the_table_names_the_commits(project):
     assert f"| before (commit {two[:8]}) |" in kc.table_of(project).read_text("utf-8")
 
 
+def test_a_commit_made_while_a_study_is_checked_is_not_its(project, monkeypatch):
+    now = {"commit": "one"}
+    monkeypatch.setattr(kc, "code_commits", lambda *_: (dict(now), False))
+    real = project.backend.check_folder
+
+    def check(*args, **kwargs):
+        now["commit"] = "two"  # after the copy was taken
+        return real(*args, **kwargs)
+
+    job_id = project.add(project.backend.catalog().tasks[0].key)
+    monkeypatch.setattr(project.backend, "check_folder", check)
+    Runner(project).run()
+    (folder,) = (p for p in project.queue.completed() if p.name.startswith(job_id))
+    assert now["commit"] == "two"
+    assert st.result_of(folder)["versions"]["project"] == {"commit": "one"}
+
+
 def rows_of(old, new):
     return compare(old, new)[0]
 
@@ -392,6 +493,17 @@ def test_the_rows_of_a_change():
     assert rows_of(b"a\nb\n", None)[0].before == "(a file of 2 lines)"
 
 
+def test_a_long_line_is_shown_around_its_change():
+    old = b"x" * 400_000 + b"A" + b"y" * 400_000
+    (row,), diff = compare(old, old.replace(b"A", b"B"))
+    assert len(row.before) < 400 and len(row.after) < 400
+    assert "xA" in row.before and "xB" in row.after
+    assert row.before.startswith("... ") and row.before.endswith(" ...")
+    assert len(diff) > 1_600_000  # all of it
+    (row,) = rows_of(b"short\n", b"z" * 1000 + b"\n")
+    assert row.before == "short" and row.after == "z" * LINE_CHARS + " ..."
+
+
 def test_a_table_that_cannot_be_written_stops_no_study(project):
     _run(project)
     (project.out / "code" / "versions.json").write_text("{broken", "utf-8")
@@ -422,6 +534,44 @@ def test_a_file_imported_by_an_edit_changes_the_code_once(project):
     at_once = cc.code_version(project)
     project.__dict__.pop("_code_files")  # as after FILES_KEPT_S
     assert cc.code_version(project) == at_once
+
+
+def test_a_file_made_after_the_one_that_imports_it_is_kept(project):
+    cc.code_version(project)
+    _write(project.root, code="import kc_wing, kc_late\n")
+    cc.code_version(project)  # the list is kept from here on
+    _write(project.root, kc_late="L = 1\n")
+    assert "kc_late.py" in _files(kc.of_study(_run(project)))
+    _write(project.root, code="import kc_wing, kc_later\n")
+    cc.code_version(project)
+    _write(project.root, kc_later="L = 1\n")
+    copy = kc.find(project, kc.keep_now(project))
+    assert "kc_later.py" in _files(copy)
+
+
+def test_a_project_that_is_moved_has_the_code_it_had(project, tmp_path, monkeypatch):
+    outside = tmp_path / "outside"
+    monkeypatch.syspath_prepend(str(outside))
+    _write(outside, kc_far="F = 1\n")
+    _write(project.root, code="import kc_wing, kc_far\n")
+    version = st.result_of(_run(project))["code"]
+    moved = tmp_path / "z/deeper/p"
+    moved.parent.mkdir(parents=True)
+    shutil.copytree(project.root, moved)
+    monkeypatch.syspath_prepend(str(moved))
+    there = make_project(moved)
+    _write(moved, code="import kc_wing, kc_far\n", kc_wing="WING = 1\n")
+    assert cc.code_version(there) == version
+    _write(moved, kc_wing="WING = 2\n")
+    assert [c.file for c in kc.changes(there, version)] == ["kc_wing.py"]
+
+
+def test_a_file_imported_from_another_folder_is_not_changed(project):
+    version = st.result_of(_run(project))["code"]
+    (project.root / "parts").mkdir()
+    (project.root / "kc_wing.py").rename(project.root / "parts/kc_wing.py")
+    _write(project.root, code="from parts import kc_wing\nPAD = 1\n")
+    assert [c.file for c in kc.changes(project, version)] == ["code.py"]
 
 
 def test_comments_docstrings_and_layout_do_not_count(project):
@@ -545,7 +695,7 @@ def test_a_hook_that_fails_stops_no_study(project):
     def broken():
         raise RuntimeError("no list")
 
-    project.backend.code_names = project.backend.code_packages = broken
+    project.backend.design_code = project.backend.code_packages = broken
     assert st.result_of(_run(project))["status"] == st.DONE
     assert kc.keep_now(project) == ""
 
@@ -615,6 +765,74 @@ def test_a_value_found_to_hold_in_a_campaign_is_promoted_as_such(tuned):
     assert tuned.promote("again") == {"A_value": held}
     assert not marked() and tuned.store_values()["A_value"] == held
     assert tuned.promote("again") == {}
+
+
+def _marked(project):
+    codes = project.backend.value_codes("")
+    return kc.changed_design(project, codes.values())
+
+
+def test_a_study_that_finds_the_same_value_takes_the_mark_away(tuned):
+    _write(tuned.root, kc_wing="WING = 2\n")
+    task = tuned.backend.catalog().tasks[0].key
+    tuned.add(task)
+    Runner(tuned).run()
+    assert _marked(tuned)  # it writes nothing back: it says nothing
+    job_id = tuned.add(task, save=True)
+    Runner(tuned).run()
+    assert not _marked(tuned)
+    assert job_id in tuned.backend.value_sources("design_variables.json")["A_value"]
+
+
+def test_a_value_on_target_as_it_is_is_held(tuned, monkeypatch):
+    _write(tuned.root, kc_wing="WING = 2\n")
+    value = tuned.store_values()["A_value"]
+    real = tuned.backend.run
+
+    def run(folder, job):  # as QDO does where nothing moved
+        result = real(folder, job)
+        result.updates, result.held = {}, {"A_value": value, "other": 1.0}
+        return result
+
+    monkeypatch.setattr(tuned.backend, "run", run)
+    tuned.add(tuned.backend.catalog().tasks[0].key, save=True)
+    Runner(tuned).run()
+    assert set(tuned.backend.value_codes("")) == {"A_value"} and not _marked(tuned)
+
+
+def test_a_loops_value_has_the_code_its_studies_ran_with(project):
+    store = project.backend.store_path
+    store.write_text(json.dumps({"A_value": 9.0, "B_value": 5.0}), "utf-8")
+    first = _run(project)
+    _write(project.root, kc_wing="WING = 2\n")
+    second = _run(project)
+    old, new = (st.result_of(f)["code"] for f in (first, second))
+    ids = {n: st.result_of(f)["id"] for n, f in (("one", first), ("two", second))}
+
+    def code(until, value):
+        state = {"until_run": until.name, "latest": ids}
+        return loop._code_of(project, state, {"B_value": {"value": value}})
+
+    assert code(second, "=v['A_value']") == new
+    assert code(second, "=r['two']['value']") == new
+    assert code(second, "=r['one']['value']") == old  # one of them is
+    assert code(first, "=v['A_value']") == old
+    state = {
+        "id": "L01",
+        "round": 1,
+        "flags": {},
+        "spec": {"max_rounds": 1},
+        "status": "running",
+        "pending": {
+            "kind": "set",
+            "values": {"B_value": 6.0},
+            "notes": {"B_value": {"before": 5.0}},
+            "code": old,
+        },
+        "rounds": [{"round": 1}],
+    }
+    loop._commit_pending(project, state)
+    assert project.backend.value_codes("")["B_value"] == old and _marked(project)
 
 
 def test_a_loop_killed_while_it_wrote_still_records_every_value(project, monkeypatch):

@@ -2311,11 +2311,18 @@ class QDOBackend(SwitchableStore):
         outputs["off_target"] = sorted(k for k, (_, ok) in off.items() if not ok)
         tuned = {t.design_var for t in targets if getattr(t, "design_var", None)}
         updates, files = self._moved_variables(analysis, tuned, variables)
+        store = self.store_values() if outputs["on_target"] else {}
         return StepResult(
             outputs=outputs,
             updates=updates,
             files=files + kept,
             message=_deviation_line(off, absolute),
+            # On target with the value the store has: it is right as it is.
+            held={
+                k: store[k]
+                for k in tuned - set(updates)
+                if k in store and _same_value(variables.get(k), store[k])
+            },
         )
 
     def _keep_pictures(self, folder: Path) -> list[str]:

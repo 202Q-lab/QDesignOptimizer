@@ -44,26 +44,57 @@ CONTINUE, RESTART = "continue", "restart"
 #: How long the list of a project's code files is kept: asking a backend
 #: in a worker process is a round trip, and the list hardly changes.
 FILES_KEPT_S = 30.0
+#: In a copy of the code (``kept_code.py``): the list of its files, and the
+#: files from outside the project.
+LIST_FILE = "files.json"
+IMPORTED = "imported"
 
 
-def code_files(project) -> list[Path]:
-    """The files of a project's code (none when its backend names none)."""
+def code_names(project) -> dict[str, str]:
+    """The files of a project's code (none when its backend names none),
+    each with its name in a copy of the code, in the order of those names:
+    the project's own as they lie in it (``simulations/sequencer.py``), the
+    others as they are imported (``imported/coupler/pads.py``). A project
+    that is moved has the same names in the same order."""
     kept = project.__dict__.get("_code_files")
     if kept is not None and time.monotonic() - kept[0] < FILES_KEPT_S:
-        return list(kept[1])
-    hook = getattr(project.backend, "code_files", None)
-    try:
-        found = sorted({Path(p) for p in hook() or []}) if hook is not None else []
-    except Exception:  # noqa: BLE001 -- no code named, nothing compared
-        found = []
-    project.__dict__["_code_files"] = (time.monotonic(), found)
-    return list(found)
+        return dict(kept[1])
+
+    def ask(name: str) -> Any:
+        hook = getattr(project.backend, name, None)
+        try:
+            return (hook() if hook is not None else None) or {}
+        except Exception:  # noqa: BLE001 -- no code named, nothing compared
+            return {}
+
+    root = Path(project.root).resolve()
+    known = ask("code_names")
+    out: dict[str, str] = {}
+    taken = {LIST_FILE}
+    files = {str(Path(p)) for p in ask("code_files")}
+    for text in sorted(files, key=lambda t: (root not in Path(t).parents, t)):
+        path = Path(text)
+        own = root in path.parents
+        base = path.relative_to(root).as_posix() if own else known.get(text, path.name)
+        name, n = base if own else f"{IMPORTED}/{base}", 2
+        while name.lower() in taken:
+            # Two of one name, from two folders.
+            name, n = f"{n}/{base}" if own else f"{IMPORTED}_{n}/{base}", n + 1
+        taken.add(name.lower())
+        out[text] = name
+    out = dict(sorted(out.items(), key=lambda item: item[1]))
+    project.__dict__["_code_files"] = (time.monotonic(), out)
+    return dict(out)
 
 
-def code_hashes(project) -> dict[str, str]:
-    """``{file: short hash of its contents}`` of a project's code. A file
-    is read again only when its size or time changed, or it changed in
-    the last 2 s."""
+def code_hashes(project, fresh: bool = False) -> dict[str, str]:
+    """``{file: short hash of its contents}`` of a project's code, in the
+    order of ``code_names``. A file is read again only when its size or
+    time changed, or it changed in the last 2 s. ``fresh``: the list of the
+    files is asked again too, for what is to be recorded: a file made after
+    the one that imports it is in none kept from before."""
+    if fresh:
+        project.__dict__.pop("_code_files", None)
     out = _hashes(project)
     if out != project.__dict__.get("_code_last"):
         # An edited file may import others now: the list is asked again,
@@ -76,7 +107,7 @@ def code_hashes(project) -> dict[str, str]:
 def _hashes(project) -> dict[str, str]:
     cache: dict[str, tuple] = project.__dict__.setdefault("_code_cache", {})
     out = {}
-    for path in code_files(project):
+    for path in map(Path, code_names(project)):
         try:
             stat = path.stat()
         except OSError:
@@ -98,16 +129,16 @@ def _hashes(project) -> dict[str, str]:
     return out
 
 
-def code_version(project) -> str:
+def code_version(project, fresh: bool = False) -> str:
     """One short hash of all of a project's code ("" when it names none)."""
-    return version_of(code_hashes(project))
+    return version_of(code_hashes(project, fresh))
 
 
 def version_of(hashes: dict[str, str]) -> str:
     """The short hash of a ``code_hashes`` result ("" for none)."""
     if not hashes:
         return ""
-    text = "\n".join(f"{Path(k).name} {v}" for k, v in sorted(hashes.items()))
+    text = "\n".join(f"{Path(k).name} {v}" for k, v in hashes.items())
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
 
 
@@ -206,7 +237,7 @@ def decide(project, sequence: str, choice: str, workspace=None) -> list[str]:
     """
     if choice not in (CONTINUE, RESTART):
         raise QueueError(f"choose {CONTINUE} or {RESTART}, not {choice!r}")
-    current = code_version(project)
+    current = code_version(project, fresh=True)
     record: dict[str, Any] = {"choice": choice, "code": current, "at": st.now()}
     made: list[str] = []
     from .loop import is_loop_id, restart_round

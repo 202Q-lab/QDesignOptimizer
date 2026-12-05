@@ -14,12 +14,28 @@ from typing import Any, Iterable
 
 from .imports import PACKAGES, _in_library
 
+#: ``{package: commit_of it}`` of the ones loaded, as they were then: a
+#: package updated on disk later on is not what this process runs.
+_loaded: dict[str, dict[str, str]] = {}
+
+
+def note_loaded() -> None:
+    """Read the git commits of the packages loaded so far, for
+    ``versions``: called right after a project was loaded."""
+    for name in PACKAGES:
+        if name in sys.modules and name not in _loaded:
+            folder = _folder(name)
+            if folder is not None and not _in_library(folder):
+                _loaded[name] = commit_of(folder, diff=True)
+
 
 def versions(names: Iterable[str] = ()) -> dict[str, dict[str, Any]]:
     """``{package: {"version"}}`` of Python, the packages in ``names`` and
     those a design is always built and solved with. One used from a
     folder under git also has its ``"commit"``, and ``"diff"``: the
-    changes to its Python files not committed ("" for none)."""
+    changes to its Python files not committed ("" for none), both as when
+    it was loaded."""
+    note_loaded()
     out: dict[str, dict[str, Any]] = {
         "python": {"version": ".".join(str(n) for n in sys.version_info[:3])}
     }
@@ -28,7 +44,9 @@ def versions(names: Iterable[str] = ()) -> dict[str, dict[str, Any]]:
         if folder is None:
             continue
         out[name] = {"version": _version(name)}
-        if not _in_library(folder):
+        if name in _loaded:
+            out[name].update(_loaded[name])
+        elif not _in_library(folder):
             out[name].update(commit_of(folder, diff=True))
     return out
 
@@ -37,24 +55,25 @@ def commit_of(folder: Path, diff: bool = False) -> dict[str, str]:
     """The git commit of a folder, ``{"commit"}``; with ``diff`` also the
     changes in it that are not committed. {} when it is not under git."""
     folder = Path(folder).resolve()
-    if not any((p / ".git").exists() for p in (folder, *folder.parents)):
+    top = _repository(folder / "any")
+    if top is None:
         return {}
     commit = _git(folder, "rev-parse", "HEAD")
     if not commit:
         return {}
     found = {"commit": commit.strip()}
     if diff:
-        text = _git(folder, "diff", "HEAD", "--", "*.py") or ""
-        new = _git(folder, "ls-files", "--others", "--exclude-standard", "--", "*.py")
-        for name in (new or "").splitlines():
+        # Each file by its path in the repository, for ``git apply``.
+        plain = ("--no-ext-diff", "--no-color", "--src-prefix=a/", "--dst-prefix=b/")
+        text = _git(folder, "diff", *plain, "HEAD", "--", "*.py") or ""
+        asked = ("--others", "--exclude-standard", "--full-name", "--", "*.py")
+        for name in (_git(folder, "ls-files", *asked) or "").splitlines():
             try:
-                lines = (folder / name).read_text("utf-8", "replace").splitlines()
+                lines = (top / name).read_text("utf-8", "replace").splitlines()
             except OSError:
                 continue
-            text += "\n".join(
-                difflib.unified_diff([], lines, "/dev/null", name, lineterm="")
-            )
-            text += "\n"
+            new = difflib.unified_diff([], lines, "/dev/null", f"b/{name}", lineterm="")
+            text += "".join(f"{line}\n" for line in new)
         found["diff"] = text
     return found
 

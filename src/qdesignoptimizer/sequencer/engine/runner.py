@@ -71,7 +71,6 @@ from .backend import StepResult
 from .code_change import (
     changed_files,
     code_hashes,
-    code_version,
     hold_reason,
     sequence_of,
     version_of,
@@ -122,7 +121,8 @@ class Runner:
         self._passed: set[tuple[str, str]] = set()  # reasons said once
         self._waiting = ""  # what it waits for, as last said
         self._code: dict[str, dict[str, str]] = {}  # code loaded, per project
-        self._copies: dict[str, kc.Copy | None] = {}  # its files, per project
+        # Its files and commit, per project.
+        self._copies: dict[str, tuple[kc.Copy | None, dict]] = {}
         self._broken: dict[str, dict[str, str]] = {}  # code that did not load
         # The study being handled (set per study by _loop).
         self.project = next(iter(self.workspace.projects.values()))
@@ -411,6 +411,31 @@ class Runner:
         except Exception:  # noqa: BLE001 -- logged; the write stands
             log.exception("%s: could not record the write-back", shown)
 
+    def _note_held(self, result, job, folder, shown) -> None:
+        """Record the study for the values it found to be what the store
+        has, where that was worked out with other code than today's: they
+        hold with the code the study ran with."""
+        ask = getattr(self.backend, "value_codes", None)
+        found = {**result.held, **result.updates}
+        if ask is None or not found:
+            return
+        try:
+            store = self.project.store_values(job.campaign)
+            codes = dict(ask(job.campaign))
+            mine = str(st.result_of(Path(folder)).get("code") or "")
+            outdated = kc.changed_design(self.project, [*codes.values(), mine])
+        except Exception:  # noqa: BLE001 -- logged; the study is fine
+            log.exception("%s: could not record the values that hold", shown)
+            return
+        if not mine or mine in outdated:
+            return
+        held = {
+            k: v
+            for k, v in found.items()
+            if store.get(k) == v and codes.get(k) in outdated
+        }
+        self._note_commit(held, store, job, folder, shown)
+
     def _note_recovered(self, record: dict, path: Path) -> None:
         hook = getattr(self.backend, "note_commit", None)
         if hook is None:
@@ -459,11 +484,13 @@ class Runner:
         ``self.state.message`` says what holds them back. The queue
         pauses at a study being edited: nothing after it is looked at."""
         edited, waiting, undecided, broken = [], [], {}, []
-        versions: dict[str, str] = {}
+        codes: dict[str, dict[str, str]] = {}  # as it is now, per project
         for key in keys:
             project, job_id = self.workspace.locate(key)
             name = self.workspace.name_of(project)
-            if name in self._broken and code_hashes(project) == self._broken[name]:
+            if name not in codes:
+                codes[name] = code_hashes(project, fresh=True)
+            if name in self._broken and codes[name] == self._broken[name]:
                 # Its code does not load; the other projects go on.
                 if name not in broken:
                     broken.append(name)
@@ -508,9 +535,7 @@ class Runner:
                     key, f"{key} waits for {why}: running the next study first"
                 )
                 continue
-            if name not in versions:
-                versions[name] = code_version(project)
-            held = hold_reason(project, job, versions[name])
+            held = hold_reason(project, job, version_of(codes[name]))
             if held:
                 sequence = self.workspace.key(name, sequence_of(job))
                 undecided[sequence] = held
@@ -545,23 +570,20 @@ class Runner:
             if not self._reload(project):
                 return False
             name = self.workspace.name_of(project)
-            copy = self._copies.get(name)
-            if copy is not None and copy.version == version_of(self._code[name]):
-                break
-            self._copies[name] = None
+            self._copies[name] = None, {}
             try:
-                self._copies[name] = kc.take(project, self._code[name])
+                self._copies[name] = kc.take_now(project, self._code[name])
             except Exception as exc:  # noqa: BLE001 -- studies run without
                 log.warning("no copy of the code is kept: %s", exc)
                 break
-            if self._copies[name] is not None:
+            if self._copies[name][0] is not None:
                 break
             # Saved between the load and the copy: load that instead.
         return True
 
     def _reload(self, project) -> bool:
         name = self.workspace.name_of(project)
-        now = code_hashes(project)
+        now = code_hashes(project, fresh=True)
         before = self._code.setdefault(name, now)
         if now == before:
             return True
@@ -609,7 +631,7 @@ class Runner:
         self._waiting = ""
         # The code each project was loaded with: a change reloads it.
         self._code = {
-            name: code_hashes(project)
+            name: code_hashes(project, fresh=True)
             for name, project in self.workspace.projects.items()
         }
         while True:
@@ -959,7 +981,7 @@ class Runner:
         self.state.save(out)
         name = self.workspace.name_of(self.project)
         version = version_of(self._code.get(name, {}))
-        copy = self._copies.get(name)
+        copy, commit = self._copies.get(name, (None, {}))
         if version and copy is not None and copy.version == version:
             try:
                 kc.write(copy, folder / kc.CODE_DIR)
@@ -971,8 +993,8 @@ class Runner:
             log.warning("%s: the package versions are not recorded: %s", shown, exc)
             ran_with = {}
         if version:
-            commit = kc.note_used(self.project, version, f"study {job_id}")
-            ran_with.update({"project": commit} if commit else {})
+            kc.note_used(self.project, version, commit, f"study {job_id}")
+            ran_with.update({"project": dict(commit)} if commit else {})
         record = {
             "id": job_id,
             self.backend.words.task: job.task,
@@ -1133,6 +1155,8 @@ class Runner:
                         failures.append(
                             f"write-back failed: {type(exc).__name__}: {exc}"
                         )
+            if not failures and not stopped and job.save:
+                self._note_held(result, job, folder, shown)
 
         self._watcher = None
         ok = not failures

@@ -420,8 +420,10 @@ newest first. `code <study>` shows what changed since
 the study ran (`--against <study>`: between two of them). Where it says
 "design code changed since" (a study, a report, the design variables), the
 value was worked out on a chip drawn by other code: check that the change
-leaves it valid, or run the study again. Data files the design reads are
-not found like its imports: the adapter's `code_files()` must name them.
+leaves it valid, or run the study again: one that writes back (`save`)
+takes the mark away, also where it finds the value on target as it is. Data
+files the design reads are not found like its imports: the adapter's
+`code_files()` must name them.
 
 A study sequence that ran in part on the old code is held back ("code
 changed: continue or restart?" in the GUI) until it is decided:

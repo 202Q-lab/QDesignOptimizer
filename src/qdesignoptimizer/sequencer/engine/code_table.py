@@ -21,6 +21,9 @@ COMPARED_BYTES = 2_000_000
 COMPARED_LINES = 3000
 #: Lines shown around a change in a diff.
 AROUND = 3
+#: Characters of a line in a row: a data file may be one line of megabytes.
+#: The diff has all of it.
+LINE_CHARS = 300
 TOO_LARGE = "(too large to compare line by line)"
 
 HEAD = """# Changes of the project's code
@@ -33,7 +36,8 @@ themselves are in each study's folder, in `code/`.
 
 
 class Row(NamedTuple):
-    """One line that changed; None where it was not there."""
+    """One line that changed (a long one cut: ``LINE_CHARS``); None where it
+    was not there."""
 
     row: str
     before: str | None
@@ -90,8 +94,10 @@ def _compare(a: list[str], b: list[str]) -> tuple[list[Row], str]:
             rows.append(
                 Row(
                     " → ".join(dict.fromkeys(numbers)),
-                    None if i is None else a_part[i],
-                    None if j is None else b_part[j],
+                    *_cut(
+                        None if i is None else a_part[i],
+                        None if j is None else b_part[j],
+                    ),
                 )
             )
     if not rows:  # only what splitlines() does not see
@@ -111,6 +117,29 @@ def _compare(a: list[str], b: list[str]) -> tuple[list[Row], str]:
                 diff += [f"-{line}" for line in a_part[a0:a1]]
                 diff += [f"+{line}" for line in b_part[b0:b1]]
     return rows, "\n".join(diff)
+
+
+def _cut(old: str | None, new: str | None) -> tuple[str | None, str | None]:
+    """Two versions of a line, long ones only from a bit before where they
+    begin to differ."""
+    a, b = old or "", new or ""
+    if max(len(a), len(b)) <= LINE_CHARS:
+        return old, new
+    differ = 0
+    if old is not None and new is not None:
+        differ = next(
+            (n for n, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b))
+        )
+    begin = max(0, differ - LINE_CHARS // 4) if differ > LINE_CHARS // 2 else 0
+
+    def part(text: str | None) -> str | None:
+        if text is None:
+            return None
+        end = begin + LINE_CHARS
+        after = " ..." if len(text) > end else ""
+        return ("... " if begin else "") + text[begin:end] + after
+
+    return part(old), part(new)
 
 
 def commits_text(commit: dict[str, Any]) -> str:

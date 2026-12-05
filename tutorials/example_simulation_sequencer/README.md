@@ -622,9 +622,12 @@ qdesignoptimizer.sequencer guide` prints them. A chip project's own
   not committed, of one used from a git folder). A completed study shows
   what changed in the code since, line by line (or `code <study>`). A
   study in a report and a design variable say "design code changed since"
-  when the chip they come from was drawn by other code than today's; only
-  the files `design_files()` names, and what they import, count for that,
-  and an edit of comments alone does not. Nothing is run again by itself.
+  when the chip they come from was drawn by other code than today's. The
+  `.py` files `design_files()` names, what they import, and the data files
+  `code_files()` names count for that (all of the code in a project without
+  `design_files()`); an edit of comments alone does not. Nothing is run
+  again by itself: a study that tunes the value again, or finds it on target
+  as it is, takes the mark away.
 - Wait: `wait <id> ...` returns once each has run and prints its
   status, folder, outputs and what it wrote back (exit 0 done, 1 failed
   or on hold, 2 unknown, 3 `--timeout`). An agent runs it in the

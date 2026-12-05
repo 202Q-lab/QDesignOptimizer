@@ -9,7 +9,9 @@ import pytest
 
 from qdesignoptimizer.sequencer.engine import loop as lp
 from qdesignoptimizer.sequencer.engine import state as st
+from qdesignoptimizer.sequencer.engine.code_change import code_version
 from qdesignoptimizer.sequencer.engine.job import load_job
+from qdesignoptimizer.sequencer.engine.kept_code import changed_design
 from qdesignoptimizer.sequencer.engine.queue import QueueError, started_key
 from qdesignoptimizer.sequencer.engine.resolve import results_for
 from qdesignoptimizer.sequencer.engine.runner import Runner
@@ -154,6 +156,31 @@ def test_a_loop_converges_in_two_rounds_and_places_the_filter(project):
     names = sorted(p.name.rsplit("_", 1)[0] for p in project.queue.completed())
     assert names == ["L01-sweep-r1a1", "L01-sweep-r2a1"]
     assert "round 2/3" in lp.summary(state)
+
+
+def test_code_edited_while_the_last_study_solves_is_not_its_values(
+    project, monkeypatch
+):
+    code = project.root / "code.py"
+    code.write_text("PAD = 1\n", "utf-8")
+    values = {"A_value": "8000um", "B_value": "97um"}  # on target at once
+    project.backend.store_path.write_text(json.dumps(values), "utf-8")
+    real = project.backend.run
+
+    def run(folder, job):
+        code.write_text("PAD = 2\n", "utf-8")
+        return real(folder, job)
+
+    monkeypatch.setattr(project.backend, "run", run)
+    loop_id = project.add_loop(_spec())
+    Runner(project).run()
+    state = lp.load(project, loop_id)
+    assert state["status"] == lp.CONVERGED, state["message"]
+    (done,) = project.queue.completed()
+    ran_with = st.result_of(done)["code"]
+    assert ran_with != code_version(project)
+    assert project.backend.value_codes("")["A_value"] == ran_with
+    assert changed_design(project, [ran_with]) == {ran_with: ["code.py"]}
 
 
 def test_the_last_round_does_not_take_its_step_unless_asked(project):

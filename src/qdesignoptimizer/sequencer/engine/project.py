@@ -233,8 +233,13 @@ class Project:
             hook(some, {k: before.get(k) for k in some}, source)
         return changed
 
-    def set_values(
-        self, key: str, values: dict[str, Any], why: str = "", by: str = ""
+    def set_values(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self,
+        key: str,
+        values: dict[str, Any],
+        why: str = "",
+        by: str = "",
+        code: str | None = None,
     ) -> dict[str, Any]:
         """Write design values worked out outside a study into the store
         of campaign ``key`` ("" for the project's), recorded like a
@@ -243,8 +248,9 @@ class Project:
         old one (``8245.95um`` for a length, not ``7GHz``) and is written
         in its unit, which the studies' own values and limits are in.
         A value that stays the same is recorded too when it was worked out
-        with other code than today's: it was found to hold still. Returns
-        what changed.
+        with other code than today's: it was found to hold still.
+        ``code``: the version of the code the values were worked out with,
+        today's when None. Returns what changed.
 
         Raises:
             QueueError: For a bad campaign, a name the store does not
@@ -285,27 +291,36 @@ class Project:
         updates = {k: v for k, v in values.items() if before.get(k) != v}
         ask = getattr(self.backend, "value_codes", None)
         codes = dict(ask(key)) if ask is not None and len(updates) < len(values) else {}
-        outdated = changed_design(self, codes.values())
+        outdated = changed_design(self, [*codes.values(), code or ""])
         held = {
             k: v
             for k, v in values.items()
             if k not in updates and codes.get(k, "") in outdated
         }
+        if code in outdated:
+            held = {}  # worked out with other code than today's again
         changed = {}
         if updates:
             wrote = self.commit(updates, key)
             changed = dict(updates if wrote is None else wrote)
-        self.note_values(key, {**changed, **held}, before, why, by)
+        self.note_values(key, {**changed, **held}, before, why, by, code)
         return {**changed, **held}
 
-    def note_values(
-        self, key: str, changed: dict, before: dict, why: str = "", by: str = ""
+    def note_values(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self,
+        key: str,
+        changed: dict,
+        before: dict,
+        why: str = "",
+        by: str = "",
+        code: str | None = None,
     ) -> None:
         """Record who wrote ``changed`` into the store of campaign ``key``
-        outside a study; ``before``: the values until then."""
+        outside a study; ``before``: the values until then; ``code``: as in
+        ``set_values``."""
         hook = getattr(self.backend, "note_commit", None)
         if hook is not None and changed:
-            code = keep_now(self)
+            code = keep_now(self) if code is None else code
             source = {
                 "study": "",
                 "task": "",

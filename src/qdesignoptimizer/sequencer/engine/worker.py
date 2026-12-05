@@ -366,11 +366,13 @@ def _portable(exc: BaseException) -> BaseException:
 
 def serve(port: int, ref: str) -> None:
     """The worker's loop: load the backend, answer calls until closed."""
+    from .packages import note_loaded
     from .project import open_project
 
     conn = Client(("127.0.0.1", port), authkey=bytes.fromhex(os.environ[_AUTH_ENV]))
     try:
         backend = open_project(ref).backend
+        note_loaded()
         described = _describe(backend)
         described["values"] = _pack(described["values"])
         conn.send(("ok", described))

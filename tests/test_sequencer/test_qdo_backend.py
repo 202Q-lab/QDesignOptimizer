@@ -227,6 +227,40 @@ def test_a_run_writes_back_only_what_a_target_tunes(tiny):
     assert written == ran_params
 
 
+@pytest.mark.parametrize("on_target", [True, False])
+def test_a_value_on_target_as_it_is_holds(tiny, monkeypatch, on_target):
+    made, project = tiny
+    code = made.root / "kc_tiny_chip.py"
+    code.write_text("PAD = 1\n", "utf-8")
+    made.code_files = lambda: [code]
+    project.set_values("", {LENGTH: "5200um"}, why="by hand")
+    old = project.backend.value_codes("")[LENGTH]
+    code.write_text("PAD = 2\n", "utf-8")
+    solve = made.solve
+
+    def holds(study, targets, folder, *rest):
+        found = solve(study, targets, folder, *rest)
+        # The optimizer writes the value it left as it was in its own form.
+        values = {LENGTH: "5200.0 um", WIDTH: "10um"}
+        path = Path(f"{found.save_path}_design_variables.json")
+        path.write_text(json.dumps(values), "utf-8")
+        return found
+
+    monkeypatch.setattr(made, "solve", holds)
+    verdict = {"resonator_x_freq": (0.0, on_target)}
+    nonlin = {"resonator_x_to_resonator_x_nonlin": (0.0, True)}
+    monkeypatch.setattr(made, "on_target", lambda analysis: {**verdict, **nonlin})
+    before = project.store_values()
+    project.add("X.freq", save="always")
+    Runner(project).run()
+    (done,) = project.queue.completed()
+    result = st.result_of(done)
+    assert result["status"] == "done" and not result["committed"]
+    assert project.store_values() == before
+    now = project.backend.value_codes("")[LENGTH]
+    assert now == (result["code"] if on_target else old) and result["code"] != old
+
+
 def test_a_study_with_no_target_only_simulates(tiny):
     qdo_project, project = tiny
     job_id = project.add("X.freq", save=True)

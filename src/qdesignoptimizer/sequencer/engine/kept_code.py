@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import Any, Iterable, NamedTuple
 
 from . import state as st
-from .code_change import code_hashes, version_of
+from .code_change import LIST_FILE, code_hashes, code_names, version_of
 from .code_table import (
     HEAD,
     TOO_LARGE,
@@ -56,11 +56,7 @@ from .queue import _rename
 log = logging.getLogger("qdesignoptimizer.sequencer.code")
 
 CODE_DIR = "code"
-#: In it: the files from outside the project, the packages' changes, and
-#: the list of all files.
-IMPORTED = "imported"
 PACKAGES_DIR = "packages"
-LIST_FILE = "files.json"
 USED_FILE = "versions.json"
 TABLE_FILE = "changes.md"
 #: A larger file (a layout the design reads) is kept once, in
@@ -145,11 +141,15 @@ def take(project, hashes: dict[str, str]) -> Copy | None:
     is no longer what was hashed: the code changed meanwhile."""
     contents = {}
     listed: dict[str, dict[str, Any]] = {}
-    for key, one in _now(project, hashes).items():
+    try:
+        files = _now(project, hashes)
+    except _Saved:
+        return None
+    for name, one in files.items():
         content = one.path.read_bytes()
         if _digest(content) != one.digest:
             return None
-        listed[key] = {
+        listed[name] = {
             "file": one.name,
             "hash": one.digest,
             "design": one.design,
@@ -157,7 +157,7 @@ def take(project, hashes: dict[str, str]) -> Copy | None:
         }
         if one.large:
             large = f"{LARGE_DIR}/{one.digest}/{one.path.name}"
-            listed[key]["large"] = f"{CODE_DIR}/{large}"
+            listed[name]["large"] = f"{CODE_DIR}/{large}"
             _write(Path(project.out) / CODE_DIR / large, content)
         else:
             contents[one.name] = content
@@ -183,38 +183,53 @@ def write(copy: Copy, folder: Path) -> None:
         shutil.rmtree(part, ignore_errors=True)
 
 
+def take_now(project, hashes: dict[str, str]) -> tuple[Copy | None, dict[str, Any]]:
+    """``take``, with the project's git commit while the code was that:
+    ``{"commit"}``, with ``"others"`` (``{folder: commit}``) for the other
+    repositories its code is in, and ``"changes"``, the folder that has
+    them, if some of the code is in no commit; {} without git."""
+    copy = take(project, hashes)
+    if copy is None:
+        return None, {}
+    commit: dict[str, Any] = {}
+    try:
+        commit, edited = code_commits(Path(project.root), hashes)
+        if edited:
+            commit["changes"] = CODE_DIR
+    except Exception as exc:  # noqa: BLE001 -- kept without
+        log.warning("the commit of the code is not known: %s", exc)
+    if code_hashes(project) != hashes:
+        return None, {}  # saved meanwhile
+    return copy, commit
+
+
 def keep_now(project) -> str:
     """Keep the project's code as it is, for a value set by hand; its
     version ("" when there is none, or no copy could be made)."""
     try:
-        copy = take(project, code_hashes(project))
+        for _ in range(3):
+            copy, commit = take_now(project, code_hashes(project, fresh=True))
+            if copy is not None:
+                break
         if copy is None or not copy.version:
             return ""
         write(copy, Path(project.out) / CODE_DIR / copy.version)
     except Exception as exc:  # noqa: BLE001 -- the value is set without
         log.warning("no copy of the code is kept: %s", exc)
         return ""
-    note_used(project, copy.version, "a design variable was set")
+    note_used(project, copy.version, commit, "a design variable was set")
     return copy.version
 
 
-def note_used(project, version: str, what: str) -> dict[str, Any]:
-    """Note that a version of the code is used now (``what``: for what),
-    and if it is another than the last one add what changed to the table
-    ``changes.md``. Returns the project's git commit: ``{"commit"}``, with
-    ``"others"`` (``{folder: commit}``) for the other repositories its code
-    is in, and ``"changes"``, the folder that has them, if some of the code
-    is in no commit; {} without git."""
-    commit: dict[str, Any] = {}
+def note_used(project, version: str, commit: dict[str, Any], what: str) -> None:
+    """Note that a version of the code (its ``commit``: ``take_now``) is
+    used now, for ``what``, and if it is another than the last one add what
+    changed to the table ``changes.md``."""
     try:
-        commit, edited = code_commits(Path(project.root), code_hashes(project))
-        if edited:
-            commit["changes"] = CODE_DIR
         if find(project, version) is not None:
             _note(project, version, commit, what)
     except Exception as exc:  # noqa: BLE001 -- a study must not fail on it
         log.warning("the table of code changes is not written: %s", exc)
-    return commit
 
 
 def _note(project, version: str, commit: dict[str, Any], what: str) -> None:
@@ -276,6 +291,7 @@ def _changes(project, version: str, other: str | None) -> list[Change] | None:
     after = _now(project, hashes) if other is None else _kept(project, other)
     if before is None or after is None:
         return None
+    _drop_moved(before, after)
     found = []
     for key in sorted({*before, *after}, key=lambda k: (k.count("/"), k)):
         old, new = before.get(key), after.get(key)
@@ -310,6 +326,20 @@ def _changes(project, version: str, other: str | None) -> list[Change] | None:
         known.clear()
     known[version, to] = list(found)
     return found
+
+
+def _drop_moved(before: dict[str, _File], after: dict[str, _File]) -> None:
+    """Leave out the files that only have another name in the copy: they
+    are imported from another folder, or were moved."""
+    gone = {
+        (one.digest, one.path.name): name
+        for name, one in before.items()
+        if name not in after
+    }
+    for name in [n for n in after if n not in before]:
+        old = gone.pop((after[name].digest, after[name].path.name), None)
+        if old is not None:
+            del before[old], after[name]
 
 
 def changed_design(project, versions: Iterable[str]) -> dict[str, list[str]]:
@@ -393,37 +423,24 @@ def _digest(content: bytes) -> str:
 
 
 def _now(project, hashes: dict[str, str]) -> dict[str, _File]:
-    """The project's code files as they are, by where they are from the
-    project's folder (so a project that moved compares with itself). One
-    that is named but is not there is left out."""
+    """The project's code files as they are, by their names in the copy.
+    One that is named but is not there is left out."""
     hook = getattr(project.backend, "design_code", None)
     design = None if hook is None else {str(p) for p in hook()}
-    hook = getattr(project.backend, "code_names", None)
-    known = {} if hook is None else dict(hook())
-    root = Path(project.root).resolve()
+    names = code_names(project)
     out: dict[str, _File] = {}
-    names: set[str] = {LIST_FILE}
-    # The project's own first: they lie in the copy as they do in it.
-    there = [text for text, digest in hashes.items() if digest != "missing"]
-    for text in sorted(there, key=lambda t: (root not in Path(t).parents, t)):
+    for text, digest in hashes.items():
+        if digest == "missing":
+            continue
+        if text not in names:
+            raise _Saved  # the list was asked again meanwhile
         path = Path(text)
-        try:
-            key = Path(os.path.relpath(path, root)).as_posix()
-        except ValueError:  # on another drive
-            key = path.as_posix()
-        own = root in path.parents
-        base = key if own else known.get(text, path.name)
-        name, n = base if own else f"{IMPORTED}/{base}", 2
-        while name.lower() in names:
-            # Two of one name, from two folders.
-            name, n = f"{n}/{base}" if own else f"{IMPORTED}_{n}/{base}", n + 1
-        names.add(name.lower())
         try:
             large = path.stat().st_size > LARGE_BYTES
         except OSError:
             large = False
-        out[key] = _File(
-            name, path, hashes[text], design is None or text in design, large
+        out[names[text]] = _File(
+            names[text], path, digest, design is None or text in design, large
         )
     return out
 
@@ -434,14 +451,14 @@ def _kept(project, version: str) -> dict[str, _File] | None:
     if folder is None or not isinstance(listed, dict):
         return None
     return {
-        key: _File(
+        one["file"]: _File(
             one["file"],
             folder / one["file"],
             one["hash"],
             bool(one.get("design")),
             "large" in one,
         )
-        for key, one in listed["files"].items()
+        for one in listed["files"].values()
     }
 
 
