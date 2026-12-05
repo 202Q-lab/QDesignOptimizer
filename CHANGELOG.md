@@ -42,6 +42,9 @@ All notable changes to this project will be documented in this file.
   Ansys processes
 
 ### Fixed
+- `pywin32` is a dependency on Windows. pyEPR needs it to connect to Ansys, but it was only installed
+  through other packages, whose current releases no longer require it. An installation with pip
+  alone could therefore not connect to Ansys.
 - `DesignAnalysis` simulated the wrong setup if its eigenmode design already existed in Ansys while
   another design was active
 - Custom air bridges (`get_air_bridge_coordinates`) were drawn 1000 times too large and far outside
