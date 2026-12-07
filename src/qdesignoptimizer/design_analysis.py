@@ -900,9 +900,8 @@ class DesignAnalysis:
         """Run a scattering study around the eigenmode frequency of the mode.
 
         Returns:
-            tuple: Kappa in Hz and the simulated S-parameters. If no resonance could be fitted in
-            the S-parameters, kappa is the value which is already known from the eigenmode
-            simulation or a capacitance study.
+            tuple: Kappa in Hz and the simulated S-parameters. Kappa is None if no resonance
+            could be fitted in the S-parameters.
         """
         eig_freq = self._get_eigenmode_result(mode)["Freq. (GHz)"]
 
@@ -925,13 +924,13 @@ class DesignAnalysis:
         )
         previous_kappa = self.system_optimized_params[param(mode, KAPPA)]
         if fit_result is None:
-            kappa = previous_kappa
+            kappa = None
             log.warning(
                 "No resonance could be fitted in the scattering study for %s. "
                 "Keeping kappa = %s Hz from the previous simulations of this iteration. If the "
                 "resonance is outside the sweep, use more eigenmode passes or a larger bandwidth.",
                 mode,
-                kappa,
+                previous_kappa,
             )
         else:
             kappa = fit_result["fr"] * 1e9 / fit_result["Ql"]
@@ -1065,7 +1064,9 @@ class DesignAnalysis:
                 mode = scattering_study.component_of_interest
                 assert mode is not None  # ensured by MiniStudy
                 kappa, Sij = self._run_scattering_study(mode, scattering_study)
-                self.system_optimized_params[param(mode, KAPPA)] = kappa
+                # None if no resonance was fitted, then the earlier kappa is kept
+                if kappa is not None:
+                    self.system_optimized_params[param(mode, KAPPA)] = kappa
                 iteration_result["scattering_parameters_kappa"].append(
                     (param(mode, KAPPA), kappa)
                 )
@@ -1110,7 +1111,7 @@ class DesignAnalysis:
                 mode = scattering_study.component_of_interest
                 file_name = f"{prefix}_scattering_plot_{mode}_{iteration}.png"
                 scattering_study.plot(
-                    title=f"Scattering study for {mode}",
+                    title=f"Scattering study for {mode}, iteration {iteration}",
                     file_name=file_name if save_figures else None,
                 )
 

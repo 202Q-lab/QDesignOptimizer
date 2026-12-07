@@ -215,7 +215,9 @@ def get_mini_study_qb_res_with_scattering_parameters_study(group: int):
         ],
         component_of_interest=resonator,
         passes=10,
-        bandwidth=0.1,
+        # Wide enough for the resonance to move when the mesh is refined beyond the
+        # eigenmode mesh, which happens with the few passes of a quick trial
+        bandwidth=0.3,
     )
     return MiniStudy(
         qiskit_component_names=[

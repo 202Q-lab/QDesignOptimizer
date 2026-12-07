@@ -335,6 +335,8 @@ class TestWorkflow:
             analysis.system_optimized_params[param(RESONATOR, KAPPA)]
             == EIGENMODE_KAPPAS[RESONATOR]
         )
+        result = analysis.optimization_results[-1]["scattering_parameters_kappa"]
+        assert result == [(param(RESONATOR, KAPPA), None)]
 
     def test_failed_fit_keeps_kappa_from_a_capacitance_study(self, study):
         analysis = make_design_analysis(make_mini_study(study))
@@ -344,14 +346,16 @@ class TestWorkflow:
         capacitance_study.get_decay_parameter_value.return_value = 2.0e6
         analysis.mini_study.capacitance_matrix_studies = [capacitance_study]
         analysis.opt_targets = []
-        for response, kappa in [
-            (notch, SCATTERING_KAPPA),
-            (lambda freq: 1 + noise(freq, seed=0), 2.0e6),
+        for response, kappa, saved in [
+            (notch, SCATTERING_KAPPA, SCATTERING_KAPPA),
+            (lambda freq: 1 + noise(freq, seed=0), 2.0e6, None),
         ]:
             study.response = response
             analysis.optimize_target({}, {})
+            used = analysis.system_optimized_params[param(RESONATOR, KAPPA)]
+            assert used == pytest.approx(kappa, rel=0.01)
             result = analysis.optimization_results[-1]["scattering_parameters_kappa"]
-            assert result == [(param(RESONATOR, KAPPA), pytest.approx(kappa, rel=0.01))]
+            assert result == [(param(RESONATOR, KAPPA), pytest.approx(saved, rel=0.01))]
 
     def test_failed_fit_does_not_keep_kappa_of_the_previous_iteration(self, study):
         analysis = make_design_analysis(make_mini_study(study))
@@ -385,9 +389,11 @@ class TestWorkflow:
 
     def test_figure_stays_open_after_plotting_the_progress(self, study):
         analysis = make_design_analysis(make_mini_study(study))
-        for _ in range(2):
+        for iteration in (1, 2):
             analysis.optimize_target({}, {})
-            assert plt.get_figlabels() == [f"Scattering study for {RESONATOR}"]
+            assert plt.get_figlabels() == [
+                f"Scattering study for {RESONATOR}, iteration {iteration}"
+            ]
 
     @pytest.mark.parametrize("save_figures", [True, False])
     def test_figure_of_each_iteration_is_saved(self, study, tmp_path, save_figures):
