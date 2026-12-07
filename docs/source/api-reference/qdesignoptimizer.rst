@@ -27,3 +27,4 @@ Submodules
    qdesignoptimizer.mode_identification
    qdesignoptimizer.sim_capacitance_matrix
    qdesignoptimizer.sim_plot_progress
+   qdesignoptimizer.sim_scattering_parameters

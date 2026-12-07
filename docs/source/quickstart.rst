@@ -335,3 +335,68 @@ The analysis returns a dictionary containing:
 * **Dielectric contributions**: Bulk dielectric loss contributions
 
 This enables quantitative assessment of surface loss mechanisms and guides design optimization for improved coherence times.
+
+Scattering parameter simulations
+--------------------------------
+| The kappa of a resonator can be obtained in three ways: from the quality factor of the eigenmode simulation, from a capacitance matrix simulation together with a model of the coupling (see the tutorial ``main_kappa_target_resonator``), or from a scattering parameter study. A scattering parameter study drives the design through its ports in an HFSS driven-modal simulation and fits the resonance in the simulated S-parameters, similar to how kappa is measured on a real chip. The tutorial ``main_kappa_scattering_analysis`` shows a complete example.
+
+In each iteration, the ``DesignAnalysis`` runs a scattering parameter study after the eigenmode simulation:
+
+1. The eigenmode simulation gives the frequency of the resonator (``component_of_interest``).
+2. A driven-modal design named ``<design_name>_scattering`` with the same geometry is simulated in a frequency sweep of ``bandwidth`` GHz, with ``counts`` points, centred on that frequency. It starts from the mesh of the eigenmode simulation and refines it in ``passes`` adaptive passes.
+3. The resonance is fitted with the circle fit of `resonator_tools <https://github.com/sebastianprobst/resonator_tools>`_: in reflection (S11) for one port, and as a notch in transmission (S21) for two ports.
+4. The kappa of the resonator is ``fr / Ql``, the fitted resonance frequency divided by the loaded quality factor. It replaces the kappa of the earlier simulations in this iteration, so the optimization targets for the kappa of this mode use it.
+
+A scattering parameter study is part of a ``MiniStudy``::
+
+    from qdesignoptimizer.design_analysis_types import MiniStudy
+    from qdesignoptimizer.sim_scattering_parameters import ScatteringParametersStudy
+
+    components = [
+        n.name_mode(n.QUBIT_1),
+        n.name_mode(n.RESONATOR_1),
+        n.name_tee(n.NBR_1),
+    ]
+    ports = [
+        (n.name_tee(n.NBR_1), "prime_end", 50),
+        (n.name_tee(n.NBR_1), "prime_start", 50),
+    ]
+
+    scattering_study = ScatteringParametersStudy(
+        qiskit_component_names=components,
+        open_pins=[],
+        port_list=ports,
+        component_of_interest=n.RESONATOR_1,
+        passes=10,
+        bandwidth=0.1,  # GHz
+    )
+
+    MiniStudy(
+        qiskit_component_names=components,
+        port_list=ports,
+        open_pins=[],
+        modes=[n.QUBIT_1, n.RESONATOR_1],
+        jj_setup={**junction_setup(n.QUBIT_1)},
+        design_name="get_mini_study_qb_res",
+        scattering_parameters_studies=[scattering_study],
+        **CONVERGENCE
+        )
+
+.. caution:: HFSS only reuses the mesh of the eigenmode simulation if both simulations have the same geometry. The components, ports, open pins, buffer widths and wire-bond options of the ``ScatteringParametersStudy`` must therefore be the same as those of its ``MiniStudy``. For the same reason, a ``MiniStudy`` with scattering parameter studies cannot have ``surface_properties``.
+
+| Further rules: the ``component_of_interest`` must be one of the ``modes`` of the ``MiniStudy``, and the study needs one or two ports. Scattering parameter studies are skipped if the eigenmode simulation is not run, e.g. with ``run_capacitance_studies_only=True``.
+
+**Settings**
+
+* ``bandwidth``: The sweep should be several times wider than kappa, but it should not contain other resonances, since only one resonance is fitted.
+* ``passes``: Number of adaptive passes of the driven-modal simulation (10 by default). The eigenmode simulation must also be converged, the tutorial recommends about 10 passes, since the sweep is centred on its frequency. Otherwise the resonance can be outside the sweep.
+* ``counts``: Every adaptive pass stores the field solutions of the swept points on the scratch disk of Ansys. Fewer points need less disk space.
+* ``fine_mesh_names`` and ``max_mesh_length``: Refine the mesh of the driven-modal simulation by hand, e.g. on the coupling structure which sets kappa.
+
+**When the result is not trusted**
+
+The fit is rejected, with a warning in the log, if it fails, if the fitted resonance is outside the sweep, or if it describes the data badly (coefficient of determination below ``MIN_FIT_R_SQUARED``). The kappa from the earlier simulations of this iteration is then kept, i.e. from the eigenmode simulation or, if the ``MiniStudy`` has one, from a capacitance matrix study. If the fitted kappa differs by more than a factor ``MAX_KAPPA_RATIO`` from that kappa, the log warns that the fitted resonance may belong to another mode.
+
+**Results**
+
+Each entry of ``design_analysis.optimization_results`` contains ``scattering_parameters_kappa``, a list of ``(param(mode, KAPPA), kappa)`` with kappa in Hz, and ``scattering_parameters_Sij``, a list of ``(mode, S-parameters)``. If ``plot_settings`` are given, the S-parameters are plotted after each iteration, and saved as png files with ``optimize_target(..., save_figures=True)``.
