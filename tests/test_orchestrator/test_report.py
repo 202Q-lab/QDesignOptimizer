@@ -305,3 +305,24 @@ def test_values_read_with_their_units():
     assert qdo_report.value("qubit_1_freq", 4.055e9) == "4.055 GHz"
     assert qdo_report.value("resonator_1_kappa", 0.967e6) == "0.967 MHz"
     assert qdo_report.value("something", 3.0) == "3"
+
+
+def test_the_brief_names_only_the_studies_that_wrote_nothing_back(project):
+    """The design variables table has the study that set each value, so
+    the brief lists the rest: a line for each study that wrote nothing."""
+    wrote = project.add("A.calibrate", save=True)
+    measured = project.add("B.measure")
+    Runner(project).run()
+    workspace = Workspace([project])
+    runs = rp.collect(workspace, rp.default_selection(rp.completed_runs(workspace)))
+
+    brief = rp.brief(runs)
+
+    assert f"| {rp.SET_BY} |" in brief and "| Study | Started |" not in brief
+    listed = brief.split("## Studies that wrote nothing back")[1]
+    assert f"- **{measured}** (done, " in listed and wrote not in listed
+    (row,) = (x for x in brief.splitlines() if x.startswith("| A_value "))
+    assert "A.calibrate" in row  # the study that set it
+    # Every study still has its section in the full report.
+    full = rp.full(runs, flow=False)
+    assert f"Study: {wrote}" in full and f"Study: {measured}" in full

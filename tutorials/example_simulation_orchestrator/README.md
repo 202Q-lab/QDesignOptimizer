@@ -504,9 +504,16 @@ and paragraph of the project's `README.md`), its picture, its design
 variables, where each mode's frequency sits, the table of its qubits and
 its loops. Then come the studies:
 
-- **brief**: one line per study, how many targets it had and its
-  worst miss, and whether it wrote its values back;
-- **full**: each design value's *Set by* links to the study that decided
+- **brief**: none of their own for a study that set a value -- the
+  design variables table's *Set by loop/study* names it, and the loop
+  table the rounds of a loop -- and a line for each study that wrote
+  nothing back (measured only, or not on target) with what it found.
+  *Set by loop/study* has the latest write of each value only (an
+  earlier study whose value was replaced is in the full report), and
+  after it *last checked by*: the latest study since that ran with
+  the value as it stands, measured what it was tuned for and wrote
+  nothing over it, with whether that was within the tolerance;
+- **full**: each design value's *Set by loop/study* links to the study that decided
   it, further down with its settings, targets, iterations and pictures;
   that study is added to the report when it was not chosen. A value a
   loop set links to the loop's section. The studies start with the

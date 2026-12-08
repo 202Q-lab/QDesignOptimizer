@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+from pathlib import Path
 
 import pytest
 
@@ -144,11 +145,11 @@ def test_the_variables_table_puts_results_first_and_the_study_aside():
     assert lj["Value"] == "17.294 nH"
     assert lj["Tuned for"] == "qubit_1_freq"
     assert lj["Reached when set"] == "4.1545e+09 (-0.13 %)"
-    assert lj["Set by"] == "*Q1.readout · s001, 11-23 14:19*"
+    assert lj["Set by loop/study"] == "*Q1.readout · s001, 11-23 14:19*"
     assert chi["Reached when set"].endswith("✗")
-    assert chi["Set by"].startswith("*edited since;")
+    assert chi["Set by loop/study"].startswith("*edited since;")
     assert cj["Value"] == "0 fF" and cj["Tuned for"] == ""
-    assert cj["Set by"] == "*fixed: no study tunes it*"
+    assert cj["Set by loop/study"] == "*fixed: no study tunes it*"
 
 
 def test_the_report_opens_with_the_design_and_ends_with_the_studies(project):
@@ -279,3 +280,77 @@ def test_a_campaigns_design_is_titled_with_its_campaign():
 def test_a_capacitance_is_shown_in_ff():
     assert qdo_report.value("a_to_b_capacitance", -2.6452) == "-2.6452 fF"
     assert qdo_report.value("resonator_1_freq", 6e9) == "6 GHz"
+
+
+def test_set_by_has_the_latest_study_that_checked_the_value_since():
+    """A value is traced to its latest write; a later study that ran with
+    it, measured what it was tuned for and wrote nothing over it is its
+    last check -- in spec or not, by the tolerance it was written under."""
+    variable = {
+        "name": "design_var_coupl_length",
+        "value": "1140.5 um",
+        "written_by": _latest(
+            "1140.5 um",
+            target=[
+                {
+                    "parameter": "resonator_1_kappa",
+                    "target": 1e6,
+                    "achieved": 1.005e6,
+                    "tolerance": {"kind": "rel", "value": 0.1},
+                    "within_tolerance": True,
+                }
+            ],
+        )["latest"],
+    }
+    written = variable["written_by"]["written"]
+    day = written[:10]
+
+    def run(run_id, started, kappa, ran_with="1140.5um", **more):
+        return {
+            "id": run_id,
+            "started": f"{day} {started}",
+            "status": "done",
+            "committed": {},
+            "ran_with": {"design_var_coupl_length": ran_with},
+            "targets": [{"parameter": "resonator_1_kappa", "values": [9e5, kappa]}],
+            "outputs": {},
+            "folder": Path(f"{run_id}_x"),
+            **more,
+        }
+
+    def cell(runs):
+        columns, rows = rp.variables_table({"variables": [variable]}, {}, runs)
+        return dict(zip(columns, rows[0]))[rp.SET_BY]
+
+    runs = [
+        run("before", "00:00:01", 1e6),  # before the write
+        run("check", "23:00:00", 0.97e6),
+        run("other-value", "23:10:00", 1e6, ran_with="900um"),
+        run("failed", "23:20:00", 1e6, status="failed"),
+        run("rewrote", "23:30:00", 1e6, committed={"design_var_coupl_length": "1um"}),
+        run("no-kappa", "23:40:00", 1e6, targets=[]),
+    ]
+    assert f"{day} 00:00:01" < written < f"{day} 23:00:00"
+
+    found = rp.last_check(variable, runs)
+    assert found["run"]["id"] == "check" and found["goals"][0][1:] == (0.97e6, True)
+    assert cell(runs).endswith(
+        "; last checked by check: resonator_1_kappa 970000 (-3.00 %), in spec, "
+        f"{day[5:]} 23:00*"
+    )
+    # A later check outside the tolerance is the one that counts; one
+    # without the target reads its output of that name.
+    runs.append(
+        run(
+            "drifted",
+            "23:50:00",
+            0,
+            targets=[],
+            outputs={"resonator_1_kappa": 0.8e6},
+        )
+    )
+    assert "last checked by drifted" in cell(runs)
+    assert "(-20.00 %), out of spec \u2717" in cell(runs)
+    # Nothing since the write: the write alone.
+    assert rp.last_check(variable, runs[:1]) is None
+    assert "last checked" not in cell(runs[:1])

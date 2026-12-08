@@ -82,6 +82,9 @@ FLOW_TEXT = (
     "back."
 )
 
+#: The design variables table's column of who decided each value.
+SET_BY = "Set by loop/study"
+
 _REQUEUED = re.compile(r"_r\d+$")
 
 
@@ -833,19 +836,101 @@ def report_links(runs: list[dict]) -> dict[str, str]:
     return links
 
 
+def last_check(variable: dict, runs: list[dict]) -> dict | None:
+    """The latest study that measured again what a design value was
+    tuned for, with the value as it stands, and wrote nothing over it:
+    ``{"run", "goals": [(goal, measured, ok)]}`` -- ``ok`` by the
+    tolerance the value was written under (None without one). None when
+    no study of ``runs`` has, since the write.
+
+    Such a study may have tuned on from the value and not written back:
+    what it reports is its last iteration, a small step from the value
+    that stands."""
+    latest = variable.get("written_by") or {}
+    goals = [g for g in latest.get("target") or [] if isinstance(g, dict)]
+    written = str(latest.get("written") or "")
+    if not goals or not written:
+        return None
+    name = variable.get("name", "")
+    for run in sorted(runs, key=lambda r: str(r.get("started") or ""), reverse=True):
+        if str(run.get("started") or "") <= written:
+            break
+        if run.get("status") != st.DONE or name in (run.get("committed") or {}):
+            continue
+        if not fl._same((run.get("ran_with") or {}).get(name), variable.get("value")):
+            continue
+        found = []
+        for goal in goals:
+            measured = _measured_value(run, str(goal.get("parameter", "")))
+            if measured is None:
+                break
+            found.append((goal, measured, _in_spec(goal, measured)))
+        else:
+            return {"run": run, "goals": found}
+    return None
+
+
+def _measured_value(run: dict, parameter: str) -> float | None:
+    """What a study ended with for ``parameter``: its target's last
+    value, else its output of that name."""
+    for target in run.get("targets") or []:
+        if target.get("parameter") == parameter:
+            value = _last(target.get("values") or [])
+            break
+    else:
+        value = (run.get("outputs") or {}).get(parameter)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _in_spec(goal: dict, measured: float) -> bool | None:
+    """Whether ``measured`` is within the goal's tolerance of its target."""
+    tolerance, target = goal.get("tolerance") or {}, goal.get("target")
+    if tolerance.get("value") is None or not isinstance(target, (int, float)):
+        return None
+    if tolerance.get("kind") == "abs":
+        return abs(measured - target) <= tolerance["value"]
+    return bool(target) and abs(measured / target - 1) <= tolerance["value"]
+
+
+def _check_text(check: dict | None, backend, links: dict[str, str]) -> str:
+    """``last checked by <study>: kappa 0.98 MHz (-1.6 %), in spec, 12-08
+    19:56``: what ``last_check`` found, for the Set by column."""
+    if not check:
+        return ""
+    run = check["run"]
+    folder = run["folder"].name if run.get("folder") is not None else ""
+    who = f"[{run['id']}](#{links[folder]})" if folder in links else run["id"]
+    parts = []
+    for goal, measured, ok in check["goals"]:
+        name = str(goal.get("parameter", ""))
+        off = _off(measured, goal.get("target"))
+        parts.append(
+            f"{name} {_backend_value(backend, name, measured)}"
+            + (f" ({off})" if off else "")
+            + {True: ", in spec", False: ", out of spec ✗", None: ""}[ok]
+        )
+    return f"last checked by {who}: {'; '.join(parts)}, {run['started'][5:16]}"
+
+
 def variables_table(
-    design: dict, links: dict[str, str] | None = None
+    design: dict,
+    links: dict[str, str] | None = None,
+    runs: list[dict] | None = None,
 ) -> tuple[list[str], list[list[str]]]:
     """The design's variables: each value as it stands, what a study
     tuned it for and how close that came, and (in italics, a side note)
-    which study wrote it. Tuned ones first, by what they tune."""
+    which study wrote it -- the latest write only -- and the latest
+    study of ``runs`` that checked it since (``last_check``). Tuned ones
+    first, by what they tune."""
     columns = [
         "Design variable",
         "Value",
         "Tuned for",
         "Target",
         "Reached when set",
-        "Set by",
+        SET_BY,
     ]
     backend = design.get("_backend")
     tuned: list[tuple] = []
@@ -881,7 +966,11 @@ def variables_table(
                 + (" ✗" if g.get("within_tolerance") is False else "")
                 for g in goals
             ),
-            _set_by(variable, links or {}),
+            _set_by(
+                variable,
+                links or {},
+                _check_text(last_check(variable, runs or []), backend, links or {}),
+            ),
         ]
         (tuned if latest else fixed).append((row[2], row[0], row))
     rows = [r for *_, r in sorted(tuned)] + [r for *_, r in sorted(fixed)]
@@ -920,7 +1009,7 @@ def _design_lines(
     if design.get("purpose"):
         lines += ["", design["purpose"]]
     lines += after_purpose or []
-    columns, rows = variables_table(design, report_links(runs) if links else {})
+    columns, rows = variables_table(design, report_links(runs) if links else {}, runs)
     if rows:
         lines += [
             "",
@@ -935,9 +1024,12 @@ def _design_lines(
             + " design variables file, the target the study that wrote it "
             "tuned it for, and what that study reached in its last "
             "simulation (✗: outside the target's tolerance; a later study "
-            "of another part may have moved it since)."
+            "of another part may have moved it since). Only the latest "
+            "write of a value is named, and after it the latest study "
+            "that measured the same target again with the value as it "
+            "stands (*last checked by*), in or out of its tolerance."
             + (
-                " *Set by* links to the study that decided the value, further "
+                f" *{SET_BY}* links to the study that decided the value, further "
                 "down: its settings, targets, iterations and pictures."
                 if links
                 else ""
@@ -993,31 +1085,52 @@ def brief(
     images: dict[int, str] | None = None,
 ) -> str:
     """The design and its results (``designs``, or ``found``; the
-    picture of the ``n``-th at ``images[n]``), the backend's table, then
-    one line per study: where it ended against its targets."""
+    picture of the ``n``-th at ``images[n]``), the backend's table, a
+    line per loop, then a line per study that wrote nothing back: the
+    design variables table has the study or loop that set each value.
+    Without that table, one line per study."""
     found = designs(runs) if found is None else found
     lines, level = _head(runs, found, made, images, links=False)
     lines += _loop_brief(loops_of(runs), level)
-    lines += ["", f"{level} Studies", ""]
-    rows = []
-    for run in runs:
-        rows.append(
-            [
-                run["id"]
-                + (
-                    f" ({run['loop'].get('id')} round {run['loop'].get('round')})"
-                    if run.get("loop")
-                    else ""
-                ),
-                run["started"][:16],
-                run["status"],
-                _worst_line(run) or _outputs_line(run),
-                "yes" if run["committed"] else "no",
+    if any(d.get("variables") for d in found):
+        # The design variables table says which study or loop set each
+        # value; what is left is what wrote nothing, a line each. A
+        # loop's rounds are its loop's, in the table above.
+        rest = [r for r in runs if not r["committed"] and not r.get("loop")]
+        if rest:
+            lines += [
+                "",
+                f"{level} Studies that wrote nothing back",
+                "",
+                "Measured only, or not on target; each in full in the full report.",
+                "",
             ]
+            lines += [
+                f"- **{run['id']}** ({run['status']}, {run['started'][:16]}): "
+                f"{_worst_line(run) or _outputs_line(run)}"
+                for run in sorted(rest, key=fl.order_key)
+            ]
+    else:
+        lines += ["", f"{level} Studies", ""]
+        rows = []
+        for run in runs:
+            rows.append(
+                [
+                    run["id"]
+                    + (
+                        f" ({run['loop'].get('id')} round {run['loop'].get('round')})"
+                        if run.get("loop")
+                        else ""
+                    ),
+                    run["started"][:16],
+                    run["status"],
+                    _worst_line(run) or _outputs_line(run),
+                    "yes" if run["committed"] else "no",
+                ]
+            )
+        lines.append(
+            markdown_table(["Study", "Started", "Status", "Result", "Written"], rows)
         )
-    lines.append(
-        markdown_table(["Study", "Started", "Status", "Result", "Written"], rows)
-    )
     lines += _code_lines(runs)
     return "\n".join(lines) + "\n"
 
@@ -1462,7 +1575,9 @@ def _target_text(backend, output: str, wanted) -> str:
     return _readable(wanted, unit)
 
 
-def _set_by(variable: dict, links: dict[str, str] | None = None) -> str:
+def _set_by(
+    variable: dict, links: dict[str, str] | None = None, checked: str = ""
+) -> str:
     """Which study wrote a value, and when, as a side note (italics): a
     link to that study's section in the report (its settings, targets and
     pictures), or to the loop's that set it."""
@@ -1492,6 +1607,8 @@ def _set_by(variable: dict, links: dict[str, str] | None = None) -> str:
         note = f"edited since; {note}"
     if note and variable.get("code_changed"):
         note += f"; {kc.mark(variable['code_changed'])}"
+    if note and checked:
+        note += f"; {checked}"
     return f"*{note}*" if note else ""
 
 
