@@ -30,6 +30,11 @@ class ScatteringParametersStudy:
     The components, ports, open pins, buffer widths and wire-bond options must therefore match
     those of the MiniStudy.
 
+    Both simulations need enough passes for their results to agree. The scattering study refines
+    the eigenmode mesh further, and on a coarse eigenmode mesh this can move the resonance by more
+    than 100 MHz, out of the sweep, so that no kappa is fitted. Use about as many eigenmode passes
+    as scattering ``passes``, or a wider ``bandwidth``.
+
     Args:
         qiskit_component_names (list): Names of Qiskit Metal components to include in the
             scattering simulation.

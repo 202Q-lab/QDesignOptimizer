@@ -352,4 +352,4 @@ Scattering parameter simulations
     )
     MiniStudy(..., scattering_parameters_studies=[scattering_study])
 
-.. note:: The study reuses the mesh of the eigenmode simulation, so its components, ports and open pins must be the same as in the ``MiniStudy``. If no resonance can be fitted, the log warns, the earlier kappa is kept and the scattering kappa is saved as ``None``.
+.. note:: The study reuses the mesh of the eigenmode simulation, so its components, ports and open pins must be the same as in the ``MiniStudy``. If no resonance can be fitted, the log warns, the earlier kappa is kept and the scattering kappa is saved as ``None``. Both simulations need enough passes, about as many in each, for their results to agree: the scattering study refines the eigenmode mesh further, and on a coarse eigenmode mesh the resonance can move out of the sweep.
