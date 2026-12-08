@@ -7,19 +7,21 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 - Scattering parameter studies, which extract the kappa of a resonator by fitting a driven-modal
-  simulation (`ScatteringParametersStudy`, set through `MiniStudy.scattering_parameters_studies`)
-- New dependency `resonator-tools`, which fits the scattering parameters. It is imported with
-  `qdesignoptimizer`, so existing environments need a new `poetry install`
+  simulation (`ScatteringParametersStudy`, set through `MiniStudy.scattering_parameters_studies`).
+  `MiniStudy` raises an error if they are combined with `surface_properties`, or if their
+  `component_of_interest` is not one of its modes.
+- New dependency `resonator-tools`, which fits the scattering parameters. It is needed by
+  `DesignAnalysis` and `MiniStudy`, so existing environments need a new `poetry install`
   (or `pip install resonator-tools==2.1.0`)
 - `hfss_wire_bond_size`, `hfss_wire_bond_offset` and `hfss_wire_bond_threshold` options for
   `CapacitanceMatrixStudy` and the decay studies based on it
 - `close_ansys(sweep_recovery_files=True)` also deletes the recovery files of Ansys, which otherwise
   can block its next start
 - The eigenmodes are identified by their fields, so that their results belong to the right mode even if
-  the modes have another order in frequency than their targets. A mode is recognized by the energy in
-  its junction (`junction_setup(mode)`) and in the current on its component (`name_mode(mode)`). The
-  eigenmode results have a new column `Mode` with the names. Modes without a junction or component of
-  their own are still named in the order of their target frequencies.
+  the modes have another order in frequency than their targets. A qubit is recognized by the energy in
+  its junction (`junction_setup(mode)`) and a resonator by the current on its component
+  (`name_mode(mode)`). The eigenmode results have a new column `Mode` with the names. Modes without a
+  junction or component of their own are still named in the order of their target frequencies.
 - Warnings when the results of two modes may be mixed up: if the eigenmodes are a mixture of several
   modes, if the junction of a mode participates more in another mode, and if a scattering study gives a
   very different kappa than the eigenmode simulation
@@ -45,8 +47,9 @@ All notable changes to this project will be documented in this file.
 - `pywin32` is a dependency on Windows. pyEPR needs it to connect to Ansys, but it was only installed
   through other packages, whose current releases no longer require it. An installation with pip
   alone could therefore not connect to Ansys.
-- `DesignAnalysis` simulated the wrong setup if its eigenmode design already existed in Ansys while
-  another design was active
+- `DesignAnalysis` only activated its eigenmode design in Ansys once. From the second iteration, the
+  eigenmode step therefore solved the design of a capacitance study if the `MiniStudy` had one, and
+  the run moved to another project if one was opened in Ansys meanwhile.
 - Custom air bridges (`get_air_bridge_coordinates`) were drawn 1000 times too large and far outside
   the chip in the eigenmode simulation, since their coordinates in mm were read as metres. They are
   now also perfect conductors, since the aluminum of HFSS is not superconducting and would add a
