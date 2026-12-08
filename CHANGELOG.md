@@ -5,6 +5,62 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Scattering parameter studies, which extract the kappa of a resonator by fitting a driven-modal
+  simulation (`ScatteringParametersStudy`, set through `MiniStudy.scattering_parameters_studies`).
+  `MiniStudy` raises an error if they are combined with `surface_properties`, or if their
+  `component_of_interest` is not one of its modes. The saved results of each iteration have the new
+  keys `scattering_parameters_kappa` and `scattering_parameters_Sij`. The S-parameters make the file
+  larger. See the tutorial `main_kappa_scattering_analysis`.
+- New dependency `resonator-tools`, which fits the scattering parameters. It is needed by
+  `DesignAnalysis` and `MiniStudy`, so existing environments need a new `poetry install`
+  (or `pip install resonator-tools==2.1.0`)
+- `hfss_wire_bond_size`, `hfss_wire_bond_offset` and `hfss_wire_bond_threshold` options for
+  `CapacitanceMatrixStudy` and the decay studies based on it
+- `close_ansys(sweep_recovery_files=True)` also deletes the recovery files of Ansys, which otherwise
+  can block its next start
+- The eigenmodes are identified by their fields, so that their results belong to the right mode even if
+  the modes have another order in frequency than their targets. A qubit is recognized by the energy in
+  its junction (`junction_setup(mode)`) and a resonator by the current on its component
+  (`name_mode(mode)`). The eigenmode results have a new column `Mode` with the names. Modes without a
+  junction or component of their own are still named in the order of their target frequencies.
+- Warnings when the results of two modes may be mixed up: if the eigenmodes are a mixture of several
+  modes, if the junction of a mode participates more in another mode, and if a scattering study gives a
+  very different kappa than the earlier simulations of the iteration
+
+### Changed
+- **The default wire bonds are smaller, which changes the simulated geometry.** The wire bond span
+  is `hfss_wire_bond_size * (trace_width + 2 * trace_gap)`. Wide bonds intersect each other on
+  tightly folded meanders, which HFSS refuses to solve.
+  - `MiniStudy` (eigenmode): the default `hfss_wire_bond_size` is 2 instead of 3. Set
+    `hfss_wire_bond_size=3` to reproduce earlier results.
+  - `CapacitanceMatrixStudy` and the decay studies based on it: the defaults are size 2 and
+    threshold `"300um"` instead of size 5 and `"400um"`. Set `hfss_wire_bond_size=5` and
+    `hfss_wire_bond_threshold="400um"` to reproduce earlier results.
+- `DesignAnalysis(plot_settings=None)` creates no figures at all, e.g. for automatic optimizations.
+  Before, the figure of the EPR analysis was still created.
+- The default `minimization_tol` is 1e-17 instead of 1e-12
+- `DesignAnalysis.overwrite_parameters` updates the file which was passed to `create_chip_base` as
+  `design_variables_file`, instead of always `design_variables.json`
+- `close_ansys` closes the Ansys sessions opened by pyaedt properly before it kills the remaining
+  Ansys processes
+
+### Fixed
+- `pywin32` is a dependency on Windows. pyEPR needs it to connect to Ansys, but it was only installed
+  through other packages, whose current releases no longer require it. An installation with pip
+  alone could therefore not connect to Ansys.
+- `DesignAnalysis` only activated its eigenmode design in Ansys once. From the second iteration, the
+  eigenmode step therefore solved the design of a capacitance study if the `MiniStudy` had one, and
+  the run moved to another project if one was opened in Ansys meanwhile.
+- Custom air bridges (`get_air_bridge_coordinates`) were drawn 1000 times too large and far outside
+  the chip in the eigenmode simulation, since their coordinates in mm were read as metres. They are
+  now also perfect conductors, since the aluminum of HFSS is not superconducting and would add a
+  loss to the modes.
+- Surface participation studies crashed while the screen of the computer was locked, since they copied
+  the metal through the Windows clipboard
+- The same design gave another mesh, and therefore other results, in each new Python session, since the
+  gaps were cut out of the ground plane in a random order. They are now cut in alphabetical order.
+
 
 ## [0.2.0] - 2026-10-07
 
