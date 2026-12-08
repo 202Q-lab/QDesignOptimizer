@@ -36,6 +36,8 @@ dependencies = [
   "ipython>=9.10.0",
   "ipykernel",
   "dash>=2.16",
+  "resonator-tools==2.1.0",
+  "pywin32>=303; sys_platform == 'win32'"
 ]
 
 [project.scripts]
@@ -77,7 +79,7 @@ markers = [
 ]
 
 [[tool.mypy.overrides]]
-module = ["qiskit_metal.*", "matplotlib.*", "pyEPR.*", "pyaedt.*", "scipy.*", "yaml.*"]
+module = ["qiskit_metal.*", "matplotlib.*", "pyEPR.*", "pyaedt.*", "ansys.*", "scipy.*", "resonator_tools.*", "yaml.*"]
 ignore_missing_imports = true
 
 [tool.mypy]

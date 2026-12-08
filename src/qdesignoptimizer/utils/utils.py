@@ -7,21 +7,177 @@ midpoints, normalizing vectors, and performing rotations. It also includes utili
 for string parsing of values with units and process management.
 """
 
+import glob
 import os
+import re
 import time
 from typing import List, Tuple
 
 import numpy as np
 
+from qdesignoptimizer.logger import log
 
-def close_ansys() -> None:
+
+def _aedt_project_directories() -> List[str]:
+    """Folders AEDT writes its projects, and therefore its recovery files, into.
+
+    Read from AEDT's own user configuration rather than hard-coded: every
+    install records
+    ``<VALUE ObjectName="ProjectDirectory" Value="..."/>`` in
+    ``~/Documents/Ansoft/ElectronicsDesktop<version>/config/*_user.XML``.
+
+    Returns:
+        Existing directories, newest config first. Falls back to AEDT's own
+        default ``C:/Ansoft`` when no configuration can be read.
     """
-    Terminate all running Ansys HFSS processes using Windows task management.
+    found: List[str] = []
+    pattern = os.path.join(
+        os.path.expanduser("~"),
+        "Documents",
+        "Ansoft",
+        "ElectronicsDesktop*",
+        "config",
+        "*_user.XML",
+    )
+    for cfg in sorted(glob.glob(pattern), key=os.path.getmtime, reverse=True):
+        try:
+            with open(cfg, encoding="utf-8", errors="replace") as file:
+                text = file.read()
+        except OSError:
+            continue
+        for match in re.finditer(
+            r'ObjectName="ProjectDirectory"\s+Value="([^"]+)"', text
+        ):
+            directory = match.group(1)
+            if os.path.isdir(directory) and directory not in found:
+                found.append(directory)
+    if not found and os.path.isdir(r"C:/Ansoft"):
+        found.append(r"C:/Ansoft")
+    return found
+
+
+def _release_pyaedt_desktops() -> int:
+    """Shut down every AEDT session pyaedt opened, gracefully.
+
+    A clean shutdown writes no ``.aedt.auto``/``.aedt.lock`` at all, so this
+    is what keeps the next launch from blocking on a recovery dialog. Sessions
+    pyaedt never owned are not visible here and are left to the taskkill below.
+
+    Returns:
+        Number of sessions released.
+    """
+    try:
+        from ansys.aedt.core.desktop import _desktop_sessions
+    except ImportError:
+        return 0
+    released = 0
+    for session in list(_desktop_sessions.values()):
+        try:
+            session.release_desktop(close_projects=True, close_on_exit=True)
+            released += 1
+        except Exception:  # noqa: BLE001 - a dead session must not stop the rest
+            pass
+    return released
+
+
+def close_ansys(sweep_recovery_files: bool = False) -> None:
+    """Shut down Ansys Electronics Desktop.
+
+    Releases any session pyaedt is holding first, which shuts AEDT down
+    cleanly and leaves no recovery files, then force-kills whatever is still
+    running (a GUI left open by hand, or an orphan from an earlier run).
+    With ``sweep_recovery_files=True``, recovery files in the project folders are
+    deleted afterwards, also those of earlier sessions, because AEDT blocks on a
+    modal "found a recovery file" dialog on its next launch -- invisible to a headless
+    caller, and surfacing minutes later as an opaque COM error from ``Analyze()``.
+
+    Args:
+        sweep_recovery_files: Delete ``.aedt.auto``/``.aedt.lock`` files from the
+            project folders AEDT itself reports. Changes which were not saved to the
+            ``.aedt`` project are lost. The ``.aedt.auto`` file of a project which was
+            never saved is kept, since it is the only copy. Defaults to False.
 
     Note:
-        This function only works on Windows operating systems.
+        The force-kill step is Windows-only.
     """
+    released = _release_pyaedt_desktops()
+    if released:
+        log.info("Released %d pyaedt-owned AEDT session(s) gracefully", released)
+
     os.system("taskkill /f /im ansysedt.exe")
+    time.sleep(1)
+
+    if not sweep_recovery_files:
+        return
+    for directory in _aedt_project_directories():
+        for fname in os.listdir(directory):
+            if not fname.endswith((".aedt.auto", ".aedt.lock")):
+                continue
+            path = os.path.join(directory, fname)
+            if fname.endswith(".auto") and not os.path.exists(
+                path.removesuffix(".auto")
+            ):
+                log.warning("Kept %s, the only copy of an unsaved project", path)
+                continue
+            try:
+                os.remove(path)
+                log.info("Removed recovery file %s", fname)
+            except OSError:
+                pass
+
+
+def sort_ground_cutouts(renderer) -> None:
+    """Make an Ansys renderer cut the shapes out of the ground plane in a fixed order.
+
+    Qiskit Metal collects the names of the shapes in a set, whose order changes each time Python
+    starts. The mesh of Ansys depends on this order, so that the same design gave different results
+    in different Python sessions.
+
+    Args:
+        renderer: The HFSS or Q3D renderer. The order is fixed for its next ``render_design``.
+    """
+
+    def subtract_from_ground():
+        del renderer.subtract_from_ground  # back to the method of the class
+        for chip, shapes in renderer.chip_subtract_dict.items():
+            renderer.chip_subtract_dict[chip] = sorted(shapes)
+        renderer.subtract_from_ground()
+
+    renderer.subtract_from_ground = subtract_from_ground
+
+
+def draw_air_bridges(modeler, design, component_names: List[str]) -> None:
+    """Draw the custom air bridges of the components in the active HFSS design.
+
+    Air bridges are defined by components with a method ``get_air_bridge_coordinates``, which
+    returns a (start, end) pair of points in mm for each bridge. They are perfect conductors, like
+    the metal and the wire bonds of Qiskit Metal, since the aluminum of HFSS is not superconducting
+    and would add a loss to the modes.
+
+    Args:
+        modeler: The modeler of the HFSS renderer (``renderer.modeler``).
+        design: The Qiskit Metal design object.
+        component_names: Names of the rendered components.
+    """
+    for component_name in component_names:
+        component = design.components[component_name]
+        if not hasattr(component, "get_air_bridge_coordinates"):
+            continue
+        for start, end in component.get_air_bridge_coordinates():
+            # Ansys reads numbers without a unit as metres
+            start_m = np.asarray(start[:2], dtype=float) * 1e-3
+            end_m = np.asarray(end[:2], dtype=float) * 1e-3
+            length = float(np.linalg.norm(end_m - start_m))
+            modeler.draw_wirebond(
+                pos=(start_m + end_m) / 2,
+                ori=(end_m - start_m) / length,
+                width=length,
+                height="0.005mm",
+                wire_diameter="0.005mm",
+                name="air_bridge",
+                material="pec",
+                solve_inside=False,
+            )
 
 
 def get_junction_position(design, qcomponent) -> Tuple[str, str]:

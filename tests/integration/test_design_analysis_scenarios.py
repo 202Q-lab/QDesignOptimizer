@@ -218,9 +218,12 @@ def test_non_default_mini_study_settings_reach_hfss_and_pyepr(chip):
 
     assert analysis.anmod_optimizer.minimization_tol == 1e-9
 
-    assert events(session, "hfss.renderer.activate_ansys_design") == [
+    # Activated when the analysis starts and again before each eigenmode
+    # solve (a scattering study may have switched to its own design).
+    activated = events(session, "hfss.renderer.activate_ansys_design")
+    assert activated == [
         {"design_name": "custom_study", "solution_type": "eigenmode"}
-    ]
+    ] * (1 + 2)
     for analyze in events(session, ANALYZE):
         assert (analyze["passes"], analyze["delta_f"], analyze["n_modes"]) == (
             5,
@@ -309,6 +312,10 @@ def test_non_default_capacitance_study_settings_reach_q3d(chip):
         assert q3d_run["renderer_options"] == {
             "x_buffer_width_mm": 1.5,
             "y_buffer_width_mm": 2.5,
+            # CapacitanceMatrixStudy's wire-bond defaults
+            "wb_size": 2,
+            "wb_threshold": "300um",
+            "wb_offset": "0um",
         }
     assert (
         events(chip.session, "render_qiskit_metal")
@@ -422,6 +429,8 @@ def test_surface_properties_are_mapped_per_interface(chip):
         call["args"][0][1]
         for call in oeditor["ChangeProperty"]
         if call["args"][0][1][0] == "NAME:Geometry3DAttributeTab"
+        # (not the names of the copies, set the same way)
+        and call["args"][0][1][2][1][0] == "NAME:Material"
     ]
     assert material_changes == [
         [
@@ -430,7 +439,13 @@ def test_surface_properties_are_mapped_per_interface(chip):
             ["NAME:ChangedProps", ["NAME:Material", "Value:=", '"Niobium"']],
         ]
     ]
-    assert events(session, "hfss.modeler.translate")[0] == {
+    # (the copies of the metal are moved back first: see _ComGeometryModeler.clone)
+    moved = [
+        e
+        for e in events(session, "hfss.modeler.translate")
+        if e["name"] != "duplicated_object"
+    ]
+    assert moved[0] == {
         "name": "pad_top_metal",
         "vector": ["0mm", "0mm", "0.0001mm"],
     }
@@ -509,8 +524,8 @@ def test_library_defaults_reach_the_simulators(chip):
     run(analysis, 1)
     session = chip.session
 
-    assert analysis.minimization_tol == 1e-12
-    assert analysis.anmod_optimizer.minimization_tol == 1e-12
+    assert analysis.minimization_tol == 1e-17
+    assert analysis.anmod_optimizer.minimization_tol == 1e-17
     assert analysis.anmod_optimizer.adjustment_rate == 1.0
     assert (
         events(session, "hfss.renderer.activate_ansys_design")[0]["design_name"]
@@ -522,7 +537,7 @@ def test_library_defaults_reach_the_simulators(chip):
         "x_buffer_width_mm": 0.5,
         "y_buffer_width_mm": 0.5,
         "max_mesh_length_port": "3um",
-        "wb_size": 3,
+        "wb_size": 2,  # MiniStudy's default since main's smaller bonds
         "wb_threshold": "300um",
         "wb_offset": "0um",
     }
@@ -549,6 +564,9 @@ def test_library_defaults_reach_the_simulators(chip):
     assert q3d_run["renderer_options"] == {
         "x_buffer_width_mm": 2,
         "y_buffer_width_mm": 2,
+        "wb_size": 2,
+        "wb_threshold": "300um",
+        "wb_offset": "0um",
     }
     assert q3d_run["open_terminations"] == []
 
@@ -585,6 +603,7 @@ def test_default_surface_properties(chip):
         call["args"][0][1][2][1][2]
         for call in events(session, "hfss.oEditor.ChangeProperty")
         if call["args"][0][1][0] == "NAME:Geometry3DAttributeTab"
+        and call["args"][0][1][2][1][0] == "NAME:Material"
     ]
     assert material == ['"Aluminum"']
 
@@ -612,7 +631,7 @@ def test_update_design_variables_is_the_default():
     signature = inspect.signature(DesignAnalysis.__init__)
     assert signature.parameters["update_design_variables"].default is True
     assert signature.parameters["save_path"].default == "analysis_result"
-    assert signature.parameters["minimization_tol"].default == 1e-12
+    assert signature.parameters["minimization_tol"].default == 1e-17
 
 
 def test_progress_figures_are_saved(chip):

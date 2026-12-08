@@ -82,18 +82,18 @@
       "ground_main_plane": -60.0,
       "pad_bot_name_qubit_1_": 80.0,
       "pad_top_name_qubit_1_": -5.0,
-      "trace_name_charge_line_1_": -0.030257343933605237
+      "trace_name_charge_line_1_": -0.030257344166970106
      },
      "pad_top_name_qubit_1_": {
       "ground_main_plane": -50.0,
       "pad_bot_name_qubit_1_": -5.0,
       "pad_top_name_qubit_1_": 87.0,
-      "trace_name_charge_line_1_": -0.012102937573442095
+      "trace_name_charge_line_1_": -0.012102937666788043
      },
      "trace_name_charge_line_1_": {
       "ground_main_plane": -0.8,
-      "pad_bot_name_qubit_1_": -0.030257343933605237,
-      "pad_top_name_qubit_1_": -0.012102937573442095,
+      "pad_bot_name_qubit_1_": -0.030257344166970106,
+      "pad_top_name_qubit_1_": -0.012102937666788043,
       "trace_name_charge_line_1_": 94.0
      }
     }
@@ -103,7 +103,7 @@
     "cpw_width": "10 um",
     "design_var_cj_qubit_1": "0fF",
     "design_var_cj_qubit_2": "0fF",
-    "design_var_cl_pos_x_qubit_1": "-96.32152131755466 um",
+    "design_var_cl_pos_x_qubit_1": "-96.32152082255688 um",
     "design_var_cl_pos_x_qubit_2": "-100um",
     "design_var_cl_pos_y_qubit_1": "-300um",
     "design_var_cl_pos_y_qubit_2": "300um",
@@ -129,7 +129,7 @@
    "system_optimized_params": {
     "coupler_1to2_freq": null,
     "prime_cpw_name_tee_1__to_second_cpw_name_tee_1__capacitance": null,
-    "qubit_1_charge_line_limited_t1": 0.01999999999688994,
+    "qubit_1_charge_line_limited_t1": 0.019999999688549038,
     "qubit_1_freq": null,
     "qubit_1_to_qubit_1_nonlin": null,
     "qubit_1_to_resonator_1_nonlin": null,
@@ -155,18 +155,18 @@
       "ground_main_plane": -60.0,
       "pad_bot_name_qubit_1_": 80.0,
       "pad_top_name_qubit_1_": -5.0,
-      "trace_name_charge_line_1_": -0.03025734393831055
+      "trace_name_charge_line_1_": -0.03025734415830355
      },
      "pad_top_name_qubit_1_": {
       "ground_main_plane": -50.0,
       "pad_bot_name_qubit_1_": -5.0,
       "pad_top_name_qubit_1_": 87.0,
-      "trace_name_charge_line_1_": -0.01210293757532422
+      "trace_name_charge_line_1_": -0.01210293766332142
      },
      "trace_name_charge_line_1_": {
       "ground_main_plane": -0.8,
-      "pad_bot_name_qubit_1_": -0.03025734393831055,
-      "pad_top_name_qubit_1_": -0.01210293757532422,
+      "pad_bot_name_qubit_1_": -0.03025734415830355,
+      "pad_top_name_qubit_1_": -0.01210293766332142,
       "trace_name_charge_line_1_": 94.0
      }
     }
@@ -176,7 +176,7 @@
     "cpw_width": "10 um",
     "design_var_cj_qubit_1": "0fF",
     "design_var_cj_qubit_2": "0fF",
-    "design_var_cl_pos_x_qubit_1": "-96.32152130757405 um",
+    "design_var_cl_pos_x_qubit_1": "-96.3215208409398 um",
     "design_var_cl_pos_x_qubit_2": "-100um",
     "design_var_cl_pos_y_qubit_1": "-300um",
     "design_var_cl_pos_y_qubit_2": "300um",
@@ -202,7 +202,7 @@
    "system_optimized_params": {
     "coupler_1to2_freq": null,
     "prime_cpw_name_tee_1__to_second_cpw_name_tee_1__capacitance": null,
-    "qubit_1_charge_line_limited_t1": 0.019999999990672892,
+    "qubit_1_charge_line_limited_t1": 0.0199999997,
     "qubit_1_freq": null,
     "qubit_1_to_qubit_1_nonlin": null,
     "qubit_1_to_resonator_1_nonlin": null,
@@ -228,18 +228,18 @@
       "ground_main_plane": -60.0,
       "pad_bot_name_qubit_1_": 80.0,
       "pad_top_name_qubit_1_": -5.0,
-      "trace_name_charge_line_1_": -0.03025734394300674
+      "trace_name_charge_line_1_": -0.03025734415830347
      },
      "pad_top_name_qubit_1_": {
       "ground_main_plane": -50.0,
       "pad_bot_name_qubit_1_": -5.0,
       "pad_top_name_qubit_1_": 87.0,
-      "trace_name_charge_line_1_": -0.012102937577202696
+      "trace_name_charge_line_1_": -0.012102937663321389
      },
      "trace_name_charge_line_1_": {
       "ground_main_plane": -0.8,
-      "pad_bot_name_qubit_1_": -0.03025734394300674,
-      "pad_top_name_qubit_1_": -0.012102937577202696,
+      "pad_bot_name_qubit_1_": -0.03025734415830347,
+      "pad_top_name_qubit_1_": -0.012102937663321389,
       "trace_name_charge_line_1_": 94.0
      }
     }
@@ -249,7 +249,7 @@
     "cpw_width": "10 um",
     "design_var_cj_qubit_1": "0fF",
     "design_var_cj_qubit_2": "0fF",
-    "design_var_cl_pos_x_qubit_1": "-96.3215212976128 um",
+    "design_var_cl_pos_x_qubit_1": "-96.32152084093995 um",
     "design_var_cl_pos_x_qubit_2": "-100um",
     "design_var_cl_pos_y_qubit_1": "-300um",
     "design_var_cl_pos_y_qubit_2": "300um",
@@ -275,7 +275,7 @@
    "system_optimized_params": {
     "coupler_1to2_freq": null,
     "prime_cpw_name_tee_1__to_second_cpw_name_tee_1__capacitance": null,
-    "qubit_1_charge_line_limited_t1": 0.019999999984467904,
+    "qubit_1_charge_line_limited_t1": 0.01999999970000011,
     "qubit_1_freq": null,
     "qubit_1_to_qubit_1_nonlin": null,
     "qubit_1_to_resonator_1_nonlin": null,
@@ -301,18 +301,18 @@
       "ground_main_plane": -60.0,
       "pad_bot_name_qubit_1_": 80.0,
       "pad_top_name_qubit_1_": -5.0,
-      "trace_name_charge_line_1_": -0.030257343947693822
+      "trace_name_charge_line_1_": -0.03025734415830347
      },
      "pad_top_name_qubit_1_": {
       "ground_main_plane": -50.0,
       "pad_bot_name_qubit_1_": -5.0,
       "pad_top_name_qubit_1_": 87.0,
-      "trace_name_charge_line_1_": -0.01210293757907753
+      "trace_name_charge_line_1_": -0.012102937663321389
      },
      "trace_name_charge_line_1_": {
       "ground_main_plane": -0.8,
-      "pad_bot_name_qubit_1_": -0.030257343947693822,
-      "pad_top_name_qubit_1_": -0.01210293757907753,
+      "pad_bot_name_qubit_1_": -0.03025734415830347,
+      "pad_top_name_qubit_1_": -0.012102937663321389,
       "trace_name_charge_line_1_": 94.0
      }
     }
@@ -322,7 +322,7 @@
     "cpw_width": "10 um",
     "design_var_cj_qubit_1": "0fF",
     "design_var_cj_qubit_2": "0fF",
-    "design_var_cl_pos_x_qubit_1": "-96.32152128767089 um",
+    "design_var_cl_pos_x_qubit_1": "-96.32152084093995 um",
     "design_var_cl_pos_x_qubit_2": "-100um",
     "design_var_cl_pos_y_qubit_1": "-300um",
     "design_var_cl_pos_y_qubit_2": "300um",
@@ -348,7 +348,7 @@
    "system_optimized_params": {
     "coupler_1to2_freq": null,
     "prime_cpw_name_tee_1__to_second_cpw_name_tee_1__capacitance": null,
-    "qubit_1_charge_line_limited_t1": 0.019999999978274955,
+    "qubit_1_charge_line_limited_t1": 0.01999999970000011,
     "qubit_1_freq": null,
     "qubit_1_to_qubit_1_nonlin": null,
     "qubit_1_to_resonator_1_nonlin": null,
@@ -374,18 +374,18 @@
       "ground_main_plane": -60.0,
       "pad_bot_name_qubit_1_": 80.0,
       "pad_top_name_qubit_1_": -5.0,
-      "trace_name_charge_line_1_": -0.030257343952371805
+      "trace_name_charge_line_1_": -0.03025734415830347
      },
      "pad_top_name_qubit_1_": {
       "ground_main_plane": -50.0,
       "pad_bot_name_qubit_1_": -5.0,
       "pad_top_name_qubit_1_": 87.0,
-      "trace_name_charge_line_1_": -0.012102937580948723
+      "trace_name_charge_line_1_": -0.012102937663321389
      },
      "trace_name_charge_line_1_": {
       "ground_main_plane": -0.8,
-      "pad_bot_name_qubit_1_": -0.030257343952371805,
-      "pad_top_name_qubit_1_": -0.012102937580948723,
+      "pad_bot_name_qubit_1_": -0.03025734415830347,
+      "pad_top_name_qubit_1_": -0.012102937663321389,
       "trace_name_charge_line_1_": 94.0
      }
     }
@@ -395,7 +395,7 @@
     "cpw_width": "10 um",
     "design_var_cj_qubit_1": "0fF",
     "design_var_cj_qubit_2": "0fF",
-    "design_var_cl_pos_x_qubit_1": "-96.32152127774826 um",
+    "design_var_cl_pos_x_qubit_1": "-96.32152084093995 um",
     "design_var_cl_pos_x_qubit_2": "-100um",
     "design_var_cl_pos_y_qubit_1": "-300um",
     "design_var_cl_pos_y_qubit_2": "300um",
@@ -421,7 +421,7 @@
    "system_optimized_params": {
     "coupler_1to2_freq": null,
     "prime_cpw_name_tee_1__to_second_cpw_name_tee_1__capacitance": null,
-    "qubit_1_charge_line_limited_t1": 0.01999999997209401,
+    "qubit_1_charge_line_limited_t1": 0.01999999970000011,
     "qubit_1_freq": null,
     "qubit_1_to_qubit_1_nonlin": null,
     "qubit_1_to_resonator_1_nonlin": null,
@@ -447,18 +447,18 @@
       "ground_main_plane": -60.0,
       "pad_bot_name_qubit_1_": 80.0,
       "pad_top_name_qubit_1_": -5.0,
-      "trace_name_charge_line_1_": -0.03025734395704072
+      "trace_name_charge_line_1_": -0.03025734415830347
      },
      "pad_top_name_qubit_1_": {
       "ground_main_plane": -50.0,
       "pad_bot_name_qubit_1_": -5.0,
       "pad_top_name_qubit_1_": 87.0,
-      "trace_name_charge_line_1_": -0.01210293758281629
+      "trace_name_charge_line_1_": -0.012102937663321389
      },
      "trace_name_charge_line_1_": {
       "ground_main_plane": -0.8,
-      "pad_bot_name_qubit_1_": -0.03025734395704072,
-      "pad_top_name_qubit_1_": -0.01210293758281629,
+      "pad_bot_name_qubit_1_": -0.03025734415830347,
+      "pad_top_name_qubit_1_": -0.012102937663321389,
       "trace_name_charge_line_1_": 94.0
      }
     }
@@ -468,7 +468,7 @@
     "cpw_width": "10 um",
     "design_var_cj_qubit_1": "0fF",
     "design_var_cj_qubit_2": "0fF",
-    "design_var_cl_pos_x_qubit_1": "-96.32152126784489 um",
+    "design_var_cl_pos_x_qubit_1": "-96.32152084093995 um",
     "design_var_cl_pos_x_qubit_2": "-100um",
     "design_var_cl_pos_y_qubit_1": "-300um",
     "design_var_cl_pos_y_qubit_2": "300um",
@@ -494,7 +494,7 @@
    "system_optimized_params": {
     "coupler_1to2_freq": null,
     "prime_cpw_name_tee_1__to_second_cpw_name_tee_1__capacitance": null,
-    "qubit_1_charge_line_limited_t1": 0.01999999996592505,
+    "qubit_1_charge_line_limited_t1": 0.01999999970000011,
     "qubit_1_freq": null,
     "qubit_1_to_qubit_1_nonlin": null,
     "qubit_1_to_resonator_1_nonlin": null,
@@ -520,18 +520,18 @@
       "ground_main_plane": -60.0,
       "pad_bot_name_qubit_1_": 80.0,
       "pad_top_name_qubit_1_": -5.0,
-      "trace_name_charge_line_1_": -0.030257343961700576
+      "trace_name_charge_line_1_": -0.03025734415830347
      },
      "pad_top_name_qubit_1_": {
       "ground_main_plane": -50.0,
       "pad_bot_name_qubit_1_": -5.0,
       "pad_top_name_qubit_1_": 87.0,
-      "trace_name_charge_line_1_": -0.01210293758468023
+      "trace_name_charge_line_1_": -0.012102937663321389
      },
      "trace_name_charge_line_1_": {
       "ground_main_plane": -0.8,
-      "pad_bot_name_qubit_1_": -0.030257343961700576,
-      "pad_top_name_qubit_1_": -0.01210293758468023,
+      "pad_bot_name_qubit_1_": -0.03025734415830347,
+      "pad_top_name_qubit_1_": -0.012102937663321389,
       "trace_name_charge_line_1_": 94.0
      }
     }
@@ -541,7 +541,7 @@
     "cpw_width": "10 um",
     "design_var_cj_qubit_1": "0fF",
     "design_var_cj_qubit_2": "0fF",
-    "design_var_cl_pos_x_qubit_1": "-96.32152125796073 um",
+    "design_var_cl_pos_x_qubit_1": "-96.32152084093995 um",
     "design_var_cl_pos_x_qubit_2": "-100um",
     "design_var_cl_pos_y_qubit_1": "-300um",
     "design_var_cl_pos_y_qubit_2": "300um",
@@ -567,7 +567,7 @@
    "system_optimized_params": {
     "coupler_1to2_freq": null,
     "prime_cpw_name_tee_1__to_second_cpw_name_tee_1__capacitance": null,
-    "qubit_1_charge_line_limited_t1": 0.01999999995976807,
+    "qubit_1_charge_line_limited_t1": 0.01999999970000011,
     "qubit_1_freq": null,
     "qubit_1_to_qubit_1_nonlin": null,
     "qubit_1_to_resonator_1_nonlin": null,
@@ -593,18 +593,18 @@
       "ground_main_plane": -60.0,
       "pad_bot_name_qubit_1_": 80.0,
       "pad_top_name_qubit_1_": -5.0,
-      "trace_name_charge_line_1_": -0.03025734396635139
+      "trace_name_charge_line_1_": -0.03025734415830347
      },
      "pad_top_name_qubit_1_": {
       "ground_main_plane": -50.0,
       "pad_bot_name_qubit_1_": -5.0,
       "pad_top_name_qubit_1_": 87.0,
-      "trace_name_charge_line_1_": -0.012102937586540557
+      "trace_name_charge_line_1_": -0.012102937663321389
      },
      "trace_name_charge_line_1_": {
       "ground_main_plane": -0.8,
-      "pad_bot_name_qubit_1_": -0.03025734396635139,
-      "pad_top_name_qubit_1_": -0.012102937586540557,
+      "pad_bot_name_qubit_1_": -0.03025734415830347,
+      "pad_top_name_qubit_1_": -0.012102937663321389,
       "trace_name_charge_line_1_": 94.0
      }
     }
@@ -614,7 +614,7 @@
     "cpw_width": "10 um",
     "design_var_cj_qubit_1": "0fF",
     "design_var_cj_qubit_2": "0fF",
-    "design_var_cl_pos_x_qubit_1": "-96.32152124809573 um",
+    "design_var_cl_pos_x_qubit_1": "-96.32152084093995 um",
     "design_var_cl_pos_x_qubit_2": "-100um",
     "design_var_cl_pos_y_qubit_1": "-300um",
     "design_var_cl_pos_y_qubit_2": "300um",
@@ -640,7 +640,7 @@
    "system_optimized_params": {
     "coupler_1to2_freq": null,
     "prime_cpw_name_tee_1__to_second_cpw_name_tee_1__capacitance": null,
-    "qubit_1_charge_line_limited_t1": 0.01999999995362303,
+    "qubit_1_charge_line_limited_t1": 0.01999999970000011,
     "qubit_1_freq": null,
     "qubit_1_to_qubit_1_nonlin": null,
     "qubit_1_to_resonator_1_nonlin": null,
@@ -666,18 +666,18 @@
       "ground_main_plane": -60.0,
       "pad_bot_name_qubit_1_": 80.0,
       "pad_top_name_qubit_1_": -5.0,
-      "trace_name_charge_line_1_": -0.030257343970993174
+      "trace_name_charge_line_1_": -0.03025734415830347
      },
      "pad_top_name_qubit_1_": {
       "ground_main_plane": -50.0,
       "pad_bot_name_qubit_1_": -5.0,
       "pad_top_name_qubit_1_": 87.0,
-      "trace_name_charge_line_1_": -0.01210293758839727
+      "trace_name_charge_line_1_": -0.012102937663321389
      },
      "trace_name_charge_line_1_": {
       "ground_main_plane": -0.8,
-      "pad_bot_name_qubit_1_": -0.030257343970993174,
-      "pad_top_name_qubit_1_": -0.01210293758839727,
+      "pad_bot_name_qubit_1_": -0.03025734415830347,
+      "pad_top_name_qubit_1_": -0.012102937663321389,
       "trace_name_charge_line_1_": 94.0
      }
     }
@@ -687,7 +687,7 @@
     "cpw_width": "10 um",
     "design_var_cj_qubit_1": "0fF",
     "design_var_cj_qubit_2": "0fF",
-    "design_var_cl_pos_x_qubit_1": "-96.32152123824989 um",
+    "design_var_cl_pos_x_qubit_1": "-96.32152084093995 um",
     "design_var_cl_pos_x_qubit_2": "-100um",
     "design_var_cl_pos_y_qubit_1": "-300um",
     "design_var_cl_pos_y_qubit_2": "300um",
@@ -713,7 +713,7 @@
    "system_optimized_params": {
     "coupler_1to2_freq": null,
     "prime_cpw_name_tee_1__to_second_cpw_name_tee_1__capacitance": null,
-    "qubit_1_charge_line_limited_t1": 0.019999999947489924,
+    "qubit_1_charge_line_limited_t1": 0.01999999970000011,
     "qubit_1_freq": null,
     "qubit_1_to_qubit_1_nonlin": null,
     "qubit_1_to_resonator_1_nonlin": null,
@@ -808,6 +808,9 @@
     ],
     "percent_error": 0.5,
     "renderer_options": {
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um",
      "x_buffer_width_mm": 2,
      "y_buffer_width_mm": 2
     }
@@ -837,7 +840,7 @@
      "cpw_width": "10 um",
      "design_var_cj_qubit_1": "0fF",
      "design_var_cj_qubit_2": "0fF",
-     "design_var_cl_pos_x_qubit_1": "-96.32152131755466 um",
+     "design_var_cl_pos_x_qubit_1": "-96.32152082255688 um",
      "design_var_cl_pos_x_qubit_2": "-100um",
      "design_var_cl_pos_y_qubit_1": "-300um",
      "design_var_cl_pos_y_qubit_2": "300um",
@@ -876,6 +879,9 @@
     ],
     "percent_error": 0.5,
     "renderer_options": {
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um",
      "x_buffer_width_mm": 2,
      "y_buffer_width_mm": 2
     }
@@ -905,7 +911,7 @@
      "cpw_width": "10 um",
      "design_var_cj_qubit_1": "0fF",
      "design_var_cj_qubit_2": "0fF",
-     "design_var_cl_pos_x_qubit_1": "-96.32152130757405 um",
+     "design_var_cl_pos_x_qubit_1": "-96.3215208409398 um",
      "design_var_cl_pos_x_qubit_2": "-100um",
      "design_var_cl_pos_y_qubit_1": "-300um",
      "design_var_cl_pos_y_qubit_2": "300um",
@@ -944,6 +950,9 @@
     ],
     "percent_error": 0.5,
     "renderer_options": {
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um",
      "x_buffer_width_mm": 2,
      "y_buffer_width_mm": 2
     }
@@ -973,7 +982,7 @@
      "cpw_width": "10 um",
      "design_var_cj_qubit_1": "0fF",
      "design_var_cj_qubit_2": "0fF",
-     "design_var_cl_pos_x_qubit_1": "-96.3215212976128 um",
+     "design_var_cl_pos_x_qubit_1": "-96.32152084093995 um",
      "design_var_cl_pos_x_qubit_2": "-100um",
      "design_var_cl_pos_y_qubit_1": "-300um",
      "design_var_cl_pos_y_qubit_2": "300um",
@@ -1012,6 +1021,9 @@
     ],
     "percent_error": 0.5,
     "renderer_options": {
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um",
      "x_buffer_width_mm": 2,
      "y_buffer_width_mm": 2
     }
@@ -1041,7 +1053,7 @@
      "cpw_width": "10 um",
      "design_var_cj_qubit_1": "0fF",
      "design_var_cj_qubit_2": "0fF",
-     "design_var_cl_pos_x_qubit_1": "-96.32152128767089 um",
+     "design_var_cl_pos_x_qubit_1": "-96.32152084093995 um",
      "design_var_cl_pos_x_qubit_2": "-100um",
      "design_var_cl_pos_y_qubit_1": "-300um",
      "design_var_cl_pos_y_qubit_2": "300um",
@@ -1080,6 +1092,9 @@
     ],
     "percent_error": 0.5,
     "renderer_options": {
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um",
      "x_buffer_width_mm": 2,
      "y_buffer_width_mm": 2
     }
@@ -1109,7 +1124,7 @@
      "cpw_width": "10 um",
      "design_var_cj_qubit_1": "0fF",
      "design_var_cj_qubit_2": "0fF",
-     "design_var_cl_pos_x_qubit_1": "-96.32152127774826 um",
+     "design_var_cl_pos_x_qubit_1": "-96.32152084093995 um",
      "design_var_cl_pos_x_qubit_2": "-100um",
      "design_var_cl_pos_y_qubit_1": "-300um",
      "design_var_cl_pos_y_qubit_2": "300um",
@@ -1148,6 +1163,9 @@
     ],
     "percent_error": 0.5,
     "renderer_options": {
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um",
      "x_buffer_width_mm": 2,
      "y_buffer_width_mm": 2
     }
@@ -1177,7 +1195,7 @@
      "cpw_width": "10 um",
      "design_var_cj_qubit_1": "0fF",
      "design_var_cj_qubit_2": "0fF",
-     "design_var_cl_pos_x_qubit_1": "-96.32152126784489 um",
+     "design_var_cl_pos_x_qubit_1": "-96.32152084093995 um",
      "design_var_cl_pos_x_qubit_2": "-100um",
      "design_var_cl_pos_y_qubit_1": "-300um",
      "design_var_cl_pos_y_qubit_2": "300um",
@@ -1216,6 +1234,9 @@
     ],
     "percent_error": 0.5,
     "renderer_options": {
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um",
      "x_buffer_width_mm": 2,
      "y_buffer_width_mm": 2
     }
@@ -1245,7 +1266,7 @@
      "cpw_width": "10 um",
      "design_var_cj_qubit_1": "0fF",
      "design_var_cj_qubit_2": "0fF",
-     "design_var_cl_pos_x_qubit_1": "-96.32152125796073 um",
+     "design_var_cl_pos_x_qubit_1": "-96.32152084093995 um",
      "design_var_cl_pos_x_qubit_2": "-100um",
      "design_var_cl_pos_y_qubit_1": "-300um",
      "design_var_cl_pos_y_qubit_2": "300um",
@@ -1284,6 +1305,9 @@
     ],
     "percent_error": 0.5,
     "renderer_options": {
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um",
      "x_buffer_width_mm": 2,
      "y_buffer_width_mm": 2
     }
@@ -1313,7 +1337,7 @@
      "cpw_width": "10 um",
      "design_var_cj_qubit_1": "0fF",
      "design_var_cj_qubit_2": "0fF",
-     "design_var_cl_pos_x_qubit_1": "-96.32152124809573 um",
+     "design_var_cl_pos_x_qubit_1": "-96.32152084093995 um",
      "design_var_cl_pos_x_qubit_2": "-100um",
      "design_var_cl_pos_y_qubit_1": "-300um",
      "design_var_cl_pos_y_qubit_2": "300um",
@@ -1352,6 +1376,9 @@
     ],
     "percent_error": 0.5,
     "renderer_options": {
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um",
      "x_buffer_width_mm": 2,
      "y_buffer_width_mm": 2
     }
@@ -1381,7 +1408,7 @@
      "cpw_width": "10 um",
      "design_var_cj_qubit_1": "0fF",
      "design_var_cj_qubit_2": "0fF",
-     "design_var_cl_pos_x_qubit_1": "-96.32152123824989 um",
+     "design_var_cl_pos_x_qubit_1": "-96.32152084093995 um",
      "design_var_cl_pos_x_qubit_2": "-100um",
      "design_var_cl_pos_y_qubit_1": "-300um",
      "design_var_cl_pos_y_qubit_2": "300um",
@@ -1420,6 +1447,9 @@
     ],
     "percent_error": 0.5,
     "renderer_options": {
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um",
      "x_buffer_width_mm": 2,
      "y_buffer_width_mm": 2
     }

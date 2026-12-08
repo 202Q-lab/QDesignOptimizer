@@ -896,15 +896,15 @@ tests = ["pytest", "pytest-cov", "pytest-xdist"]
 
 [[package]]
 name = "dash"
-version = "4.5.0"
+version = "4.5.2"
 description = "A Python framework for building reactive web-apps. Developed by Plotly."
 optional = false
-python-versions = ">=3.9"
+python-versions = ">=3.10"
 groups = ["main"]
 markers = "python_version >= \"3.12\" or python_version == \"3.11\""
 files = [
-    {file = "dash-4.5.0-py3-none-any.whl", hash = "sha256:d50a0900c2ce9e5f43f484d6966acc3ecbddcfd54df727311e34a0b7d3da2129"},
-    {file = "dash-4.5.0.tar.gz", hash = "sha256:950964e22c21485edc50c36d5c139d95316d94b11348ea3e77f99acc2456b43d"},
+    {file = "dash-4.5.2-py3-none-any.whl", hash = "sha256:750be00b0e3c372288d7d1cd2fc5fb9bd9f0be2e7cbaedb6af1e6ff8ab2dc65c"},
+    {file = "dash-4.5.2.tar.gz", hash = "sha256:45315b145e51026ca6fdcf7026f0d118369ad73177b41430b1d7ebc01a283e2b"},
 ]
 
 [package.dependencies]
@@ -924,8 +924,8 @@ Werkzeug = "<3.2"
 [package.extras]
 ag-grid = ["dash-ag-grid"]
 async = ["flask[async]"]
-celery = ["celery[redis] (>=5.1.2,<5.7.0)", "kombu (<5.7.0)", "redis (>=3.5.3,<=8.1.0)"]
-ci = ["black (==22.3.0)", "flake8 (==7.3.0)", "flaky (==3.8.1)", "flask-talisman (==1.1.0)", "httpx", "ipython (<9.0.0)", "jupyterlab (<4.0.0)", "mimesis (<=11.1.0)", "mimesis (<=22.2.0)", "mock (==5.2.0)", "msgspec", "mypy (==1.15.0)", "numpy (<=2.5.4)", "openpyxl", "orjson (>=3.10.11)", "pandas (>=1.4.0)", "pyarrow", "pylint (==3.0.3)", "pyright (==1.1.414)", "pytest-mock", "pytest-rerunfailures", "pytest-split", "pytest-sugar (==1.1.1)", "pytest-timeout", "pyzmq (>=26.0.0)", "xlrd (>=2.0.1)"]
+celery = ["celery[redis] (>=5.1.2,<5.8.0)", "kombu (<5.8.0)", "redis (>=3.5.3,<=8.1.0)"]
+ci = ["black (==22.3.0)", "flake8 (==7.3.0)", "flaky (==3.8.1)", "flask-talisman (==1.1.0)", "httpx", "ipython (<9.0.0)", "jupyterlab (<4.0.0)", "mimesis (<=22.2.0)", "mock (==5.2.0)", "msgspec", "mypy (==2.4.1)", "numpy (<=2.5.4)", "openpyxl", "orjson (>=3.10.11)", "pandas (>=1.4.0)", "pyarrow", "pylint (==4.0.9)", "pyright (==1.1.414)", "pytest-mock", "pytest-rerunfailures", "pytest-split", "pytest-sugar (==1.1.1)", "pytest-timeout", "pyzmq (>=26.0.0)", "xlrd (>=2.0.1)"]
 cloud = ["plotly-cloud"]
 compress = ["flask-compress"]
 dev = ["PyYAML (>=5.4.1)", "coloredlogs (>=15.0.1)", "fire (>=0.4.0)"]
@@ -934,7 +934,7 @@ fastapi = ["fastapi", "uvicorn[standard]"]
 quart = ["quart"]
 redis = ["msgspec", "redis (>=3.5.3,<=8.1.0)"]
 shared-storage = ["msgspec"]
-testing = ["beautifulsoup4 (>=4.8.2)", "cryptography", "dash_testing_stub (>=0.0.2)", "lxml (>=4.6.2)", "multiprocess (>=0.70.12)", "percy-python-selenium (>=1.0.0)", "psutil (>=5.8.0)", "pytest (>=6.0.2)", "requests[security] (>=2.21.0)", "selenium (>=4.11.0,<=4.51.0)", "waitress (>=1.4.4)"]
+testing = ["beautifulsoup4 (>=4.8.2)", "cryptography", "dash_testing_stub (>=0.0.2)", "lxml (>=4.6.2)", "multiprocess (>=0.70.12)", "percy-python-selenium (>=1.0.0)", "psutil (>=5.8.0)", "pytest (>=6.0.2)", "requests[security] (>=2.21.0)", "selenium (>=4.11.0,<=4.52.0)", "waitress (>=1.4.4)"]
 
 [[package]]
 name = "debugpy"
@@ -1819,15 +1819,15 @@ files = [
 
 [[package]]
 name = "janus"
-version = "2.0.0"
+version = "2.1.1"
 description = "Mixed sync-async queue to interoperate between asyncio tasks and classic threads"
 optional = false
-python-versions = ">=3.9"
+python-versions = ">=3.11"
 groups = ["main"]
 markers = "python_version >= \"3.12\" or python_version == \"3.11\""
 files = [
-    {file = "janus-2.0.0-py3-none-any.whl", hash = "sha256:7e6449d34eab04cd016befbd7d8c0d8acaaaab67cb59e076a69149f9031745f9"},
-    {file = "janus-2.0.0.tar.gz", hash = "sha256:0970f38e0e725400496c834a368a67ee551dc3b5ad0a257e132f5b46f2e77770"},
+    {file = "janus-2.1.1-py3-none-any.whl", hash = "sha256:911e2bbca194922540265eacdbae3ce048a47df0c7e6cfa043b7e5fb61cbdfde"},
+    {file = "janus-2.1.1.tar.gz", hash = "sha256:da6197870a8c634fed91698b5fd9725c33b83cb693baabf264320d7773e53659"},
 ]
 
 [[package]]
@@ -2588,20 +2588,20 @@ files = [
 
 [[package]]
 name = "narwhals"
-version = "2.28.0"
+version = "2.30.0"
 description = "Extremely lightweight compatibility layer between dataframe libraries"
 optional = false
 python-versions = ">=3.10"
 groups = ["main"]
 markers = "python_version >= \"3.12\" or python_version == \"3.11\""
 files = [
-    {file = "narwhals-2.28.0-py3-none-any.whl", hash = "sha256:1f69d6385ec30e2fa6e1fdeb37c562ecabd0f713f6f3e3b58a668c5c9df9567f"},
-    {file = "narwhals-2.28.0.tar.gz", hash = "sha256:2d9860c80d6610820826e94c6e42ce4b1d92d89cdd479586e652a8d211dab345"},
+    {file = "narwhals-2.30.0-py3-none-any.whl", hash = "sha256:b46b33de7b34d75af41bfcb1e1c4cebf9f0426e2c5d1a72a88e57adae9ffefba"},
+    {file = "narwhals-2.30.0.tar.gz", hash = "sha256:ccd50c05e38f94ced64b2b0835c606d91f28d08b186dbec35e0a43a11a091dd5"},
 ]
 
 [package.extras]
 cudf = ["cudf-cu12 (>=24.10.0)"]
-dask = ["dask[dataframe] (>=2024.8)"]
+dask = ["dask[dataframe] (>=2024.8)", "narwhals-dask (>=0.1.0)"]
 duckdb = ["duckdb (>=1.1)"]
 ibis = ["ibis-framework (>=6.0.0)", "packaging (>=21.3)", "pyarrow-hotfix (>=0.7)"]
 modin = ["modin (>=0.22.0)"]
@@ -3128,15 +3128,15 @@ type = ["mypy (>=1.11.2)"]
 
 [[package]]
 name = "plotly"
-version = "7.1.0"
+version = "7.2.0"
 description = "An open-source interactive data visualization library for Python"
 optional = false
-python-versions = ">=3.8"
+python-versions = ">=3.10"
 groups = ["main"]
 markers = "python_version >= \"3.12\" or python_version == \"3.11\""
 files = [
-    {file = "plotly-7.1.0-py3-none-any.whl", hash = "sha256:dbb7fa18afce40d0a8e80d1bf162eceb3faa0ce5a77fe741ad09a74cf78f53f3"},
-    {file = "plotly-7.1.0.tar.gz", hash = "sha256:f860166a4a3d78c69cb1f4a15f28a5c8283eade98a282a698f3bb853a449ace5"},
+    {file = "plotly-7.2.0-py3-none-any.whl", hash = "sha256:51ed86a5e71b0abfe4df9679a1da0564f9e7e93d5dc7cb35d433256b2cfce854"},
+    {file = "plotly-7.2.0.tar.gz", hash = "sha256:0c8299da0556ba9bf18d157f23982d189b627492a6c3cafba9d010b1b6ccb746"},
 ]
 
 [package.dependencies]
@@ -3144,11 +3144,12 @@ narwhals = ">=1.15.1"
 packaging = "*"
 
 [package.extras]
-dev = ["anywidget", "build", "colorcet", "fiona (<=1.9.6)", "geopandas", "inflect", "jupyter-builder", "jupyterlab", "kaleido (>=1.3.0)", "numpy (>=1.22)", "orjson", "pandas", "pdfrw", "pillow", "polars[timezone]", "pyarrow", "pytest", "pytz", "requests", "ruff (==0.11.12)", "scikit-image", "scipy", "sphinx-gallery", "statsmodels", "vaex", "xarray"]
+dev = ["anywidget", "build", "colorcet", "geopandas", "inflect", "jupyter-builder", "jupyterlab", "kaleido (>=1.3.0)", "numpy (>=1.22)", "orjson", "pandas", "pdfrw", "pillow", "polars[timezone]", "pyarrow", "pytest", "pytz", "requests", "ruff (==0.11.12)", "scikit-image", "scipy", "sphinx-gallery", "statsmodels", "xarray"]
 dev-build = ["build", "jupyter-builder", "pytest", "requests", "ruff (==0.11.12)"]
 dev-codegen = ["inflect", "pytest", "requests", "ruff (==0.11.12)"]
 dev-core = ["pytest", "requests", "ruff (==0.11.12)"]
-dev-optional = ["anywidget", "build", "colorcet", "fiona (<=1.9.6)", "geopandas", "inflect", "jupyter-builder", "jupyterlab", "kaleido (>=1.3.0)", "numpy (>=1.22)", "orjson", "pandas", "pdfrw", "pillow", "polars[timezone]", "pyarrow", "pytest", "pytz", "requests", "ruff (==0.11.12)", "scikit-image", "scipy", "sphinx-gallery", "statsmodels", "vaex", "xarray"]
+dev-matplotlib = ["contourpy (>=1.3.3)", "kiwisolver (>=1.4.9)", "matplotlib", "pytest", "requests", "ruff (==0.11.12)"]
+dev-optional = ["anywidget", "build", "colorcet", "geopandas", "inflect", "jupyter-builder", "jupyterlab", "kaleido (>=1.3.0)", "numpy (>=1.22)", "orjson", "pandas", "pdfrw", "pillow", "polars[timezone]", "pyarrow", "pytest", "pytz", "requests", "ruff (==0.11.12)", "scikit-image", "scipy", "sphinx-gallery", "statsmodels", "xarray"]
 dev-pandas1 = ["numpy (>=1,<2)", "pandas (>=1,<2)", "setuptools (<82)"]
 dev-pandas2 = ["pandas (>=2,<3)"]
 dev-pandas3 = ["pandas (>=3)"]
@@ -4126,7 +4127,7 @@ files = [
     {file = "pywin32-308-cp39-cp39-win32.whl", hash = "sha256:7873ca4dc60ab3287919881a7d4f88baee4a6e639aa6962de25a98ba6b193341"},
     {file = "pywin32-308-cp39-cp39-win_amd64.whl", hash = "sha256:71b3322d949b4cc20776436a9c9ba0eeedcbc9c650daa536df63f0ff111bb920"},
 ]
-markers = {main = "(python_version >= \"3.12\" or python_version == \"3.11\") and (platform_system == \"Windows\" or sys_platform == \"win32\") and (platform_system == \"Windows\" or platform_python_implementation != \"PyPy\")", docs = "(python_version >= \"3.12\" or python_version == \"3.11\") and sys_platform == \"win32\" and platform_python_implementation != \"PyPy\""}
+markers = {main = "(python_version >= \"3.12\" or python_version == \"3.11\") and (platform_system == \"Windows\" or sys_platform == \"win32\")", docs = "(python_version >= \"3.12\" or python_version == \"3.11\") and sys_platform == \"win32\""}
 
 [[package]]
 name = "pyyaml"
@@ -4497,6 +4498,24 @@ urllib3 = ">=1.21.1,<3"
 [package.extras]
 socks = ["PySocks (>=1.5.6,!=1.5.7)"]
 use-chardet-on-py3 = ["chardet (>=3.0.2,<6)"]
+
+[[package]]
+name = "resonator-tools"
+version = "2.1.0"
+description = "A Python package for analyzing and fitting complex resonator scattering data."
+optional = false
+python-versions = ">=3.10"
+groups = ["main"]
+markers = "python_version >= \"3.12\" or python_version == \"3.11\""
+files = [
+    {file = "resonator_tools-2.1.0-py3-none-any.whl", hash = "sha256:cdf7c984420deeba82e9356c1d9efd5314a24618afb5b417e33d73c7d3e45b67"},
+    {file = "resonator_tools-2.1.0.tar.gz", hash = "sha256:9691260430f6c5acf0b35a2b04b78f7d359074a6a30ced2e255c430d7a9e28cd"},
+]
+
+[package.dependencies]
+matplotlib = ">=3.7"
+numpy = ">=1.24"
+scipy = ">=1.10"
 
 [[package]]
 name = "retrying"
@@ -5786,4 +5805,4 @@ type = ["pytest-mypy (>=1.0.1)"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.11,<3.13"
-content-hash = "88b7bc4fb9a2692c540e1e18689d30614268459bff26c20b15bc488392c84d2f"
+content-hash = "57dda300a97606819341ca6840c5ba57ff23fae47bf44f81e936f41ce061494f"

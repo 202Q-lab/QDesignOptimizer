@@ -71,11 +71,11 @@
      "prime_cpw_name_tee_1_": {
       "ground_main_plane": -0.5,
       "prime_cpw_name_tee_1_": 80.0,
-      "second_cpw_name_tee_1_": -2.999999999600701
+      "second_cpw_name_tee_1_": -3.0000000059896474
      },
      "second_cpw_name_tee_1_": {
       "ground_main_plane": -0.6000000000000001,
-      "prime_cpw_name_tee_1_": -2.999999999600701,
+      "prime_cpw_name_tee_1_": -3.0000000059896474,
       "second_cpw_name_tee_1_": 87.0
      }
     }
@@ -95,7 +95,7 @@
     "design_var_coupl_length_resonator_2_tee": "160um",
     "design_var_length_coupler_1to2": "4000um",
     "design_var_length_resonator_1": "7500um",
-    "design_var_length_resonator_1_capacitance": "18.78240752742733 um",
+    "design_var_length_resonator_1_capacitance": "18.78240744742747 um",
     "design_var_length_resonator_2": "6500um",
     "design_var_length_resonator_2_capacitance": "15um",
     "design_var_lj_qubit_1": "12.1nH",
@@ -110,7 +110,7 @@
    ],
    "system_optimized_params": {
     "coupler_1to2_freq": null,
-    "prime_cpw_name_tee_1__to_second_cpw_name_tee_1__capacitance": -2.999999999600701,
+    "prime_cpw_name_tee_1__to_second_cpw_name_tee_1__capacitance": -3.0000000059896474,
     "qubit_1_charge_line_limited_t1": null,
     "qubit_1_freq": null,
     "qubit_1_to_qubit_1_nonlin": null,
@@ -135,11 +135,11 @@
      "prime_cpw_name_tee_1_": {
       "ground_main_plane": -0.5,
       "prime_cpw_name_tee_1_": 80.0,
-      "second_cpw_name_tee_1_": -2.999999998803213
+      "second_cpw_name_tee_1_": -3.0000000059896474
      },
      "second_cpw_name_tee_1_": {
       "ground_main_plane": -0.6000000000000001,
-      "prime_cpw_name_tee_1_": -2.999999998803213,
+      "prime_cpw_name_tee_1_": -3.0000000059896474,
       "second_cpw_name_tee_1_": 87.0
      }
     }
@@ -159,7 +159,7 @@
     "design_var_coupl_length_resonator_2_tee": "160um",
     "design_var_length_coupler_1to2": "4000um",
     "design_var_length_resonator_1": "7500um",
-    "design_var_length_resonator_1_capacitance": "18.78240753741316 um",
+    "design_var_length_resonator_1_capacitance": "18.78240744742747 um",
     "design_var_length_resonator_2": "6500um",
     "design_var_length_resonator_2_capacitance": "15um",
     "design_var_lj_qubit_1": "12.1nH",
@@ -174,7 +174,7 @@
    ],
    "system_optimized_params": {
     "coupler_1to2_freq": null,
-    "prime_cpw_name_tee_1__to_second_cpw_name_tee_1__capacitance": -2.999999998803213,
+    "prime_cpw_name_tee_1__to_second_cpw_name_tee_1__capacitance": -3.0000000059896474,
     "qubit_1_charge_line_limited_t1": null,
     "qubit_1_freq": null,
     "qubit_1_to_qubit_1_nonlin": null,
@@ -199,11 +199,11 @@
      "prime_cpw_name_tee_1_": {
       "ground_main_plane": -0.5,
       "prime_cpw_name_tee_1_": 80.0,
-      "second_cpw_name_tee_1_": -2.999999998006856
+      "second_cpw_name_tee_1_": -3.0000000059896474
      },
      "second_cpw_name_tee_1_": {
       "ground_main_plane": -0.6000000000000001,
-      "prime_cpw_name_tee_1_": -2.999999998006856,
+      "prime_cpw_name_tee_1_": -3.0000000059896474,
       "second_cpw_name_tee_1_": 87.0
      }
     }
@@ -223,7 +223,7 @@
     "design_var_coupl_length_resonator_2_tee": "160um",
     "design_var_length_coupler_1to2": "4000um",
     "design_var_length_resonator_1": "7500um",
-    "design_var_length_resonator_1_capacitance": "18.782407547384835 um",
+    "design_var_length_resonator_1_capacitance": "18.78240744742747 um",
     "design_var_length_resonator_2": "6500um",
     "design_var_length_resonator_2_capacitance": "15um",
     "design_var_lj_qubit_1": "12.1nH",
@@ -238,7 +238,7 @@
    ],
    "system_optimized_params": {
     "coupler_1to2_freq": null,
-    "prime_cpw_name_tee_1__to_second_cpw_name_tee_1__capacitance": -2.999999998006856,
+    "prime_cpw_name_tee_1__to_second_cpw_name_tee_1__capacitance": -3.0000000059896474,
     "qubit_1_charge_line_limited_t1": null,
     "qubit_1_freq": null,
     "qubit_1_to_qubit_1_nonlin": null,
@@ -263,11 +263,11 @@
      "prime_cpw_name_tee_1_": {
       "ground_main_plane": -0.5,
       "prime_cpw_name_tee_1_": 80.0,
-      "second_cpw_name_tee_1_": -2.999999997211627
+      "second_cpw_name_tee_1_": -3.0000000059896474
      },
      "second_cpw_name_tee_1_": {
       "ground_main_plane": -0.6000000000000001,
-      "prime_cpw_name_tee_1_": -2.999999997211627,
+      "prime_cpw_name_tee_1_": -3.0000000059896474,
       "second_cpw_name_tee_1_": 87.0
      }
     }
@@ -287,7 +287,7 @@
     "design_var_coupl_length_resonator_2_tee": "160um",
     "design_var_length_coupler_1to2": "4000um",
     "design_var_length_resonator_1": "7500um",
-    "design_var_length_resonator_1_capacitance": "18.782407557342378 um",
+    "design_var_length_resonator_1_capacitance": "18.78240744742747 um",
     "design_var_length_resonator_2": "6500um",
     "design_var_length_resonator_2_capacitance": "15um",
     "design_var_lj_qubit_1": "12.1nH",
@@ -302,7 +302,7 @@
    ],
    "system_optimized_params": {
     "coupler_1to2_freq": null,
-    "prime_cpw_name_tee_1__to_second_cpw_name_tee_1__capacitance": -2.999999997211627,
+    "prime_cpw_name_tee_1__to_second_cpw_name_tee_1__capacitance": -3.0000000059896474,
     "qubit_1_charge_line_limited_t1": null,
     "qubit_1_freq": null,
     "qubit_1_to_qubit_1_nonlin": null,
@@ -327,11 +327,11 @@
      "prime_cpw_name_tee_1_": {
       "ground_main_plane": -0.5,
       "prime_cpw_name_tee_1_": 80.0,
-      "second_cpw_name_tee_1_": -2.999999996417525
+      "second_cpw_name_tee_1_": -3.0000000059896474
      },
      "second_cpw_name_tee_1_": {
       "ground_main_plane": -0.6000000000000001,
-      "prime_cpw_name_tee_1_": -2.999999996417525,
+      "prime_cpw_name_tee_1_": -3.0000000059896474,
       "second_cpw_name_tee_1_": 87.0
      }
     }
@@ -351,7 +351,7 @@
     "design_var_coupl_length_resonator_2_tee": "160um",
     "design_var_length_coupler_1to2": "4000um",
     "design_var_length_resonator_1": "7500um",
-    "design_var_length_resonator_1_capacitance": "18.782407567285805 um",
+    "design_var_length_resonator_1_capacitance": "18.78240744742747 um",
     "design_var_length_resonator_2": "6500um",
     "design_var_length_resonator_2_capacitance": "15um",
     "design_var_lj_qubit_1": "12.1nH",
@@ -366,7 +366,7 @@
    ],
    "system_optimized_params": {
     "coupler_1to2_freq": null,
-    "prime_cpw_name_tee_1__to_second_cpw_name_tee_1__capacitance": -2.999999996417525,
+    "prime_cpw_name_tee_1__to_second_cpw_name_tee_1__capacitance": -3.0000000059896474,
     "qubit_1_charge_line_limited_t1": null,
     "qubit_1_freq": null,
     "qubit_1_to_qubit_1_nonlin": null,
@@ -391,11 +391,11 @@
      "prime_cpw_name_tee_1_": {
       "ground_main_plane": -0.5,
       "prime_cpw_name_tee_1_": 80.0,
-      "second_cpw_name_tee_1_": -2.9999999956245484
+      "second_cpw_name_tee_1_": -3.0000000059896474
      },
      "second_cpw_name_tee_1_": {
       "ground_main_plane": -0.6000000000000001,
-      "prime_cpw_name_tee_1_": -2.9999999956245484,
+      "prime_cpw_name_tee_1_": -3.0000000059896474,
       "second_cpw_name_tee_1_": 87.0
      }
     }
@@ -415,7 +415,7 @@
     "design_var_coupl_length_resonator_2_tee": "160um",
     "design_var_length_coupler_1to2": "4000um",
     "design_var_length_resonator_1": "7500um",
-    "design_var_length_resonator_1_capacitance": "18.782407577215142 um",
+    "design_var_length_resonator_1_capacitance": "18.78240744742747 um",
     "design_var_length_resonator_2": "6500um",
     "design_var_length_resonator_2_capacitance": "15um",
     "design_var_lj_qubit_1": "12.1nH",
@@ -430,7 +430,7 @@
    ],
    "system_optimized_params": {
     "coupler_1to2_freq": null,
-    "prime_cpw_name_tee_1__to_second_cpw_name_tee_1__capacitance": -2.9999999956245484,
+    "prime_cpw_name_tee_1__to_second_cpw_name_tee_1__capacitance": -3.0000000059896474,
     "qubit_1_charge_line_limited_t1": null,
     "qubit_1_freq": null,
     "qubit_1_to_qubit_1_nonlin": null,
@@ -455,11 +455,11 @@
      "prime_cpw_name_tee_1_": {
       "ground_main_plane": -0.5,
       "prime_cpw_name_tee_1_": 80.0,
-      "second_cpw_name_tee_1_": -2.999999994832696
+      "second_cpw_name_tee_1_": -3.0000000059896474
      },
      "second_cpw_name_tee_1_": {
       "ground_main_plane": -0.6000000000000001,
-      "prime_cpw_name_tee_1_": -2.999999994832696,
+      "prime_cpw_name_tee_1_": -3.0000000059896474,
       "second_cpw_name_tee_1_": 87.0
      }
     }
@@ -479,7 +479,7 @@
     "design_var_coupl_length_resonator_2_tee": "160um",
     "design_var_length_coupler_1to2": "4000um",
     "design_var_length_resonator_1": "7500um",
-    "design_var_length_resonator_1_capacitance": "18.782407587130404 um",
+    "design_var_length_resonator_1_capacitance": "18.78240744742747 um",
     "design_var_length_resonator_2": "6500um",
     "design_var_length_resonator_2_capacitance": "15um",
     "design_var_lj_qubit_1": "12.1nH",
@@ -494,7 +494,7 @@
    ],
    "system_optimized_params": {
     "coupler_1to2_freq": null,
-    "prime_cpw_name_tee_1__to_second_cpw_name_tee_1__capacitance": -2.999999994832696,
+    "prime_cpw_name_tee_1__to_second_cpw_name_tee_1__capacitance": -3.0000000059896474,
     "qubit_1_charge_line_limited_t1": null,
     "qubit_1_freq": null,
     "qubit_1_to_qubit_1_nonlin": null,
@@ -519,11 +519,11 @@
      "prime_cpw_name_tee_1_": {
       "ground_main_plane": -0.5,
       "prime_cpw_name_tee_1_": 80.0,
-      "second_cpw_name_tee_1_": -2.9999999940419664
+      "second_cpw_name_tee_1_": -3.0000000059896474
      },
      "second_cpw_name_tee_1_": {
       "ground_main_plane": -0.6000000000000001,
-      "prime_cpw_name_tee_1_": -2.9999999940419664,
+      "prime_cpw_name_tee_1_": -3.0000000059896474,
       "second_cpw_name_tee_1_": 87.0
      }
     }
@@ -543,7 +543,7 @@
     "design_var_coupl_length_resonator_2_tee": "160um",
     "design_var_length_coupler_1to2": "4000um",
     "design_var_length_resonator_1": "7500um",
-    "design_var_length_resonator_1_capacitance": "18.782407597031614 um",
+    "design_var_length_resonator_1_capacitance": "18.78240744742747 um",
     "design_var_length_resonator_2": "6500um",
     "design_var_length_resonator_2_capacitance": "15um",
     "design_var_lj_qubit_1": "12.1nH",
@@ -558,7 +558,7 @@
    ],
    "system_optimized_params": {
     "coupler_1to2_freq": null,
-    "prime_cpw_name_tee_1__to_second_cpw_name_tee_1__capacitance": -2.9999999940419664,
+    "prime_cpw_name_tee_1__to_second_cpw_name_tee_1__capacitance": -3.0000000059896474,
     "qubit_1_charge_line_limited_t1": null,
     "qubit_1_freq": null,
     "qubit_1_to_qubit_1_nonlin": null,
@@ -583,11 +583,11 @@
      "prime_cpw_name_tee_1_": {
       "ground_main_plane": -0.5,
       "prime_cpw_name_tee_1_": 80.0,
-      "second_cpw_name_tee_1_": -2.999999993252357
+      "second_cpw_name_tee_1_": -3.0000000059896474
      },
      "second_cpw_name_tee_1_": {
       "ground_main_plane": -0.6000000000000001,
-      "prime_cpw_name_tee_1_": -2.999999993252357,
+      "prime_cpw_name_tee_1_": -3.0000000059896474,
       "second_cpw_name_tee_1_": 87.0
      }
     }
@@ -607,7 +607,7 @@
     "design_var_coupl_length_resonator_2_tee": "160um",
     "design_var_length_coupler_1to2": "4000um",
     "design_var_length_resonator_1": "7500um",
-    "design_var_length_resonator_1_capacitance": "18.78240760691879 um",
+    "design_var_length_resonator_1_capacitance": "18.78240744742747 um",
     "design_var_length_resonator_2": "6500um",
     "design_var_length_resonator_2_capacitance": "15um",
     "design_var_lj_qubit_1": "12.1nH",
@@ -622,7 +622,7 @@
    ],
    "system_optimized_params": {
     "coupler_1to2_freq": null,
-    "prime_cpw_name_tee_1__to_second_cpw_name_tee_1__capacitance": -2.999999993252357,
+    "prime_cpw_name_tee_1__to_second_cpw_name_tee_1__capacitance": -3.0000000059896474,
     "qubit_1_charge_line_limited_t1": null,
     "qubit_1_freq": null,
     "qubit_1_to_qubit_1_nonlin": null,
@@ -720,6 +720,9 @@
     ],
     "percent_error": 0.5,
     "renderer_options": {
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um",
      "x_buffer_width_mm": 2,
      "y_buffer_width_mm": 2
     }
@@ -761,7 +764,7 @@
      "design_var_coupl_length_resonator_2_tee": "160um",
      "design_var_length_coupler_1to2": "4000um",
      "design_var_length_resonator_1": "7500um",
-     "design_var_length_resonator_1_capacitance": "18.78240752742733 um",
+     "design_var_length_resonator_1_capacitance": "18.78240744742747 um",
      "design_var_length_resonator_2": "6500um",
      "design_var_length_resonator_2_capacitance": "15um",
      "design_var_lj_qubit_1": "12.1nH",
@@ -790,6 +793,9 @@
     ],
     "percent_error": 0.5,
     "renderer_options": {
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um",
      "x_buffer_width_mm": 2,
      "y_buffer_width_mm": 2
     }
@@ -831,7 +837,7 @@
      "design_var_coupl_length_resonator_2_tee": "160um",
      "design_var_length_coupler_1to2": "4000um",
      "design_var_length_resonator_1": "7500um",
-     "design_var_length_resonator_1_capacitance": "18.78240753741316 um",
+     "design_var_length_resonator_1_capacitance": "18.78240744742747 um",
      "design_var_length_resonator_2": "6500um",
      "design_var_length_resonator_2_capacitance": "15um",
      "design_var_lj_qubit_1": "12.1nH",
@@ -860,6 +866,9 @@
     ],
     "percent_error": 0.5,
     "renderer_options": {
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um",
      "x_buffer_width_mm": 2,
      "y_buffer_width_mm": 2
     }
@@ -901,7 +910,7 @@
      "design_var_coupl_length_resonator_2_tee": "160um",
      "design_var_length_coupler_1to2": "4000um",
      "design_var_length_resonator_1": "7500um",
-     "design_var_length_resonator_1_capacitance": "18.782407547384835 um",
+     "design_var_length_resonator_1_capacitance": "18.78240744742747 um",
      "design_var_length_resonator_2": "6500um",
      "design_var_length_resonator_2_capacitance": "15um",
      "design_var_lj_qubit_1": "12.1nH",
@@ -930,6 +939,9 @@
     ],
     "percent_error": 0.5,
     "renderer_options": {
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um",
      "x_buffer_width_mm": 2,
      "y_buffer_width_mm": 2
     }
@@ -971,7 +983,7 @@
      "design_var_coupl_length_resonator_2_tee": "160um",
      "design_var_length_coupler_1to2": "4000um",
      "design_var_length_resonator_1": "7500um",
-     "design_var_length_resonator_1_capacitance": "18.782407557342378 um",
+     "design_var_length_resonator_1_capacitance": "18.78240744742747 um",
      "design_var_length_resonator_2": "6500um",
      "design_var_length_resonator_2_capacitance": "15um",
      "design_var_lj_qubit_1": "12.1nH",
@@ -1000,6 +1012,9 @@
     ],
     "percent_error": 0.5,
     "renderer_options": {
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um",
      "x_buffer_width_mm": 2,
      "y_buffer_width_mm": 2
     }
@@ -1041,7 +1056,7 @@
      "design_var_coupl_length_resonator_2_tee": "160um",
      "design_var_length_coupler_1to2": "4000um",
      "design_var_length_resonator_1": "7500um",
-     "design_var_length_resonator_1_capacitance": "18.782407567285805 um",
+     "design_var_length_resonator_1_capacitance": "18.78240744742747 um",
      "design_var_length_resonator_2": "6500um",
      "design_var_length_resonator_2_capacitance": "15um",
      "design_var_lj_qubit_1": "12.1nH",
@@ -1070,6 +1085,9 @@
     ],
     "percent_error": 0.5,
     "renderer_options": {
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um",
      "x_buffer_width_mm": 2,
      "y_buffer_width_mm": 2
     }
@@ -1111,7 +1129,7 @@
      "design_var_coupl_length_resonator_2_tee": "160um",
      "design_var_length_coupler_1to2": "4000um",
      "design_var_length_resonator_1": "7500um",
-     "design_var_length_resonator_1_capacitance": "18.782407577215142 um",
+     "design_var_length_resonator_1_capacitance": "18.78240744742747 um",
      "design_var_length_resonator_2": "6500um",
      "design_var_length_resonator_2_capacitance": "15um",
      "design_var_lj_qubit_1": "12.1nH",
@@ -1140,6 +1158,9 @@
     ],
     "percent_error": 0.5,
     "renderer_options": {
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um",
      "x_buffer_width_mm": 2,
      "y_buffer_width_mm": 2
     }
@@ -1181,7 +1202,7 @@
      "design_var_coupl_length_resonator_2_tee": "160um",
      "design_var_length_coupler_1to2": "4000um",
      "design_var_length_resonator_1": "7500um",
-     "design_var_length_resonator_1_capacitance": "18.782407587130404 um",
+     "design_var_length_resonator_1_capacitance": "18.78240744742747 um",
      "design_var_length_resonator_2": "6500um",
      "design_var_length_resonator_2_capacitance": "15um",
      "design_var_lj_qubit_1": "12.1nH",
@@ -1210,6 +1231,9 @@
     ],
     "percent_error": 0.5,
     "renderer_options": {
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um",
      "x_buffer_width_mm": 2,
      "y_buffer_width_mm": 2
     }
@@ -1251,7 +1275,7 @@
      "design_var_coupl_length_resonator_2_tee": "160um",
      "design_var_length_coupler_1to2": "4000um",
      "design_var_length_resonator_1": "7500um",
-     "design_var_length_resonator_1_capacitance": "18.782407597031614 um",
+     "design_var_length_resonator_1_capacitance": "18.78240744742747 um",
      "design_var_length_resonator_2": "6500um",
      "design_var_length_resonator_2_capacitance": "15um",
      "design_var_lj_qubit_1": "12.1nH",
@@ -1280,6 +1304,9 @@
     ],
     "percent_error": 0.5,
     "renderer_options": {
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um",
      "x_buffer_width_mm": 2,
      "y_buffer_width_mm": 2
     }
@@ -1321,7 +1348,7 @@
      "design_var_coupl_length_resonator_2_tee": "160um",
      "design_var_length_coupler_1to2": "4000um",
      "design_var_length_resonator_1": "7500um",
-     "design_var_length_resonator_1_capacitance": "18.78240760691879 um",
+     "design_var_length_resonator_1_capacitance": "18.78240744742747 um",
      "design_var_length_resonator_2": "6500um",
      "design_var_length_resonator_2_capacitance": "15um",
      "design_var_lj_qubit_1": "12.1nH",
@@ -1350,6 +1377,9 @@
     ],
     "percent_error": 0.5,
     "renderer_options": {
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um",
      "x_buffer_width_mm": 2,
      "y_buffer_width_mm": 2
     }

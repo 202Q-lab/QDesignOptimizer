@@ -1276,10 +1276,14 @@ class QDOBackend(SwitchableStore):
         study = self._study_in(Path(folder))
         hook = getattr(self.project, "bridge_settings", None)
         pins = qdo_pins.markers(design, components, states)
+        simulated = qdo_preview.runs(study)
         common = {
             "names": components,
             "solver": solver,
             "bonds": hook(solver) if hook else None,
+            "chained": (
+                simulated[run].get("study") if len(simulated) == len(runs) else None
+            ),
             "context": True,
             "pins": pins,
         }

@@ -3,9 +3,11 @@
 import io
 import json
 import os
+import time
 from contextlib import redirect_stdout
 from copy import deepcopy
 from dataclasses import asdict
+from functools import partial
 from typing import Dict, List, Optional
 
 import numpy as np
@@ -24,6 +26,11 @@ from qdesignoptimizer.design_analysis_types import (
     SimulationResults,
 )
 from qdesignoptimizer.logger import dict_log_format, log
+from qdesignoptimizer.mode_identification import (
+    assign_modes,
+    get_energy_shares,
+    get_mode_shares,
+)
 from qdesignoptimizer.sim_capacitance_matrix import (
     CapacitanceMatrixStudy,
     ModeDecayStudy,
@@ -31,17 +38,25 @@ from qdesignoptimizer.sim_capacitance_matrix import (
     save_ansys_picture,
 )
 from qdesignoptimizer.sim_plot_progress import plot_progress  # type: ignore
+from qdesignoptimizer.sim_scattering_parameters import ScatteringParametersStudy
+from qdesignoptimizer.utils.names_design_variables import design_var_lj
 from qdesignoptimizer.utils.names_parameters import (
     CAPACITANCE,
     CHARGE_LINE_LIMITED_T1,
     FREQ,
     KAPPA,
     NONLIN,
+    Mode,
     param,
     param_capacitance,
     param_nonlin,
     param_participation_ratio,
 )
+from qdesignoptimizer.utils.utils import draw_air_bridges, sort_ground_cutouts
+
+MAX_KAPPA_RATIO = 5
+"""Warn if the kappa of a scattering study differs by more than this factor from the kappa of the
+previous simulations. Correct fits have differed from the eigenmode kappa by a factor of 2."""
 
 
 def activate_eigenmode_design(renderer, design_name: str):
@@ -130,9 +145,42 @@ class _ComGeometryModeler:
             ],
         )
 
-    def clone(self, name):
-        self._oeditor.Copy(["NAME:Selections", "Selections:=", name])
-        return list(self._oeditor.Paste())
+    def clone(self, name, new_name):
+        """Copy an object in place, without the clipboard.
+
+        Copy and Paste of HFSS use the Windows clipboard, which is not available
+        while the screen is locked. HFSS refuses to duplicate with zero shift, so the
+        copy is made 1 mm to the side and moved back.
+        """
+        copy = self._oeditor.DuplicateAlongLine(
+            ["NAME:Selections", "Selections:=", name, "NewPartsModelFlag:=", "Model"],
+            [
+                "NAME:DuplicateToAlongLineParameters",
+                "CreateNewObjects:=",
+                True,
+                "XComponent:=",
+                "1mm",
+                "YComponent:=",
+                "0mm",
+                "ZComponent:=",
+                "0mm",
+                "NumClones:=",
+                "2",  # the original and one copy
+            ],
+            ["NAME:Options", "DuplicateAssignments:=", False],
+        )[0]
+        self.move(copy, ["-1mm", "0mm", "0mm"])
+        self._oeditor.ChangeProperty(
+            [
+                "NAME:AllTabs",
+                [
+                    "NAME:Geometry3DAttributeTab",
+                    ["NAME:PropServers", copy],
+                    ["NAME:ChangedProps", ["NAME:Name", "Value:=", new_name]],
+                ],
+            ]
+        )
+        return new_name
 
     def thicken_sheet(self, name, thickness, both_sides=False):
         self._oeditor.ThickenSheet(
@@ -197,49 +245,6 @@ class _ComGeometryModeler:
         )
         return objects
 
-    def create_bondwire(
-        self,
-        start,
-        end,
-        h1=0.005,
-        h2=0.0,
-        alpha=90,
-        beta=45,
-        diameter=0.005,
-        bond_type=0,
-        name=None,
-        matname=None,
-    ):
-        """Create a bondwire on the COM session (custom air-bridge path).
-
-        The surface-participation-ratio and capacitance flows remove all wire
-        bonds, and no bundled tutorial component exposes
-        ``get_air_bridge_coordinates``, so this path is not exercised by the
-        tutorials. It is ported onto pyEPR's COM ``draw_wirebond`` (centre
-        position + orientation + width); ``h2``/``alpha``/``beta``/``bond_type``
-        have no direct equivalent there. Validate against Ansys before relying
-        on it for a design that uses custom air bridges.
-        """
-        log.warning(
-            "create_bondwire is a COM port mapped onto pyEPR draw_wirebond; "
-            "validate geometry against Ansys before relying on it."
-        )
-        start = np.asarray(start[:2], dtype=float)
-        end = np.asarray(end[:2], dtype=float)
-        span = end - start
-        width = float(np.linalg.norm(span))
-        ori = list(span / width) if width else [1.0, 0.0]
-        centre = list(start + span / 2.0)
-        return self._modeler.draw_wirebond(
-            pos=centre,
-            ori=ori,
-            width=width,
-            height=h1,
-            wire_diameter=diameter,
-            name=name,
-            material=matname,
-        )
-
 
 class DesignAnalysis:
     """Manager for quantum circuit design optimization and electromagnetic simulation.
@@ -260,12 +265,14 @@ class DesignAnalysis:
         opt_targets (List[OptTarget]): List of target physical parameters to optimize and their design variable relationships.
         save_path (str): Location to save optimization results.
         update_design_variables (bool): Whether to automatically update design files with optimized values.
-        plot_settings (dict): Configuration for progress visualization plots.
+        plot_settings (dict): Configuration for progress visualization plots. If None, no figures
+            are created at all, e.g. for automatic optimizations.
         meshing_map (List[MeshingMap]): Custom mesh refinement configurations for specific components.
         minimization_tol (float): tolerance used to terminate the solution of an optimization step.
-        ansys_pictures (str, optional): A folder: every render in Ansys saves a picture of the
-            model there, ``hfss_<iteration>.png`` for the eigenmode model and
-            ``q3d_<study>_<iteration>.png`` for each capacitance study. None (the default) saves
+        ansys_pictures (str, optional): A folder: every eigenmode and capacitance render in
+            Ansys saves a picture of the model there, ``hfss_<iteration>.png`` for the
+            eigenmode model and ``q3d_<study>_<iteration>.png`` for each capacitance study
+            (a scattering study's render saves none). None (the default) saves
             none, unless ``DesignAnalysis.ansys_pictures_default`` names a folder.
         is_part_of_partitioned_optimization (bool): Whether the optimization is a partition of part of
         a larger system. True: will disable automatic checks for which modes are required.
@@ -275,6 +282,11 @@ class DesignAnalysis:
     #: The folder for Ansys pictures when a DesignAnalysis is not given one (see
     #: ``ansys_pictures``); the simulation orchestrator sets it while a study runs.
     ansys_pictures_default: Optional[str] = None
+    #: This analysis's folder for Ansys pictures (set in ``__init__``).
+    ansys_pictures: Optional[str] = None
+
+    _identified_modes: Optional[Dict[Mode, int]] = None
+    """Eigenmode index of each mode in the latest eigenmode simulation, if it could be identified."""
 
     def __init__(
         self,
@@ -285,7 +297,7 @@ class DesignAnalysis:
         update_design_variables: bool = True,
         plot_settings: Optional[dict] = None,
         meshing_map: Optional[List[MeshingMap]] = None,
-        minimization_tol: float = 1e-12,
+        minimization_tol: float = 1e-17,
         is_part_of_partitioned_optimization: bool = False,
         ansys_pictures: Optional[str] = None,
     ):
@@ -295,13 +307,6 @@ class DesignAnalysis:
             state  # the system_optimized_params will be synced with the injected state
         )
         self.design = state.design
-        self.eig_solver = EPRanalysis(self.design, "hfss")
-        self.eig_solver.sim.setup.name = "Resonator_setup"
-        self.renderer = self.eig_solver.sim.renderer
-        log.info(
-            "self.eig_solver.sim.setup %s", dict_log_format(self.eig_solver.sim.setup)
-        )
-        self.eig_solver.setup.sweep_variable = "dummy"
 
         self.mini_study = mini_study
         self.opt_targets: List[OptTarget] = opt_targets or []
@@ -342,20 +347,8 @@ class DesignAnalysis:
 
         self.optimization_results: list[dict] = []
         self.minimization_results: list[dict] = []
-
-        self.renderer.start()
-        self.pinfo = activate_eigenmode_design(
-            self.renderer, self.mini_study.design_name
-        )
-        self.setup = self.pinfo.setup
-        self.setup.n_modes = len(self.mini_study.modes)
-        self.setup.passes = self.mini_study.nbr_passes
-        self.setup.delta_f = self.mini_study.delta_f
-        self.renderer.options["x_buffer_width_mm"] = self.mini_study.x_buffer_width_mm
-        self.renderer.options["y_buffer_width_mm"] = self.mini_study.y_buffer_width_mm
-        self.renderer.options["max_mesh_length_port"] = (
-            self.mini_study.max_mesh_length_port
-        )
+        self._connect_ansys()
+        self.setup_eigenmode()
         self._validate_opt_targets()
         self.extracted_junctions_for_epr()
 
@@ -511,11 +504,48 @@ class DesignAnalysis:
         """Get names of all endcap ports in the design."""
         return [f"endcap_{comp}_{name}" for comp, name, _ in self.mini_study.port_list]
 
+    def _connect_ansys(self):
+        """Connect to the project which is active in Ansys.
+
+        Called only once, so that the optimization stays in this project even if another
+        project is opened in Ansys while it runs.
+        """
+        self.eig_solver = EPRanalysis(self.design, "hfss")
+        self.eig_solver.sim.setup.name = "Resonator_setup"
+        self.renderer = self.eig_solver.sim.renderer
+        log.info(
+            "self.eig_solver.sim.setup %s", dict_log_format(self.eig_solver.sim.setup)
+        )
+        self.eig_solver.setup.sweep_variable = "dummy"
+        self.renderer.start()
+
+    def _activate_eigenmode_design(self):
+        """Point the Ansys connection at the eigenmode design and its setup.
+
+        Scattering studies share this connection and leave it at their own design.
+        """
+        self.pinfo = activate_eigenmode_design(
+            self.renderer, self.mini_study.design_name
+        )
+        self.setup = self.pinfo.setup
+
+    def setup_eigenmode(self):
+        """Activate the eigenmode design and configure its setup."""
+        self._activate_eigenmode_design()
+        self.setup.n_modes = len(self.mini_study.modes)
+        self.setup.passes = self.mini_study.nbr_passes
+        self.setup.delta_f = self.mini_study.delta_f
+        self.renderer.options["x_buffer_width_mm"] = self.mini_study.x_buffer_width_mm
+        self.renderer.options["y_buffer_width_mm"] = self.mini_study.y_buffer_width_mm
+        self.renderer.options["max_mesh_length_port"] = (
+            self.mini_study.max_mesh_length_port
+        )
+
     def run_eigenmodes(self):
         """Simulate eigenmodes."""
+        self.setup_eigenmode()
         self.update_var({}, {})
         self.pinfo.validate_junction_info()
-
         # Surface-participation geometry ops run on the renderer's OWN Ansys
         # session by reusing its oEditor (self.renderer.modeler) -- see
         # _ComGeometryModeler. This opens no new connection, so there is a single
@@ -541,6 +571,7 @@ class DesignAnalysis:
                     ], f"hfss_wire_bonds in {component} must be set to False for surface participation ratio analysis."
 
         # render design in HFSS
+        sort_ground_cutouts(self.renderer)
         self.renderer.render_design(
             selection=self.mini_study.qiskit_component_names,
             port_list=self.mini_study.port_list,
@@ -549,25 +580,11 @@ class DesignAnalysis:
 
         # set custom air bridges (only if no interfaces are defined in mini_study)
         if not self.mini_study.surface_properties:
-            for component_name in self.mini_study.qiskit_component_names:
-                if hasattr(
-                    self.design.components[component_name], "get_air_bridge_coordinates"
-                ):
-                    for coord in self.design.components[
-                        component_name
-                    ].get_air_bridge_coordinates():
-                        self._geom.create_bondwire(
-                            coord[0],
-                            coord[1],
-                            h1=0.005,
-                            h2=0.000,
-                            alpha=90,
-                            beta=45,
-                            diameter=0.005,
-                            bond_type=0,
-                            name="mybox1",
-                            matname="aluminum",
-                        )
+            draw_air_bridges(
+                self.renderer.modeler,
+                self.design,
+                self.mini_study.qiskit_component_names,
+            )
 
         # interfaces will be rendered if interfaces are defined in mini_study
         if self.mini_study.surface_properties:
@@ -605,9 +622,56 @@ class DesignAnalysis:
         eig_results["Freq. (Hz)"] = eig_results["Freq. (GHz)"] * 1e9
         eig_results["Kappas (Hz)"] = eig_results["Kappas (kHz)"] * 1e3
 
+        self._identify_modes(eig_results)
         self._update_optimized_params(eig_results)
 
         return eig_results
+
+    def _identify_modes(self, eig_results: pd.DataFrame):
+        """Identify the eigenmodes by their fields and add their names to the eigenmode results.
+
+        If this fails, the modes are named in the order of their target frequencies.
+        """
+        self._identified_modes = None
+        target_order = [mode for mode, _ in self.get_simulated_modes_sorted()]
+        # The surfaces for the participation ratios unite all metal into a single object
+        conductors = (
+            [] if self.mini_study.surface_properties else self.renderer.assign_perfE
+        )
+        try:
+            energy_shares = get_energy_shares(
+                self.pinfo,
+                conductors,
+                self.mini_study.jj_setup,
+                eig_results["Freq. (GHz)"],
+            )
+            mode_shares = get_mode_shares(
+                energy_shares,
+                target_order,
+                self.mini_study.jj_setup,
+                self.mini_study.qiskit_component_names,
+            )
+            self._identified_modes = assign_modes(mode_shares, target_order)
+        except Exception as error:
+            log.warning(
+                "The eigenmodes could not be identified by their fields (%s: %s). They are named in "
+                "the order of their target frequencies.",
+                type(error).__name__,
+                error,
+            )
+        else:
+            log.info(
+                "Share of the energy of each eigenmode in the modes\n%s",
+                mode_shares.round(3).to_string(),
+            )
+
+        mode_idx = self._get_mode_idx_map()
+        eig_results["Mode"] = sorted(mode_idx, key=lambda mode: mode_idx[mode])
+        if list(eig_results["Mode"]) != target_order:
+            log.info(
+                "The eigenmodes have another order in frequency than their targets: %s",
+                ", ".join(eig_results["Mode"]),
+            )
 
     def run_epr(self):
         """Run EPR, requires design with junctions."""
@@ -625,7 +689,8 @@ class DesignAnalysis:
                     cos_trunc=self.mini_study.cos_trunc,
                     fock_trunc=self.mini_study.fock_trunc,
                 )
-                self.epra.plot_hamiltonian_results()
+                if self.plot_settings is not None:
+                    self.epra.plot_hamiltonian_results()
                 freqs = self.epra.get_frequencies(numeric=True)
                 chis = self.epra.get_chis(numeric=True)
                 participation_ratio = (
@@ -666,8 +731,7 @@ class DesignAnalysis:
         self._geom.section("main", "XY")
         cloned_polygon_names = []
         for obj in filtered_metal:
-            self._geom.clone(obj)
-            cloned_polygon_names.append(obj + "1")
+            cloned_polygon_names.append(self._geom.clone(obj, obj + "1"))
             self._geom.subtract("main_Section1", cloned_polygon_names[-1], False)
         self._geom.subtract("main_Section1", filtered_metal, True)
         self._geom.create_group("main_Section1", group_name="substrate_air")
@@ -675,8 +739,7 @@ class DesignAnalysis:
         # metal-substrate
         cloned_polygon_name = []
         for obj in filtered_metal:
-            self._geom.clone(obj)
-            cloned_polygon_name.append(obj + "2")
+            cloned_polygon_name.append(self._geom.clone(obj, obj + "2"))
         self._geom.unite(cloned_polygon_name, False)
         self._geom.create_group(cloned_polygon_name, group_name="metal_substrate")
 
@@ -737,7 +800,7 @@ class DesignAnalysis:
 
     def _update_optimized_params(self, eig_result: pd.DataFrame):
 
-        for idx, (mode, freq) in enumerate(self.get_simulated_modes_sorted()):
+        for mode, idx in self._get_mode_idx_map().items():
             freq = eig_result["Freq. (Hz)"].iloc[idx]
             decay = eig_result["Kappas (Hz)"].iloc[idx]
 
@@ -751,6 +814,8 @@ class DesignAnalysis:
         Returns:
             dict: object {mode: idx}
         """
+        if self._identified_modes is not None:
+            return self._identified_modes
         all_modes = self.get_simulated_modes_sorted()
         mode_idx = {}
         for idx_i, (mode, _) in enumerate(all_modes):
@@ -785,6 +850,37 @@ class DesignAnalysis:
                 self.system_optimized_params[
                     param_participation_ratio(mode, junction)
                 ] = participation_ratio.iloc[mode_idx[mode], jj_idx]
+
+        self._warn_if_modes_have_swapped()
+
+    def _warn_if_modes_have_swapped(self):
+        """Warn if a junction participates most in another mode than its own.
+
+        This means that the modes are mixed, or that they could not be identified by their fields
+        and have another order in frequency than their targets. Junctions which do not belong to a
+        simulated mode according to their Lj_variable are not checked.
+        """
+        for junction, setup in self.jj_setups_to_include_in_epr.items():
+            participations = {
+                mode: self.system_optimized_params[
+                    param_participation_ratio(mode, junction)
+                ]
+                for mode in self.mini_study.modes
+            }
+            strongest = max(participations, key=lambda mode: participations[mode])
+            for mode in self.mini_study.modes:
+                if setup.get("Lj_variable") != design_var_lj(mode) or mode == strongest:
+                    continue
+                log.warning(
+                    "The junction of %s participates more in the mode named %s (%.2f) than in %s "
+                    "(%.2f). The frequencies, kappas and nonlinearities of these modes are probably "
+                    "mixed up.",
+                    mode,
+                    strongest,
+                    participations[strongest],
+                    mode,
+                    participations[mode],
+                )
 
     def _update_optimized_params_capacitance_simulation(
         self,
@@ -823,6 +919,68 @@ class DesignAnalysis:
                 param_value
             )
 
+    def _get_eigenmode_result(self, mode: Mode) -> pd.Series:
+        """Get the eigenmode result of a mode."""
+        # Eigenmode results are ordered by frequency
+        return self.eig_result.iloc[self._get_mode_idx_map()[mode]]
+
+    def _run_scattering_study(
+        self, mode: Mode, scattering_study: ScatteringParametersStudy
+    ):
+        """Run a scattering study around the eigenmode frequency of the mode.
+
+        Returns:
+            tuple: Kappa in Hz and the simulated S-parameters. Kappa is None if no resonance
+            could be fitted in the S-parameters.
+        """
+        eig_freq = self._get_eigenmode_result(mode)["Freq. (GHz)"]
+
+        # Render as for the eigenmode simulation whose mesh is linked, unless the study overrides
+        # it, since a capacitance study may have rendered the design differently in between.
+        scattering_study.set_render_qiskit_metal(
+            partial(
+                self.render_qiskit_metal,
+                **self.mini_study.render_qiskit_metal_eigenmode_kw_args,
+            )
+        )
+        Sij = scattering_study.simulate_scattering_parameters(
+            design=self.design,
+            eigenmode_setup=self.setup,
+            hfss_design_name=self.mini_study.design_name + "_scattering",
+            center_frequency=eig_freq,
+        )
+        fit_result = scattering_study.fit_resonator(
+            scattering_study.port_list, eig_freq
+        )
+        previous_kappa = self.system_optimized_params[param(mode, KAPPA)]
+        if fit_result is None:
+            kappa = None
+            log.warning(
+                "No resonance could be fitted in the scattering study for %s. "
+                "Keeping kappa = %s Hz from the previous simulations of this iteration. If the "
+                "resonance is outside the sweep, use more eigenmode passes or a larger bandwidth.",
+                mode,
+                previous_kappa,
+            )
+        else:
+            kappa = fit_result["fr"] * 1e9 / fit_result["Ql"]
+            log.info("Scattering study for %s yields kappa = %s Hz", mode, kappa)
+            if (
+                kappa > MAX_KAPPA_RATIO * previous_kappa
+                or previous_kappa > MAX_KAPPA_RATIO * kappa
+            ):
+                log.warning(
+                    "The scattering study for %s yields kappa = %.3g Hz with a resonance at "
+                    "%.4f GHz, but the previous simulations of this iteration gave %.3g Hz. The "
+                    "fitted resonance may belong to another mode in the sweep.",
+                    mode,
+                    kappa,
+                    fit_result["fr"],
+                    previous_kappa,
+                )
+
+        return kappa, Sij
+
     def optimize_target(
         self,
         updated_design_vars_input: dict,
@@ -837,15 +995,20 @@ class DesignAnalysis:
         2. Runs eigenmode simulation to extract frequencies and decay rates
         3. Performs energy participation ratio (EPR) analysis for nonlinearities
         4. Executes capacitance matrix studies if configured
-        5. Saves results and generates visualization plots
+        5. Executes scattering parameter studies if configured
+        6. Saves results and generates visualization plots
 
         Args:
             updated_design_vars_input (dict): Manual design variable overrides
             system_optimized_params (dict): Manual system parameter overrides
+            save_figures (bool): If True, save the progress figures and, for each iteration, the
+                figures of the scattering studies as png files. Needs plot_settings.
 
         Note:
-            Assumes modes are simulated in the same order as target frequencies for correct assignment.
-            Mismatched orders will cause incorrect parameter mapping.
+            The eigenmodes are identified by the share of their energy in the junctions and the
+            conductors of each mode. A mode owns the component ``name_mode(mode)`` and the junctions
+            of ``junction_setup(mode)``. Modes which have neither of them are named in the order of
+            their target frequencies.
         """
         if not system_optimized_params == {}:
             self.is_system_optimized_params_initialized = True
@@ -874,14 +1037,23 @@ class DesignAnalysis:
         self.update_var(updated_design_vars, {})
 
         iteration_result = {}
-        if (
+        simulate_eigenmodes = (
             self.mini_study is not None
             and len(self.mini_study.modes) > 0
             and not self.mini_study.run_capacitance_studies_only
-        ):
+        )
+        if simulate_eigenmodes:
             # Eigenmode analysis for frequencies
             self.eig_result = self.run_eigenmodes()
             iteration_result["eig_results"] = deepcopy(self.eig_result)
+            log.info("Eigenmode simulation results\n%s", self.eig_result.to_string())
+            # Kept if neither a capacitance nor a scattering study gives a kappa
+            for scattering_study in self.mini_study.scattering_parameters_studies:
+                mode = scattering_study.component_of_interest
+                assert mode is not None  # ensured by MiniStudy
+                self.system_optimized_params[param(mode, KAPPA)] = (
+                    self._get_eigenmode_result(mode)["Kappas (Hz)"]
+                )
 
             # EPR analysis for nonlinearities
             self.cross_kerrs = self.run_epr()
@@ -919,6 +1091,26 @@ class DesignAnalysis:
                     deepcopy(capacitance_matrix)
                 )
 
+        iteration_result["scattering_parameters_kappa"] = []
+        iteration_result["scattering_parameters_Sij"] = []
+        if self.mini_study.scattering_parameters_studies and not simulate_eigenmodes:
+            log.warning(
+                "Scattering studies are skipped, since they need the eigenmode simulation."
+            )
+        elif self.mini_study.scattering_parameters_studies:
+            for scattering_study in self.mini_study.scattering_parameters_studies:
+                mode = scattering_study.component_of_interest
+                assert mode is not None  # ensured by MiniStudy
+                kappa, Sij = self._run_scattering_study(mode, scattering_study)
+                # None if no resonance was fitted, then the earlier kappa is kept
+                if kappa is not None:
+                    self.system_optimized_params[param(mode, KAPPA)] = kappa
+                iteration_result["scattering_parameters_kappa"].append(
+                    (param(mode, KAPPA), kappa)
+                )
+                iteration_result["scattering_parameters_Sij"].append((mode, Sij))
+            self._activate_eigenmode_design()
+
         iteration_result["design_variables"] = dict(deepcopy(self.design.variables))
         iteration_result["system_optimized_params"] = deepcopy(
             self.system_optimized_params
@@ -949,6 +1141,18 @@ class DesignAnalysis:
                 save_path=self.save_path,
             )
 
+        # After plot_progress, which closes all open figures
+        if simulate_eigenmodes and self.plot_settings is not None:
+            prefix = self.save_path or time.strftime("%Y%m%d-%H%M%S")
+            iteration = len(self.optimization_results)
+            for scattering_study in self.mini_study.scattering_parameters_studies:
+                mode = scattering_study.component_of_interest
+                file_name = f"{prefix}_scattering_plot_{mode}_{iteration}.png"
+                scattering_study.plot(
+                    title=f"Scattering study for {mode}, iteration {iteration}",
+                    file_name=file_name if save_figures else None,
+                )
+
     def overwrite_parameters(self):
         """Overwirte the original design_variables.json file with new values."""
         if self.save_path is None:
@@ -957,14 +1161,22 @@ class DesignAnalysis:
         with open(self.save_path + "_design_variables.json") as in_file:
             updated_design_vars = json.load(in_file)
 
-        with open("design_variables.json") as in_file:
+        # Write back to the file create_chip_base actually loaded (stashed on
+        # the design object) rather than a hardcoded "design_variables.json",
+        # so projects with a differently named variables file (e.g.
+        # design_variables_config1.json) are updated correctly.
+        design_variables_file = getattr(
+            self.design, "_qdo_design_variables_file", "design_variables.json"
+        )
+
+        with open(design_variables_file) as in_file:
             rewrite_parameters = json.load(in_file)
 
         for key, item in updated_design_vars.items():
             if key in rewrite_parameters:
                 rewrite_parameters[key] = item
 
-        with open("design_variables.json", "w") as outfile:
+        with open(design_variables_file, "w") as outfile:
             json.dump(rewrite_parameters, outfile, indent=4)
 
         log.info("Overwritten parameters%s", dict_log_format(updated_design_vars))

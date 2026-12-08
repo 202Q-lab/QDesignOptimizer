@@ -24,5 +24,7 @@ Submodules
    qdesignoptimizer.design_analysis
    qdesignoptimizer.design_analysis_types
    qdesignoptimizer.logger
+   qdesignoptimizer.mode_identification
    qdesignoptimizer.sim_capacitance_matrix
    qdesignoptimizer.sim_plot_progress
+   qdesignoptimizer.sim_scattering_parameters

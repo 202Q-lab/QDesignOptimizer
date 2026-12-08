@@ -60,6 +60,10 @@
      "0": 100.0,
      "1": 1095.8184535148189
     },
+    "Mode": {
+     "0": "qubit_1",
+     "1": "resonator_1"
+    },
     "Quality Factor": {
      "0": 42125.99999999999,
      "1": 5766.374876907973
@@ -96,6 +100,13 @@
   [
    "hfss.renderer.start",
    {}
+  ],
+  [
+   "hfss.renderer.activate_ansys_design",
+   {
+    "design_name": "get_mini_study_qb_res",
+    "solution_type": "eigenmode"
+   }
   ],
   [
    "hfss.renderer.activate_ansys_design",
@@ -170,7 +181,7 @@
     ],
     "wire_bonds": {
      "wb_offset": "0um",
-     "wb_size": 3,
+     "wb_size": 2,
      "wb_threshold": "300um"
     }
    }
@@ -215,21 +226,71 @@
    }
   ],
   [
-   "hfss.oEditor.Copy",
+   "hfss.oEditor.DuplicateAlongLine",
    {
     "args": [
      [
       "NAME:Selections",
       "Selections:=",
-      "pad_top_metal"
+      "pad_top_metal",
+      "NewPartsModelFlag:=",
+      "Model"
+     ],
+     [
+      "NAME:DuplicateToAlongLineParameters",
+      "CreateNewObjects:=",
+      true,
+      "XComponent:=",
+      "1mm",
+      "YComponent:=",
+      "0mm",
+      "ZComponent:=",
+      "0mm",
+      "NumClones:=",
+      "2"
+     ],
+     [
+      "NAME:Options",
+      "DuplicateAssignments:=",
+      false
      ]
     ]
    }
   ],
   [
-   "hfss.oEditor.Paste",
+   "hfss.modeler.translate",
    {
-    "args": []
+    "name": "duplicated_object",
+    "vector": [
+     "-1mm",
+     "0mm",
+     "0mm"
+    ]
+   }
+  ],
+  [
+   "hfss.oEditor.ChangeProperty",
+   {
+    "args": [
+     [
+      "NAME:AllTabs",
+      [
+       "NAME:Geometry3DAttributeTab",
+       [
+        "NAME:PropServers",
+        "duplicated_object"
+       ],
+       [
+        "NAME:ChangedProps",
+        [
+         "NAME:Name",
+         "Value:=",
+         "pad_top_metal1"
+        ]
+       ]
+      ]
+     ]
+    ]
    }
   ],
   [
@@ -243,21 +304,71 @@
    }
   ],
   [
-   "hfss.oEditor.Copy",
+   "hfss.oEditor.DuplicateAlongLine",
    {
     "args": [
      [
       "NAME:Selections",
       "Selections:=",
-      "pad_bot_metal"
+      "pad_bot_metal",
+      "NewPartsModelFlag:=",
+      "Model"
+     ],
+     [
+      "NAME:DuplicateToAlongLineParameters",
+      "CreateNewObjects:=",
+      true,
+      "XComponent:=",
+      "1mm",
+      "YComponent:=",
+      "0mm",
+      "ZComponent:=",
+      "0mm",
+      "NumClones:=",
+      "2"
+     ],
+     [
+      "NAME:Options",
+      "DuplicateAssignments:=",
+      false
      ]
     ]
    }
   ],
   [
-   "hfss.oEditor.Paste",
+   "hfss.modeler.translate",
    {
-    "args": []
+    "name": "duplicated_object",
+    "vector": [
+     "-1mm",
+     "0mm",
+     "0mm"
+    ]
+   }
+  ],
+  [
+   "hfss.oEditor.ChangeProperty",
+   {
+    "args": [
+     [
+      "NAME:AllTabs",
+      [
+       "NAME:Geometry3DAttributeTab",
+       [
+        "NAME:PropServers",
+        "duplicated_object"
+       ],
+       [
+        "NAME:ChangedProps",
+        [
+         "NAME:Name",
+         "Value:=",
+         "pad_bot_metal1"
+        ]
+       ]
+      ]
+     ]
+    ]
    }
   ],
   [
@@ -271,21 +382,71 @@
    }
   ],
   [
-   "hfss.oEditor.Copy",
+   "hfss.oEditor.DuplicateAlongLine",
    {
     "args": [
      [
       "NAME:Selections",
       "Selections:=",
-      "trace_metal"
+      "trace_metal",
+      "NewPartsModelFlag:=",
+      "Model"
+     ],
+     [
+      "NAME:DuplicateToAlongLineParameters",
+      "CreateNewObjects:=",
+      true,
+      "XComponent:=",
+      "1mm",
+      "YComponent:=",
+      "0mm",
+      "ZComponent:=",
+      "0mm",
+      "NumClones:=",
+      "2"
+     ],
+     [
+      "NAME:Options",
+      "DuplicateAssignments:=",
+      false
      ]
     ]
    }
   ],
   [
-   "hfss.oEditor.Paste",
+   "hfss.modeler.translate",
    {
-    "args": []
+    "name": "duplicated_object",
+    "vector": [
+     "-1mm",
+     "0mm",
+     "0mm"
+    ]
+   }
+  ],
+  [
+   "hfss.oEditor.ChangeProperty",
+   {
+    "args": [
+     [
+      "NAME:AllTabs",
+      [
+       "NAME:Geometry3DAttributeTab",
+       [
+        "NAME:PropServers",
+        "duplicated_object"
+       ],
+       [
+        "NAME:ChangedProps",
+        [
+         "NAME:Name",
+         "Value:=",
+         "trace_metal1"
+        ]
+       ]
+      ]
+     ]
+    ]
    }
   ],
   [
@@ -354,57 +515,207 @@
    }
   ],
   [
-   "hfss.oEditor.Copy",
+   "hfss.oEditor.DuplicateAlongLine",
    {
     "args": [
      [
       "NAME:Selections",
       "Selections:=",
-      "pad_top_metal"
+      "pad_top_metal",
+      "NewPartsModelFlag:=",
+      "Model"
+     ],
+     [
+      "NAME:DuplicateToAlongLineParameters",
+      "CreateNewObjects:=",
+      true,
+      "XComponent:=",
+      "1mm",
+      "YComponent:=",
+      "0mm",
+      "ZComponent:=",
+      "0mm",
+      "NumClones:=",
+      "2"
+     ],
+     [
+      "NAME:Options",
+      "DuplicateAssignments:=",
+      false
      ]
     ]
    }
   ],
   [
-   "hfss.oEditor.Paste",
+   "hfss.modeler.translate",
    {
-    "args": []
+    "name": "duplicated_object",
+    "vector": [
+     "-1mm",
+     "0mm",
+     "0mm"
+    ]
    }
   ],
   [
-   "hfss.oEditor.Copy",
+   "hfss.oEditor.ChangeProperty",
+   {
+    "args": [
+     [
+      "NAME:AllTabs",
+      [
+       "NAME:Geometry3DAttributeTab",
+       [
+        "NAME:PropServers",
+        "duplicated_object"
+       ],
+       [
+        "NAME:ChangedProps",
+        [
+         "NAME:Name",
+         "Value:=",
+         "pad_top_metal2"
+        ]
+       ]
+      ]
+     ]
+    ]
+   }
+  ],
+  [
+   "hfss.oEditor.DuplicateAlongLine",
    {
     "args": [
      [
       "NAME:Selections",
       "Selections:=",
-      "pad_bot_metal"
+      "pad_bot_metal",
+      "NewPartsModelFlag:=",
+      "Model"
+     ],
+     [
+      "NAME:DuplicateToAlongLineParameters",
+      "CreateNewObjects:=",
+      true,
+      "XComponent:=",
+      "1mm",
+      "YComponent:=",
+      "0mm",
+      "ZComponent:=",
+      "0mm",
+      "NumClones:=",
+      "2"
+     ],
+     [
+      "NAME:Options",
+      "DuplicateAssignments:=",
+      false
      ]
     ]
    }
   ],
   [
-   "hfss.oEditor.Paste",
+   "hfss.modeler.translate",
    {
-    "args": []
+    "name": "duplicated_object",
+    "vector": [
+     "-1mm",
+     "0mm",
+     "0mm"
+    ]
    }
   ],
   [
-   "hfss.oEditor.Copy",
+   "hfss.oEditor.ChangeProperty",
+   {
+    "args": [
+     [
+      "NAME:AllTabs",
+      [
+       "NAME:Geometry3DAttributeTab",
+       [
+        "NAME:PropServers",
+        "duplicated_object"
+       ],
+       [
+        "NAME:ChangedProps",
+        [
+         "NAME:Name",
+         "Value:=",
+         "pad_bot_metal2"
+        ]
+       ]
+      ]
+     ]
+    ]
+   }
+  ],
+  [
+   "hfss.oEditor.DuplicateAlongLine",
    {
     "args": [
      [
       "NAME:Selections",
       "Selections:=",
-      "trace_metal"
+      "trace_metal",
+      "NewPartsModelFlag:=",
+      "Model"
+     ],
+     [
+      "NAME:DuplicateToAlongLineParameters",
+      "CreateNewObjects:=",
+      true,
+      "XComponent:=",
+      "1mm",
+      "YComponent:=",
+      "0mm",
+      "ZComponent:=",
+      "0mm",
+      "NumClones:=",
+      "2"
+     ],
+     [
+      "NAME:Options",
+      "DuplicateAssignments:=",
+      false
      ]
     ]
    }
   ],
   [
-   "hfss.oEditor.Paste",
+   "hfss.modeler.translate",
    {
-    "args": []
+    "name": "duplicated_object",
+    "vector": [
+     "-1mm",
+     "0mm",
+     "0mm"
+    ]
+   }
+  ],
+  [
+   "hfss.oEditor.ChangeProperty",
+   {
+    "args": [
+     [
+      "NAME:AllTabs",
+      [
+       "NAME:Geometry3DAttributeTab",
+       [
+        "NAME:PropServers",
+        "duplicated_object"
+       ],
+       [
+        "NAME:ChangedProps",
+        [
+         "NAME:Name",
+         "Value:=",
+         "trace_metal2"
+        ]
+       ]
+      ]
+     ]
+    ]
    }
   ],
   [
@@ -713,7 +1024,7 @@
     "renderer_options": {
      "max_mesh_length_port": "3um",
      "wb_offset": "0um",
-     "wb_size": 3,
+     "wb_size": 2,
      "wb_threshold": "300um",
      "x_buffer_width_mm": 0.5,
      "y_buffer_width_mm": 0.5

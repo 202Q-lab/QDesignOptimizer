@@ -209,6 +209,8 @@ class FakeOEditor(_Recorder):
                 return f"Group{self._group_counter}"
             if name == "Paste":
                 return ["pasted_object"]
+            if name == "DuplicateAlongLine":  # the copies, not the original
+                return ["duplicated_object"]
             return self._RETURN_VALUES.get(name)
 
         return call
@@ -315,6 +317,10 @@ class FakeHfssRenderer(_Recorder):
         self.options: dict = {}
         self.pinfo = FakePinfo(session)
         self.modeler = FakeHfssModeler(session)
+        # The conductors the real renderer drew; DesignAnalysis reads them to
+        # identify modes by their fields, which the fake cannot, so it names
+        # the modes in the order of their target frequencies.
+        self.assign_perfE: list = []
 
     def start(self):
         self._log("hfss.renderer.start")

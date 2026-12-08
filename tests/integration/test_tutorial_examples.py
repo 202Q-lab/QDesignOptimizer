@@ -36,7 +36,13 @@ def test_all_tutorial_notebooks_are_covered():
         if ".ipynb_checkpoints" not in path.parts
     }
     covered = {case.notebook.resolve() for case in EXAMPLE_CASES}
-    assert notebooks == covered
+    # Driven-modal scattering runs have no fake simulator yet; their workflow is
+    # tested in tests/test_sim_scattering_parameters.py.
+    not_yet = {
+        (TUTORIALS / "examples_coupled_transmon_chip" / name).resolve()
+        for name in ("main_kappa_scattering_analysis.ipynb",)
+    }
+    assert notebooks - not_yet == covered
 
 
 @pytest.mark.parametrize("name", CASE_NAMES)

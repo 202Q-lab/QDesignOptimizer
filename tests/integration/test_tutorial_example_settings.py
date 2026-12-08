@@ -194,6 +194,10 @@ def test_capacitance_target_resonator(run_example):
     assert runs[0]["renderer_options"] == {
         "x_buffer_width_mm": 2,
         "y_buffer_width_mm": 2,
+        # CapacitanceMatrixStudy's wire-bond defaults
+        "wb_size": 2,
+        "wb_threshold": "300um",
+        "wb_offset": "0um",
     }
 
 

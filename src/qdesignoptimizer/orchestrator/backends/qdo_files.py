@@ -76,6 +76,7 @@ ROLE_MODULES = {
     "class": {
         "qdesignoptimizer.design_analysis_types",
         "qdesignoptimizer.sim_capacitance_matrix",
+        "qdesignoptimizer.sim_scattering_parameters",
     },
     "helper": {"qdesignoptimizer.utils.optimization_targets"},
     "ref": {

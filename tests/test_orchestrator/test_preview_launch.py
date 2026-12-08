@@ -51,6 +51,23 @@ def test_bond_settings_follow_the_renderer_the_study_uses():
         1.8,
         "500um",
     )
+    # A capacitance study with its own settings hands them to Q3D (QDO since
+    # its wire-bond options on CapacitanceMatrixStudy).
+    chained = SimpleNamespace(
+        qiskit_component_names=["a"],
+        hfss_wire_bond_size=2,
+        hfss_wire_bond_threshold="300um",
+        hfss_wire_bond_offset="0um",
+    )
+    assert qdo_preview.bond_settings(design, eigen, "q3d", chained) == (
+        2,
+        "300um",
+        "0um",
+        "Q3D renderer, with the capacitance study's settings",
+    )
+    eigen.capacitance_matrix_studies = [chained]
+    (_, q3d_run) = qdo_preview.runs(eigen)
+    assert q3d_run["study"] is chained
 
 
 def test_a_picture_shows_only_the_study_s_components_with_bridges():

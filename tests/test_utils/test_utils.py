@@ -24,6 +24,27 @@ class TestUtils:
         close_ansys()
         mock_system.assert_called_once_with("taskkill /f /im ansysedt.exe")
 
+    @patch("os.system")
+    def test_close_ansys_keeps_unsaved_projects(self, mock_system, tmp_path):
+        """Test that the only copy of a project is not deleted as a recovery file."""
+        for name in [
+            "saved.aedt",
+            "saved.aedt.auto",
+            "saved.aedt.lock",
+            "unsaved.aedt.auto",
+            "unsaved.aedt.lock",
+        ]:
+            (tmp_path / name).touch()
+        with patch(
+            "qdesignoptimizer.utils.utils._aedt_project_directories",
+            return_value=[str(tmp_path)],
+        ):
+            close_ansys(sweep_recovery_files=True)
+        assert {path.name for path in tmp_path.iterdir()} == {
+            "saved.aedt",
+            "unsaved.aedt.auto",
+        }
+
     def test_get_junction_position_no_junction(self):
         """Test get_junction_position raises error when no junction exists."""
         # Setup mocks

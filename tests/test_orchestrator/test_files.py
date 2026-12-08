@@ -90,6 +90,39 @@ def test_objects_round_trip_with_attributes_set_later():
     assert qf.dump_object(back) == data
 
 
+def test_a_ministudy_with_a_scattering_study_round_trips():
+    from qdesignoptimizer.design_analysis_types import MiniStudy
+    from qdesignoptimizer.sim_scattering_parameters import ScatteringParametersStudy
+    from qdesignoptimizer.utils.names_design_variables import junction_setup
+    from qdesignoptimizer.utils.names_parameters import Mode
+
+    qubit, resonator = Mode("qubit_1"), Mode("resonator_1")
+    ports = [("tee_1", "prime_end", 50), ("tee_1", "prime_start", 50)]
+    names = ["qubit_1", "resonator_1", "tee_1"]
+    study = MiniStudy(
+        qiskit_component_names=names,
+        port_list=ports,
+        open_pins=[],
+        modes=[qubit, resonator],
+        jj_setup={**junction_setup(qubit)},
+        scattering_parameters_studies=[
+            ScatteringParametersStudy(
+                qiskit_component_names=names,
+                open_pins=[],
+                port_list=ports,
+                component_of_interest=resonator,
+                bandwidth=0.3,
+            )
+        ],
+    )
+    data = qf.dump_object(study)
+    back = qf.load_object(data)
+    (scattering,) = back.scattering_parameters_studies
+    assert scattering.component_of_interest == resonator
+    assert scattering.bandwidth == 0.3
+    assert qf.dump_object(back) == data
+
+
 def test_an_object_that_drops_its_argument_is_refused():
     with pytest.raises(qf.CodecError, match="does not keep"):
         qf.dump_object(Lossy(1))

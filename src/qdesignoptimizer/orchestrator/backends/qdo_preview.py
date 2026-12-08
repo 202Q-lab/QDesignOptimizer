@@ -17,9 +17,10 @@ every path row of the design flagged ``hfss_wire_bonds`` (and
 
 Which renderer's settings apply depends on the run (``bond_settings``):
 QDO hands the MiniStudy's ``hfss_wire_bond_*`` to the HFSS renderer of
-an eigenmode solve; a capacitance study is drawn by the Q3D renderer,
-whose options are whatever the design set on it. The caption says which
-was used. The HFSS run also gets the bridges a 202Q component lists itself in
+an eigenmode solve, and a capacitance study's own ``hfss_wire_bond_*`` to
+the Q3D renderer that draws it (a QDO without those leaves the Q3D
+renderer's options as the design set them). The caption says which was
+used. The HFSS run also gets the bridges a 202Q component lists itself in
 ``get_air_bridge_coordinates()``, as QDO's ``DesignAnalysis`` adds them
 (not for a study with ``surface_properties``).
 
@@ -102,6 +103,7 @@ def runs(ministudy) -> list[dict]:
                 "title": f"Q3D capacitance{number}: {type(study).__name__}",
                 "solver": "q3d",
                 "components": _names(study),
+                "study": study,
             }
         )
     return out
@@ -164,15 +166,24 @@ def bond_positions(
     return out
 
 
-def bond_settings(design, ministudy, solver: str = "") -> tuple:
+def bond_settings(design, ministudy, solver: str = "", chained=None) -> tuple:
     """``(size, threshold, offset, which renderer)`` a run uses.
 
     Args:
         solver: ``"hfss"`` or ``"q3d"``; empty means the MiniStudy's
             own solver (Q3D when it solves no eigenmodes).
+        chained: The capacitance study a Q3D run is, whose
+            ``hfss_wire_bond_*`` QDO hands to the Q3D renderer.
     """
     if not solver:
         solver = "hfss" if runs_eigenmode(ministudy) else "q3d"
+    if solver == "q3d" and hasattr(chained, "hfss_wire_bond_size"):
+        return (
+            chained.hfss_wire_bond_size,
+            getattr(chained, "hfss_wire_bond_threshold", "300um"),
+            getattr(chained, "hfss_wire_bond_offset", "0um"),
+            "Q3D renderer, with the capacitance study's settings",
+        )
     if solver == "q3d":
         renderer = (getattr(design, "renderers", None) or {}).get("q3d")
         options = getattr(renderer, "options", None) or {}
@@ -209,6 +220,7 @@ def pictures(design, ministudy, bonds=None) -> list[dict[str, Any]]:
             names=run["components"],
             solver=run["solver"],
             bonds=bonds(run["solver"]) if bonds else None,
+            chained=run.get("study"),
         )
         picture["title"] = run["title"]
         out.append(picture)
@@ -226,6 +238,7 @@ def render(
     whole: bool = False,
     labels: bool = False,
     pins: list[dict] | None = None,
+    chained=None,
 ) -> dict[str, Any]:
     """One run's picture, as a base64 PNG with a caption.
 
@@ -241,6 +254,7 @@ def render(
         labels: Name each component at its centre (the included ones
             in bold).
         pins: Pins to mark, ``qdo_pins.markers``'s dicts.
+        chained: The capacitance study a Q3D run is (``bond_settings``).
 
     Returns:
         ``{"png": <base64>, "caption": str, "components": [...], "box":
@@ -320,7 +334,7 @@ def render(
             & (path["subtract"] == True)  # noqa: E712
         ]
         size, threshold, offset, source = bonds or bond_settings(
-            design, ministudy, solver
+            design, ministudy, solver, chained
         )
         bridged = bond_positions(
             ((r["geometry"], r["width"]) for _, r in flagged.iterrows()),
