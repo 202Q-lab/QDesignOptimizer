@@ -68,6 +68,7 @@
 <li class="toctree-l4"><a class="reference internal" href="#plot-settings">Plot Settings</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#optimization-workflow">Optimization Workflow</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#surface-participation-ratio-simulations">Surface participation ratio simulations</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#scattering-parameter-simulations">Scattering parameter simulations</a></li>
 </ul>
 </li>
 </ul>
@@ -314,7 +315,7 @@
 </div>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span> <span class="nn">name</span> <span class="k">as</span> <span class="nn">n</span>
 <span class="kn">from</span> <span class="nn">qdesignoptimizer.design_analysis_types</span> <span class="kn">import</span> <span class="n">MiniStudy</span>
-<span class="kn">from</span> <span class="nn">qdesignoptimizer.utils.utils_design_variables</span> <span class="kn">import</span> <span class="n">junction_setup</span>
+<span class="kn">from</span> <span class="nn">qdesignoptimizer.utils.names_design_variables</span> <span class="kn">import</span> <span class="n">junction_setup</span>
 
 <span class="n">CONVERGENCE</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">(</span><span class="n">nbr_passes</span><span class="o">=</span><span class="mi">7</span><span class="p">,</span> <span class="n">delta_f</span><span class="o">=</span><span class="mf">0.03</span><span class="p">)</span>
 
@@ -330,7 +331,7 @@
     <span class="p">],</span>
     <span class="n">open_pins</span><span class="o">=</span><span class="p">[],</span>
     <span class="n">modes</span><span class="o">=</span><span class="p">[</span><span class="n">n</span><span class="o">.</span><span class="n">QUBIT_1</span><span class="p">,</span> <span class="n">n</span><span class="o">.</span><span class="n">RESONATOR_1</span><span class="p">],</span>
-    <span class="n">jj_setup</span><span class="o">=</span><span class="p">{</span><span class="o">**</span><span class="n">junction_setup</span><span class="p">(</span><span class="n">n</span><span class="o">.</span><span class="n">RESONATOR_1</span><span class="p">)},</span>
+    <span class="n">jj_setup</span><span class="o">=</span><span class="p">{</span><span class="o">**</span><span class="n">junction_setup</span><span class="p">(</span><span class="n">n</span><span class="o">.</span><span class="n">QUBIT_1</span><span class="p">)},</span>
     <span class="n">design_name</span><span class="o">=</span><span class="s2">&quot;get_mini_study_qb_res&quot;</span><span class="p">,</span>
     <span class="n">adjustment_rate</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span>
     <span class="n">build_fine_mesh</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
@@ -338,9 +339,13 @@
     <span class="p">)</span>
 </pre></div>
 </div>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>HFSS returns the eigenmodes ordered from the lowest to the highest frequency. The <code class="docutils literal notranslate"><span class="pre">DesignAnalysis</span></code> identifies which of them is which mode by its fields, so the order of <code class="docutils literal notranslate"><span class="pre">modes</span></code> does not matter. A qubit is recognized by the energy in its junction (<code class="docutils literal notranslate"><span class="pre">junction_setup(mode)</span></code>) and a resonator by the current on its component, which must be named <code class="docutils literal notranslate"><span class="pre">name_mode(mode)</span></code>. Modes which have neither of them are assigned in the order of their target frequencies.</p>
+</div>
 <div class="admonition caution">
 <p class="admonition-title">Caution</p>
-<p>The order of modes defined in the MiniStudy must match the order of modes resulting from the HFSS eigenmode simulation, which goes from lowest to highest frequency.</p>
+<p>Only the lowest <code class="docutils literal notranslate"><span class="pre">len(modes)</span></code> eigenmodes are simulated. If another resonance of the design, e.g. of the ground plane, takes the place of one of the <code class="docutils literal notranslate"><span class="pre">modes</span></code>, the log warns that an eigenmode has little energy in the mode which it was assigned to.</p>
 </div>
 </section>
 <section id="plot-settings">
@@ -454,6 +459,27 @@
 <li><p><strong>Dielectric contributions</strong>: Bulk dielectric loss contributions</p></li>
 </ul>
 <p>This enables quantitative assessment of surface loss mechanisms and guides design optimization for improved coherence times.</p>
+</section>
+<section id="scattering-parameter-simulations">
+<h3>Scattering parameter simulations<a class="headerlink" href="#scattering-parameter-simulations" title="Link to this heading"></a></h3>
+<div class="line-block">
+<div class="line">A <code class="docutils literal notranslate"><span class="pre">ScatteringParametersStudy</span></code> extracts the kappa of a resonator from a driven-modal simulation. After each eigenmode simulation, it sweeps the S-parameters around the resonator frequency, fits the resonance with <a class="reference external" href="https://github.com/sebastianprobst/resonator_tools">resonator_tools</a> and uses <code class="docutils literal notranslate"><span class="pre">kappa</span> <span class="pre">=</span> <span class="pre">fr</span> <span class="pre">/</span> <span class="pre">Ql</span></code> in the optimization. See the tutorial <code class="docutils literal notranslate"><span class="pre">main_kappa_scattering_analysis</span></code>.</div>
+</div>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span> <span class="nn">qdesignoptimizer.sim_scattering_parameters</span> <span class="kn">import</span> <span class="n">ScatteringParametersStudy</span>
+
+<span class="n">scattering_study</span> <span class="o">=</span> <span class="n">ScatteringParametersStudy</span><span class="p">(</span>
+    <span class="n">qiskit_component_names</span><span class="o">=</span><span class="n">components</span><span class="p">,</span>  <span class="c1"># as in the MiniStudy</span>
+    <span class="n">open_pins</span><span class="o">=</span><span class="p">[],</span>
+    <span class="n">port_list</span><span class="o">=</span><span class="n">ports</span><span class="p">,</span>
+    <span class="n">component_of_interest</span><span class="o">=</span><span class="n">n</span><span class="o">.</span><span class="n">RESONATOR_1</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="n">MiniStudy</span><span class="p">(</span><span class="o">...</span><span class="p">,</span> <span class="n">scattering_parameters_studies</span><span class="o">=</span><span class="p">[</span><span class="n">scattering_study</span><span class="p">])</span>
+</pre></div>
+</div>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>The study reuses the mesh of the eigenmode simulation, so its components, ports and open pins must be the same as in the <code class="docutils literal notranslate"><span class="pre">MiniStudy</span></code>. If no resonance can be fitted, the log warns, the earlier kappa is kept and the scattering kappa is saved as <code class="docutils literal notranslate"><span class="pre">None</span></code>. Both simulations need enough passes, about as many in each, for their results to agree: the scattering study refines the eigenmode mesh further, and on a coarse eigenmode mesh the resonance can move out of the sweep.</p>
+</div>
 </section>
 </section>
 </section>

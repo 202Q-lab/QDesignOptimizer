@@ -162,6 +162,10 @@
         <span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="n">design_variables_file</span><span class="p">)</span> <span class="k">as</span> <span class="n">in_file</span><span class="p">:</span>
             <span class="n">initial_design_variables</span> <span class="o">=</span> <span class="n">json</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="n">in_file</span><span class="p">)</span>
         <span class="n">add_design_variables_to_design</span><span class="p">(</span><span class="n">design</span><span class="p">,</span> <span class="n">initial_design_variables</span><span class="p">)</span>
+        <span class="c1"># Remember which file the variables came from, so</span>
+        <span class="c1"># DesignAnalysis.overwrite_parameters() writes updates back to it</span>
+        <span class="c1"># instead of a hardcoded &quot;design_variables.json&quot;.</span>
+        <span class="n">design</span><span class="o">.</span><span class="n">_qdo_design_variables_file</span> <span class="o">=</span> <span class="n">design_variables_file</span>
 
     <span class="k">return</span> <span class="n">design</span><span class="p">,</span> <span class="n">gui</span></div>
 

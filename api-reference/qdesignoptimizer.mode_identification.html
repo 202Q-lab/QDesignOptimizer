@@ -1,0 +1,220 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>qdesignoptimizer.mode_identification module &mdash; qdesignoptimizer · 0.2.0</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=92fd9be5" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=e59714d7" />
+      <link rel="stylesheet" type="text/css" href="../_static/copybutton.css?v=76b2166b" />
+      <link rel="stylesheet" type="text/css" href="../_static/my_theme.css?v=eea1f72d" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=938c9ccc"></script>
+      <script src="../_static/doctools.js?v=9a2dae69"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+      <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
+      <script src="../_static/copybutton.js?v=f281be69"></script>
+      <script crossorigin="anonymous" integrity="sha256-Ae2Vz/4ePdIu6ZyI/5ZGsYnb+m0JlOmKPjt6XZ9JJkA=" src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.4/require.min.js"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="qdesignoptimizer.sim_capacitance_matrix module" href="qdesignoptimizer.sim_capacitance_matrix.html" />
+    <link rel="prev" title="qdesignoptimizer.logger module" href="qdesignoptimizer.logger.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search"  style="background: #2980B9" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            qdesignoptimizer
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <p class="caption" role="heading"><span class="caption-text">Content:</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../installation.html">Installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../optimizer.html">Optimizer 101</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../userguide.html">User Guide</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../development.html">Development</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">API reference</span></p>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="modules.html">qdesignoptimizer</a><ul class="current">
+<li class="toctree-l2 current"><a class="reference internal" href="qdesignoptimizer.html">qdesignoptimizer package</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="qdesignoptimizer.html#subpackages">Subpackages</a></li>
+<li class="toctree-l3 current"><a class="reference internal" href="qdesignoptimizer.html#submodules">Submodules</a><ul class="current">
+<li class="toctree-l4"><a class="reference internal" href="qdesignoptimizer.anmod_optimizer.html">qdesignoptimizer.anmod_optimizer module</a></li>
+<li class="toctree-l4"><a class="reference internal" href="qdesignoptimizer.design_analysis.html">qdesignoptimizer.design_analysis module</a></li>
+<li class="toctree-l4"><a class="reference internal" href="qdesignoptimizer.design_analysis_types.html">qdesignoptimizer.design_analysis_types module</a></li>
+<li class="toctree-l4"><a class="reference internal" href="qdesignoptimizer.logger.html">qdesignoptimizer.logger module</a></li>
+<li class="toctree-l4 current"><a class="current reference internal" href="#">qdesignoptimizer.mode_identification module</a></li>
+<li class="toctree-l4"><a class="reference internal" href="qdesignoptimizer.sim_capacitance_matrix.html">qdesignoptimizer.sim_capacitance_matrix module</a></li>
+<li class="toctree-l4"><a class="reference internal" href="qdesignoptimizer.sim_plot_progress.html">qdesignoptimizer.sim_plot_progress module</a></li>
+<li class="toctree-l4"><a class="reference internal" href="qdesignoptimizer.sim_scattering_parameters.html">qdesignoptimizer.sim_scattering_parameters module</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu"  style="background: #2980B9" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">qdesignoptimizer</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="modules.html">qdesignoptimizer</a></li>
+          <li class="breadcrumb-item"><a href="qdesignoptimizer.html">qdesignoptimizer package</a></li>
+      <li class="breadcrumb-item active">qdesignoptimizer.mode_identification module</li>
+      <li class="wy-breadcrumbs-aside">
+      </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="module-qdesignoptimizer.mode_identification">
+<span id="qdesignoptimizer-mode-identification-module"></span><h1>qdesignoptimizer.mode_identification module<a class="headerlink" href="#module-qdesignoptimizer.mode_identification" title="Link to this heading"></a></h1>
+<p>Identify which simulated eigenmode belongs to which mode of the design by its fields.</p>
+<p>HFSS returns the eigenmodes ordered by frequency. Which of them is the qubit and which the resonator
+follows from where their inductive energy is stored: a qubit stores it in its junction, a resonator in
+the current on its conductor.</p>
+<dl class="py data">
+<dt class="sig sig-object py" id="qdesignoptimizer.mode_identification.MIN_ENERGY_SHARE">
+<span class="sig-prename descclassname"><span class="pre">qdesignoptimizer.mode_identification.</span></span><span class="sig-name descname"><span class="pre">MIN_ENERGY_SHARE</span></span><em class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">0.2</span></em><a class="headerlink" href="#qdesignoptimizer.mode_identification.MIN_ENERGY_SHARE" title="Link to this definition"></a></dt>
+<dd><p>Warn if less than this share of the energy of an eigenmode is in the mode which it was assigned to.</p>
+</dd></dl>
+
+<dl class="py data">
+<dt class="sig sig-object py" id="qdesignoptimizer.mode_identification.MIN_RATIO_TO_OTHER_MODES">
+<span class="sig-prename descclassname"><span class="pre">qdesignoptimizer.mode_identification.</span></span><span class="sig-name descname"><span class="pre">MIN_RATIO_TO_OTHER_MODES</span></span><em class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">2</span></em><a class="headerlink" href="#qdesignoptimizer.mode_identification.MIN_RATIO_TO_OTHER_MODES" title="Link to this definition"></a></dt>
+<dd><p>Warn if the energy of an eigenmode in the mode which it was assigned to is not larger by this factor
+than in any other mode.</p>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="qdesignoptimizer.mode_identification.get_energy_shares">
+<span class="sig-prename descclassname"><span class="pre">qdesignoptimizer.mode_identification.</span></span><span class="sig-name descname"><span class="pre">get_energy_shares</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">pinfo</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">conductors</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/library/typing.html#typing.List" title="(in Python v3.15)"><span class="pre">List</span></a><span class="p"><span class="pre">[</span></span><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><span class="pre">str</span></a><span class="p"><span class="pre">]</span></span></span></em>, <em class="sig-param"><span class="n"><span class="pre">jj_setup</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#dict" title="(in Python v3.15)"><span class="pre">dict</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">freqs_GHz</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/qdesignoptimizer/mode_identification.html#get_energy_shares"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#qdesignoptimizer.mode_identification.get_energy_shares" title="Link to this definition"></a></dt>
+<dd><p>Calculate where the inductive energy of the eigenmodes is stored.</p>
+<p>The energy in a junction follows from the voltage across it, as in pyEPR. The energy in the
+magnetic field is divided between the conductors in proportion to their squared surface current.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>pinfo</strong> – The pyEPR ProjectInfo of the solved eigenmode design.</p></li>
+<li><p><strong>conductors</strong> (<em>List</em><em>[</em><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a><em>]</em>) – Names of all metal sheets in HFSS, including the ground plane. If
+empty, only the energy of the junctions is calculated.</p></li>
+<li><p><strong>jj_setup</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#dict" title="(in Python v3.15)"><em>dict</em></a>) – The junctions as in MiniStudy.</p></li>
+<li><p><strong>freqs_GHz</strong> – Frequencies of the eigenmodes in the order of HFSS.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Share of the energy for each eigenmode (index) and junction or conductor (columns).</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>pd.DataFrame</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="qdesignoptimizer.mode_identification.get_mode_shares">
+<span class="sig-prename descclassname"><span class="pre">qdesignoptimizer.mode_identification.</span></span><span class="sig-name descname"><span class="pre">get_mode_shares</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">energy_shares</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">DataFrame</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">modes</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/library/typing.html#typing.List" title="(in Python v3.15)"><span class="pre">List</span></a><span class="p"><span class="pre">[</span></span><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><span class="pre">str</span></a><span class="p"><span class="pre">]</span></span></span></em>, <em class="sig-param"><span class="n"><span class="pre">jj_setup</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#dict" title="(in Python v3.15)"><span class="pre">dict</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">component_names</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/library/typing.html#typing.List" title="(in Python v3.15)"><span class="pre">List</span></a><span class="p"><span class="pre">[</span></span><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><span class="pre">str</span></a><span class="p"><span class="pre">]</span></span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">DataFrame</span></span></span><a class="reference internal" href="../_modules/qdesignoptimizer/mode_identification.html#get_mode_shares"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#qdesignoptimizer.mode_identification.get_mode_shares" title="Link to this definition"></a></dt>
+<dd><p>Add up the energy of the eigenmodes in the junctions and the conductors of each mode.</p>
+<p>A mode owns the component name_mode(mode), and the junctions which are in this component or have
+the inductance design_var_lj(mode).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Share of the energy for each eigenmode (index) and mode (columns). Modes
+without any junction or conductor are left out.</p>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p>pd.DataFrame</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="qdesignoptimizer.mode_identification.assign_modes">
+<span class="sig-prename descclassname"><span class="pre">qdesignoptimizer.mode_identification.</span></span><span class="sig-name descname"><span class="pre">assign_modes</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">mode_shares</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">DataFrame</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">modes_by_target_freq</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/library/typing.html#typing.List" title="(in Python v3.15)"><span class="pre">List</span></a><span class="p"><span class="pre">[</span></span><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><span class="pre">str</span></a><span class="p"><span class="pre">]</span></span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><a class="reference external" href="https://docs.python.org/3/library/typing.html#typing.Dict" title="(in Python v3.15)"><span class="pre">Dict</span></a><span class="p"><span class="pre">[</span></span><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><span class="pre">str</span></a><span class="p"><span class="pre">,</span></span><span class="w"> </span><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><span class="pre">int</span></a><span class="p"><span class="pre">]</span></span></span></span><a class="reference internal" href="../_modules/qdesignoptimizer/mode_identification.html#assign_modes"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#qdesignoptimizer.mode_identification.assign_modes" title="Link to this definition"></a></dt>
+<dd><p>Assign one eigenmode to each mode, so that the modes contain as much energy as possible.</p>
+<p>Modes which are not in mode_shares get the remaining eigenmodes in the order of their target
+frequencies. Logs a warning for each mode whose assignment is unclear.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>mode_shares</strong> (<em>pd.DataFrame</em>) – Result of get_mode_shares.</p></li>
+<li><p><strong>modes_by_target_freq</strong> (<em>List</em><em>[</em><em>Mode</em><em>]</em>) – All modes, ordered by their target frequencies.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Index of the eigenmode for each mode.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Dict[Mode, <a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)">int</a>]</p>
+</dd>
+</dl>
+</dd></dl>
+
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="qdesignoptimizer.logger.html" class="btn btn-neutral float-left" title="qdesignoptimizer.logger module" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="qdesignoptimizer.sim_capacitance_matrix.html" class="btn btn-neutral float-right" title="qdesignoptimizer.sim_capacitance_matrix module" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2026, 202Q-lab.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

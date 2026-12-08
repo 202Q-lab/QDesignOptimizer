@@ -1,0 +1,462 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../../">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>qdesignoptimizer.sim_scattering_parameters &mdash; qdesignoptimizer · 0.2.0</title>
+      <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=92fd9be5" />
+      <link rel="stylesheet" type="text/css" href="../../_static/css/theme.css?v=e59714d7" />
+      <link rel="stylesheet" type="text/css" href="../../_static/copybutton.css?v=76b2166b" />
+      <link rel="stylesheet" type="text/css" href="../../_static/my_theme.css?v=eea1f72d" />
+
+  
+      <script src="../../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../../_static/documentation_options.js?v=938c9ccc"></script>
+      <script src="../../_static/doctools.js?v=9a2dae69"></script>
+      <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
+      <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
+      <script src="../../_static/copybutton.js?v=f281be69"></script>
+      <script crossorigin="anonymous" integrity="sha256-Ae2Vz/4ePdIu6ZyI/5ZGsYnb+m0JlOmKPjt6XZ9JJkA=" src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.4/require.min.js"></script>
+    <script src="../../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../../genindex.html" />
+    <link rel="search" title="Search" href="../../search.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search"  style="background: #2980B9" >
+
+          
+          
+          <a href="../../index.html" class="icon icon-home">
+            qdesignoptimizer
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <p class="caption" role="heading"><span class="caption-text">Content:</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../installation.html">Installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../optimizer.html">Optimizer 101</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../userguide.html">User Guide</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../development.html">Development</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">API reference</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../api-reference/modules.html">qdesignoptimizer</a></li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu"  style="background: #2980B9" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../../index.html">qdesignoptimizer</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="../index.html">Module code</a></li>
+      <li class="breadcrumb-item active">qdesignoptimizer.sim_scattering_parameters</li>
+      <li class="wy-breadcrumbs-aside">
+      </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <h1>Source code for qdesignoptimizer.sim_scattering_parameters</h1><div class="highlight"><pre>
+<span></span><span class="sd">&quot;&quot;&quot;Study class for driven-modal scattering parameter simulations.&quot;&quot;&quot;</span>
+
+<span class="kn">from</span> <span class="nn">typing</span> <span class="kn">import</span> <span class="n">Callable</span><span class="p">,</span> <span class="n">List</span><span class="p">,</span> <span class="n">Optional</span>
+
+<span class="kn">import</span> <span class="nn">matplotlib.pyplot</span> <span class="k">as</span> <span class="nn">plt</span>
+<span class="kn">import</span> <span class="nn">numpy</span> <span class="k">as</span> <span class="nn">np</span>
+<span class="kn">from</span> <span class="nn">pyEPR.ansys</span> <span class="kn">import</span> <span class="n">HfssSetup</span>
+<span class="kn">from</span> <span class="nn">qiskit_metal.analyses.simulation.scattering_impedance</span> <span class="kn">import</span> <span class="n">ScatteringImpedanceSim</span>
+<span class="kn">from</span> <span class="nn">qiskit_metal.designs.design_base</span> <span class="kn">import</span> <span class="n">QDesign</span>
+<span class="kn">from</span> <span class="nn">resonator_tools</span> <span class="kn">import</span> <span class="n">circuit</span>
+
+<span class="kn">from</span> <span class="nn">qdesignoptimizer.logger</span> <span class="kn">import</span> <span class="n">log</span>
+<span class="kn">from</span> <span class="nn">qdesignoptimizer.utils.names_parameters</span> <span class="kn">import</span> <span class="n">Mode</span>
+<span class="kn">from</span> <span class="nn">qdesignoptimizer.utils.utils</span> <span class="kn">import</span> <span class="n">draw_air_bridges</span><span class="p">,</span> <span class="n">sort_ground_cutouts</span>
+
+<span class="n">MIN_FIT_R_SQUARED</span> <span class="o">=</span> <span class="mf">0.2</span>
+<span class="sd">&quot;&quot;&quot;Fits explaining less of the S-parameter variation than this are rejected.</span>
+
+<span class="sd">A correct fit gives about 1, or about 0.5 when the sweep also contains a second,</span>
+<span class="sd">equally wide resonance. A fit to a band without a resonance gives 0 or less.</span>
+<span class="sd">&quot;&quot;&quot;</span>
+
+
+<div class="viewcode-block" id="ScatteringParametersStudy">
+<a class="viewcode-back" href="../../api-reference/qdesignoptimizer.sim_scattering_parameters.html#qdesignoptimizer.sim_scattering_parameters.ScatteringParametersStudy">[docs]</a>
+<span class="k">class</span> <span class="nc">ScatteringParametersStudy</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;Driven-modal scattering parameter study, used to extract the kappa of a resonator.</span>
+
+<span class="sd">    The study is part of a MiniStudy and is run by DesignAnalysis after the eigenmode simulation.</span>
+<span class="sd">    The sweep is centred on the eigenmode frequency of ``component_of_interest`` and starts from</span>
+<span class="sd">    the eigenmode mesh. HFSS only accepts this mesh if both simulations have the same geometry.</span>
+<span class="sd">    The components, ports, open pins, buffer widths and wire-bond options must therefore match</span>
+<span class="sd">    those of the MiniStudy.</span>
+
+<span class="sd">    Both simulations need enough passes for their results to agree. The scattering study refines</span>
+<span class="sd">    the eigenmode mesh further, and on a coarse eigenmode mesh this can move the resonance by more</span>
+<span class="sd">    than 100 MHz, out of the sweep, so that no kappa is fitted. Use about as many eigenmode passes</span>
+<span class="sd">    as scattering ``passes``, or a wider ``bandwidth``.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        qiskit_component_names (list): Names of Qiskit Metal components to include in the</span>
+<span class="sd">            scattering simulation.</span>
+<span class="sd">        open_pins (list): Pin connections to leave open (not grounded or connected),</span>
+<span class="sd">            specified as tuples of (component_name, pin_name).</span>
+<span class="sd">        port_list (list): One port (reflection) or two ports (transmission), specified as</span>
+<span class="sd">            tuples of (component_name, pin_name, impedance_ohm).</span>
+<span class="sd">        x_buffer_width_mm (float, optional): Width of simulation buffer space in x-direction</span>
+<span class="sd">            in millimeters. Defaults to 0.5mm.</span>
+<span class="sd">        y_buffer_width_mm (float, optional): Width of simulation buffer space in y-direction</span>
+<span class="sd">            in millimeters. Defaults to 0.5mm.</span>
+<span class="sd">        render_qiskit_metal (Callable, optional): Function for rendering the design before</span>
+<span class="sd">            simulation, of the form ``render_qiskit_metal(design, **kwargs)``. DesignAnalysis</span>
+<span class="sd">            replaces it by the function from DesignAnalysisState.</span>
+<span class="sd">        render_qiskit_metal_kwargs (dict, optional): Keyword arguments for the render_qiskit_metal</span>
+<span class="sd">            function. Defaults to an empty dict.</span>
+<span class="sd">        counts (int, optional): Number of frequency points in the sweep. Defaults to 25000.</span>
+<span class="sd">            Lowering it is the main lever on scratch-disk usage: every adaptive pass stores</span>
+<span class="sd">            field solutions for the swept points, and a 20-pass fine-meshed run at 25000</span>
+<span class="sd">            points grew C:\\Temp to 35GB and filled the system disk.</span>
+<span class="sd">        component_of_interest (Mode): Mode whose kappa is extracted. Must be one of the modes of</span>
+<span class="sd">            the MiniStudy.</span>
+<span class="sd">        bandwidth (float, optional): Total bandwidth of the sweep in GHz. Defaults to 0.1GHz.</span>
+<span class="sd">            Keep other resonances out of the sweep, since only one resonance is fitted and it</span>
+<span class="sd">            may be the wrong one. The sweep should still be several times wider than kappa.</span>
+<span class="sd">        passes (int, optional): Number of passes for the mesh optimization of the Driven Modal</span>
+<span class="sd">            setup. Defaults to 10.</span>
+<span class="sd">        hfss_wire_bond_size (int, optional): Size parameter for wire bonds. The span is</span>
+<span class="sd">            hfss_wire_bond_size * (trace_width + 2 * trace_gap) -- the SUBTRACT path&#39;s</span>
+<span class="sd">            width, not the metal trace&#39;s. Defaults to 2, matching MiniStudy; see</span>
+<span class="sd">            MiniStudy for the two geometric constraints that fix it.</span>
+<span class="sd">        hfss_wire_bond_offset (str, optional): Offset parameter for wire bonds (with unit).</span>
+<span class="sd">            Defaults to &quot;0um&quot;.</span>
+<span class="sd">        hfss_wire_bond_threshold (str, optional): Minimum path-segment length for a wire</span>
+<span class="sd">            bond to be placed (with unit). Defaults to &quot;300um&quot;.</span>
+<span class="sd">        fine_mesh_names (list, optional): Names of rendered geometry objects to apply a manual</span>
+<span class="sd">            fine-mesh operation to (e.g. coupling capacitor polys), in addition to any mesh</span>
+<span class="sd">            linked from the eigenmode simulation. Defaults to None (no manual mesh operation).</span>
+<span class="sd">        max_mesh_length (str, optional): Maximum mesh element size (with unit) for</span>
+<span class="sd">            fine_mesh_names. Defaults to &quot;5um&quot;.</span>
+<span class="sd">    &quot;&quot;&quot;</span>
+
+    <span class="k">def</span> <span class="fm">__init__</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">qiskit_component_names</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">],</span>
+        <span class="n">open_pins</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">tuple</span><span class="p">],</span>
+        <span class="n">port_list</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">tuple</span><span class="p">],</span>
+        <span class="n">x_buffer_width_mm</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.5</span><span class="p">,</span>
+        <span class="n">y_buffer_width_mm</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.5</span><span class="p">,</span>
+        <span class="n">render_qiskit_metal</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Callable</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">render_qiskit_metal_kwargs</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">dict</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">counts</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">25000</span><span class="p">,</span>
+        <span class="n">component_of_interest</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Mode</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">bandwidth</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.1</span><span class="p">,</span>
+        <span class="n">passes</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">10</span><span class="p">,</span>
+        <span class="n">hfss_wire_bond_size</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">2</span><span class="p">,</span>
+        <span class="n">hfss_wire_bond_offset</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;0um&quot;</span><span class="p">,</span>
+        <span class="n">hfss_wire_bond_threshold</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;300um&quot;</span><span class="p">,</span>
+        <span class="n">fine_mesh_names</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">max_mesh_length</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;5um&quot;</span><span class="p">,</span>
+    <span class="p">):</span>
+        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">port_list</span><span class="p">)</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="sa">f</span><span class="s2">&quot;A scattering parameters study needs 1 or 2 ports, not </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">port_list</span><span class="p">)</span><span class="si">}</span><span class="s2">.&quot;</span>
+            <span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">qiskit_component_names</span> <span class="o">=</span> <span class="n">qiskit_component_names</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">open_pins</span> <span class="o">=</span> <span class="n">open_pins</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">x_buffer_width_mm</span> <span class="o">=</span> <span class="n">x_buffer_width_mm</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">y_buffer_width_mm</span> <span class="o">=</span> <span class="n">y_buffer_width_mm</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">render_qiskit_metal</span> <span class="o">=</span> <span class="n">render_qiskit_metal</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">render_qiskit_metal_kwargs</span> <span class="o">=</span> <span class="n">render_qiskit_metal_kwargs</span> <span class="ow">or</span> <span class="p">{}</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">counts</span> <span class="o">=</span> <span class="n">counts</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">port_list</span> <span class="o">=</span> <span class="n">port_list</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">component_of_interest</span> <span class="o">=</span> <span class="n">component_of_interest</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">bandwidth</span> <span class="o">=</span> <span class="n">bandwidth</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">passes</span> <span class="o">=</span> <span class="n">passes</span>
+        <span class="c1"># Mirrors MiniStudy&#39;s wire-bond options. Without these the DrivenModal</span>
+        <span class="c1"># render falls through to the qiskit-metal renderer defaults</span>
+        <span class="c1"># (wb_size=5, wb_threshold=&quot;400um&quot;), which draw bonds spanning</span>
+        <span class="c1"># wb_size * cpw_gap_width. On a tightly folded meander that exceeds the</span>
+        <span class="c1"># arm-to-arm pitch, the bonds intersect each other and HFSS refuses to</span>
+        <span class="c1"># solve (&quot;Parts g_wb_N and g_wb_M intersect&quot; -&gt; com_error from</span>
+        <span class="c1"># Analyze()). The eigenmode path already propagates these, see</span>
+        <span class="c1"># design_analysis.py&#39;s run_eigenmodes.</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">hfss_wire_bond_size</span> <span class="o">=</span> <span class="n">hfss_wire_bond_size</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">hfss_wire_bond_offset</span> <span class="o">=</span> <span class="n">hfss_wire_bond_offset</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">hfss_wire_bond_threshold</span> <span class="o">=</span> <span class="n">hfss_wire_bond_threshold</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">fine_mesh_names</span> <span class="o">=</span> <span class="n">fine_mesh_names</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">max_mesh_length</span> <span class="o">=</span> <span class="n">max_mesh_length</span>
+
+<div class="viewcode-block" id="ScatteringParametersStudy.set_render_qiskit_metal">
+<a class="viewcode-back" href="../../api-reference/qdesignoptimizer.sim_scattering_parameters.html#qdesignoptimizer.sim_scattering_parameters.ScatteringParametersStudy.set_render_qiskit_metal">[docs]</a>
+    <span class="k">def</span> <span class="nf">set_render_qiskit_metal</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">render_qiskit_metal</span><span class="p">:</span> <span class="n">Callable</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">&quot;&quot;&quot;Set the rendering function to use before the scattering simulation.</span>
+
+<span class="sd">        This method allows updating the rendering function after initialization,</span>
+<span class="sd">        particularly useful when a DesignAnalysisState is used for within a DesignAnalysis context.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            render_qiskit_metal (Callable): Function for rendering the design before simulation.</span>
+<span class="sd">                Takes the form ``render_qiskit_metal(design, **kwargs)``.</span>
+<span class="sd">        &quot;&quot;&quot;</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">render_qiskit_metal</span> <span class="o">=</span> <span class="n">render_qiskit_metal</span></div>
+
+
+<div class="viewcode-block" id="ScatteringParametersStudy.simulate_scattering_parameters">
+<a class="viewcode-back" href="../../api-reference/qdesignoptimizer.sim_scattering_parameters.html#qdesignoptimizer.sim_scattering_parameters.ScatteringParametersStudy.simulate_scattering_parameters">[docs]</a>
+    <span class="k">def</span> <span class="nf">simulate_scattering_parameters</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">design</span><span class="p">:</span> <span class="n">QDesign</span><span class="p">,</span>
+        <span class="n">eigenmode_setup</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">HfssSetup</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">hfss_design_name</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;Scattering_Study&quot;</span><span class="p">,</span>
+        <span class="n">center_frequency</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mi">5</span><span class="p">,</span>
+    <span class="p">):</span>
+<span class="w">        </span><span class="sd">&quot;&quot;&quot;Simulate scattering parameters using HFSS.</span>
+
+<span class="sd">        Runs the HFSS simulation for the specified design and returns the results. Uses the</span>
+<span class="sd">        connection to Ansys which DesignAnalysis has opened.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            design (QDesign): The Qiskit Metal design object to simulate.</span>
+<span class="sd">            eigenmode_setup (HfssSetup, optional): Eigenmode setup to link the mesh from. If None,</span>
+<span class="sd">                an entirely new mesh is generated.</span>
+<span class="sd">            hfss_design_name (str): Name of the HFSS design. Defaults to &quot;Scattering_Study&quot;.</span>
+<span class="sd">            center_frequency (float): Center frequency for the simulation in GHz. Defaults to 5 GHz.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            tuple: Frequencies in Hz, list of S-parameter arrays, and a DataFrame of the</span>
+<span class="sd">            S-parameters indexed by frequency in GHz.</span>
+<span class="sd">        &quot;&quot;&quot;</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">render_qiskit_metal</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">render_qiskit_metal</span><span class="p">(</span><span class="n">design</span><span class="p">,</span> <span class="o">**</span><span class="bp">self</span><span class="o">.</span><span class="n">render_qiskit_metal_kwargs</span><span class="p">)</span>
+
+        <span class="n">scatteringanalysis</span> <span class="o">=</span> <span class="n">ScatteringImpedanceSim</span><span class="p">(</span><span class="n">design</span><span class="p">,</span> <span class="s2">&quot;hfss&quot;</span><span class="p">)</span>
+
+        <span class="n">scattering_analysis_renderer</span> <span class="o">=</span> <span class="n">scatteringanalysis</span><span class="o">.</span><span class="n">renderer</span>
+
+        <span class="n">scattering_analysis_renderer</span><span class="o">.</span><span class="n">activate_ansys_design</span><span class="p">(</span>
+            <span class="n">hfss_design_name</span><span class="p">,</span> <span class="s2">&quot;drivenmodal&quot;</span>
+        <span class="p">)</span>
+        <span class="c1"># Set design variables through the renderer&#39;s existing connection</span>
+        <span class="c1"># (pinfo.design, a pyEPR HfssDesign) instead of opening a second pyaedt</span>
+        <span class="c1"># Hfss(...) session. The second session can fail with a gRPC &quot;Failed to</span>
+        <span class="c1"># connect to Desktop Session&quot; error while the renderer&#39;s connection is</span>
+        <span class="c1"># open, leaving hfss.variable_manager as None.</span>
+        <span class="k">for</span> <span class="n">key</span><span class="p">,</span> <span class="n">value</span> <span class="ow">in</span> <span class="n">design</span><span class="o">.</span><span class="n">variables</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+            <span class="n">scattering_analysis_renderer</span><span class="o">.</span><span class="n">pinfo</span><span class="o">.</span><span class="n">design</span><span class="o">.</span><span class="n">set_variable</span><span class="p">(</span><span class="n">key</span><span class="p">,</span> <span class="n">value</span><span class="p">)</span>
+        <span class="c1"># Replace the setup of an earlier run. Otherwise the new setup gets another name.</span>
+        <span class="n">scattering_analysis_renderer</span><span class="o">.</span><span class="n">pinfo</span><span class="o">.</span><span class="n">design</span><span class="o">.</span><span class="n">delete_setup</span><span class="p">(</span><span class="s2">&quot;Setup_QDO&quot;</span><span class="p">)</span>
+        <span class="n">setup</span> <span class="o">=</span> <span class="n">scattering_analysis_renderer</span><span class="o">.</span><span class="n">add_drivenmodal_setup</span><span class="p">(</span>
+            <span class="n">name</span><span class="o">=</span><span class="s2">&quot;Setup_QDO&quot;</span><span class="p">,</span>
+            <span class="n">max_delta_s</span><span class="o">=</span><span class="mf">0.001</span><span class="p">,</span>
+            <span class="n">min_passes</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">passes</span><span class="p">,</span>
+            <span class="n">max_passes</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">passes</span><span class="p">,</span>
+            <span class="n">freq_ghz</span><span class="o">=</span><span class="n">center_frequency</span><span class="p">,</span>
+            <span class="n">min_converged</span><span class="o">=</span><span class="mi">5</span><span class="p">,</span>
+            <span class="n">pct_refinement</span><span class="o">=</span><span class="mi">20</span><span class="p">,</span>
+            <span class="n">basis_order</span><span class="o">=-</span><span class="mi">1</span><span class="p">,</span>
+        <span class="p">)</span>
+        <span class="n">scattering_analysis_renderer</span><span class="o">.</span><span class="n">options</span><span class="p">[</span><span class="s2">&quot;x_buffer_width_mm&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">x_buffer_width_mm</span>
+        <span class="p">)</span>
+        <span class="n">scattering_analysis_renderer</span><span class="o">.</span><span class="n">options</span><span class="p">[</span><span class="s2">&quot;y_buffer_width_mm&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">y_buffer_width_mm</span>
+        <span class="p">)</span>
+        <span class="n">scattering_analysis_renderer</span><span class="o">.</span><span class="n">options</span><span class="p">[</span><span class="s2">&quot;wb_size&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">hfss_wire_bond_size</span>
+        <span class="n">scattering_analysis_renderer</span><span class="o">.</span><span class="n">options</span><span class="p">[</span><span class="s2">&quot;wb_offset&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">hfss_wire_bond_offset</span>
+        <span class="n">scattering_analysis_renderer</span><span class="o">.</span><span class="n">options</span><span class="p">[</span><span class="s2">&quot;wb_threshold&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">hfss_wire_bond_threshold</span>
+        <span class="p">)</span>
+        <span class="n">scattering_analysis_renderer</span><span class="o">.</span><span class="n">clean_active_design</span><span class="p">()</span>
+        <span class="n">sort_ground_cutouts</span><span class="p">(</span><span class="n">scattering_analysis_renderer</span><span class="p">)</span>
+        <span class="n">scattering_analysis_renderer</span><span class="o">.</span><span class="n">render_design</span><span class="p">(</span>
+            <span class="n">selection</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">qiskit_component_names</span><span class="p">,</span>
+            <span class="n">open_pins</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">open_pins</span><span class="p">,</span>
+            <span class="n">port_list</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">port_list</span><span class="p">,</span>
+            <span class="n">jj_to_port</span><span class="o">=</span><span class="p">[],</span>
+            <span class="n">ignored_jjs</span><span class="o">=</span><span class="p">[],</span>
+            <span class="n">box_plus_buffer</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+        <span class="p">)</span>
+        <span class="n">draw_air_bridges</span><span class="p">(</span>
+            <span class="n">scattering_analysis_renderer</span><span class="o">.</span><span class="n">modeler</span><span class="p">,</span> <span class="n">design</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">qiskit_component_names</span>
+        <span class="p">)</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">fine_mesh_names</span><span class="p">:</span>
+            <span class="n">scattering_analysis_renderer</span><span class="o">.</span><span class="n">modeler</span><span class="o">.</span><span class="n">mesh_length</span><span class="p">(</span>
+                <span class="s2">&quot;fine_mesh&quot;</span><span class="p">,</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">fine_mesh_names</span><span class="p">,</span>
+                <span class="n">MaxLength</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">max_mesh_length</span><span class="p">,</span>
+                <span class="n">RefineInside</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+            <span class="p">)</span>
+        <span class="n">start_freq</span> <span class="o">=</span> <span class="n">center_frequency</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">bandwidth</span> <span class="o">/</span> <span class="mi">2</span>
+        <span class="n">stop_freq</span> <span class="o">=</span> <span class="n">center_frequency</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">bandwidth</span> <span class="o">/</span> <span class="mi">2</span>
+        <span class="n">scattering_analysis_renderer</span><span class="o">.</span><span class="n">pinfo</span><span class="o">.</span><span class="n">get_setup</span><span class="p">(</span><span class="n">name</span><span class="o">=</span><span class="n">setup</span><span class="o">.</span><span class="n">name</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">eigenmode_setup</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">setup</span><span class="o">.</span><span class="n">setup_link</span><span class="p">(</span><span class="n">eigenmode_setup</span><span class="p">)</span>
+        <span class="n">scattering_analysis_renderer</span><span class="o">.</span><span class="n">add_sweep</span><span class="p">(</span>
+            <span class="n">setup_name</span><span class="o">=</span><span class="n">setup</span><span class="o">.</span><span class="n">name</span><span class="p">,</span>
+            <span class="n">name</span><span class="o">=</span><span class="s2">&quot;Sweep&quot;</span><span class="p">,</span>
+            <span class="n">start_ghz</span><span class="o">=</span><span class="n">start_freq</span><span class="p">,</span>
+            <span class="n">stop_ghz</span><span class="o">=</span><span class="n">stop_freq</span><span class="p">,</span>
+            <span class="n">count</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">counts</span><span class="p">,</span>
+            <span class="nb">type</span><span class="o">=</span><span class="s2">&quot;Fast&quot;</span><span class="p">,</span>
+        <span class="p">)</span>
+
+        <span class="n">Sij</span> <span class="o">=</span> <span class="p">[</span><span class="s2">&quot;S11&quot;</span><span class="p">]</span> <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">port_list</span><span class="p">)</span> <span class="o">==</span> <span class="mi">1</span> <span class="k">else</span> <span class="p">[</span><span class="s2">&quot;S11&quot;</span><span class="p">,</span> <span class="s2">&quot;S21&quot;</span><span class="p">,</span> <span class="s2">&quot;S12&quot;</span><span class="p">,</span> <span class="s2">&quot;S22&quot;</span><span class="p">]</span>
+        <span class="n">scattering_analysis_renderer</span><span class="o">.</span><span class="n">analyze_sweep</span><span class="p">(</span><span class="s2">&quot;Sweep&quot;</span><span class="p">,</span> <span class="n">setup</span><span class="o">.</span><span class="n">name</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">Sij</span> <span class="o">=</span> <span class="n">scattering_analysis_renderer</span><span class="o">.</span><span class="n">get_params</span><span class="p">(</span><span class="n">Sij</span><span class="p">)</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">Sij</span></div>
+
+
+<div class="viewcode-block" id="ScatteringParametersStudy.fit_resonator">
+<a class="viewcode-back" href="../../api-reference/qdesignoptimizer.sim_scattering_parameters.html#qdesignoptimizer.sim_scattering_parameters.ScatteringParametersStudy.fit_resonator">[docs]</a>
+    <span class="k">def</span> <span class="nf">fit_resonator</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">ports</span><span class="p">:</span> <span class="nb">list</span><span class="p">,</span> <span class="n">r_freq</span><span class="p">:</span> <span class="nb">float</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">dict</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">&quot;&quot;&quot;Fit the resonance in the simulated scattering parameters.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            ports (list): List of ports used in the simulation. One port is fitted in reflection</span>
+<span class="sd">                (S11) and two ports in transmission (S21).</span>
+<span class="sd">            r_freq (float): Expected resonance frequency in GHz.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            dict | None: Fit results from resonator_tools, where kappa = fr / Ql with fr in GHz.</span>
+<span class="sd">            None if the fit failed or does not describe a resonance within the sweep.</span>
+<span class="sd">        &quot;&quot;&quot;</span>
+        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">ports</span><span class="p">)</span> <span class="o">==</span> <span class="mi">1</span><span class="p">:</span>
+            <span class="n">Sij</span> <span class="o">=</span> <span class="s2">&quot;S11&quot;</span>
+            <span class="n">port</span> <span class="o">=</span> <span class="n">circuit</span><span class="o">.</span><span class="n">reflection_port</span><span class="p">()</span>
+        <span class="k">elif</span> <span class="nb">len</span><span class="p">(</span><span class="n">ports</span><span class="p">)</span> <span class="o">==</span> <span class="mi">2</span><span class="p">:</span>
+            <span class="n">Sij</span> <span class="o">=</span> <span class="s2">&quot;S21&quot;</span>
+            <span class="n">port</span> <span class="o">=</span> <span class="n">circuit</span><span class="o">.</span><span class="n">notch_port</span><span class="p">()</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="s2">&quot;Invalid number of ports. Only 1 or 2 ports are supported.&quot;</span>
+            <span class="p">)</span>
+
+        <span class="n">frequency</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">Sij</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">()</span>
+        <span class="n">data</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">Sij</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">][</span><span class="n">Sij</span><span class="p">]</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">()</span>
+
+        <span class="n">port</span><span class="o">.</span><span class="n">add_data</span><span class="p">(</span><span class="n">frequency</span><span class="p">,</span> <span class="n">data</span><span class="p">)</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="n">port</span><span class="o">.</span><span class="n">autofit</span><span class="p">()</span>
+        <span class="c1"># A sweep without a resonance can make the fit raise several exception types</span>
+        <span class="k">except</span> <span class="ne">Exception</span> <span class="k">as</span> <span class="n">e</span><span class="p">:</span>  <span class="c1"># pylint: disable=broad-exception-caught</span>
+            <span class="n">log</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span><span class="s2">&quot;Resonator fit failed: </span><span class="si">%s</span><span class="s2">&quot;</span><span class="p">,</span> <span class="n">e</span><span class="p">)</span>
+            <span class="k">return</span> <span class="kc">None</span>
+        <span class="n">fit_result</span> <span class="o">=</span> <span class="n">port</span><span class="o">.</span><span class="n">fitresults</span>
+
+        <span class="n">fr</span><span class="p">,</span> <span class="n">Ql</span> <span class="o">=</span> <span class="n">fit_result</span><span class="p">[</span><span class="s2">&quot;fr&quot;</span><span class="p">],</span> <span class="n">fit_result</span><span class="p">[</span><span class="s2">&quot;Ql&quot;</span><span class="p">]</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">fr</span><span class="p">)</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">Ql</span><span class="p">)</span> <span class="ow">and</span> <span class="n">Ql</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">):</span>
+            <span class="n">log</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span><span class="s2">&quot;Resonator fit is unphysical: fr=</span><span class="si">%s</span><span class="s2"> GHz, Ql=</span><span class="si">%s</span><span class="s2">&quot;</span><span class="p">,</span> <span class="n">fr</span><span class="p">,</span> <span class="n">Ql</span><span class="p">)</span>
+            <span class="k">return</span> <span class="kc">None</span>
+
+        <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">fr</span> <span class="o">-</span> <span class="n">r_freq</span><span class="p">)</span> <span class="o">&gt;</span> <span class="bp">self</span><span class="o">.</span><span class="n">bandwidth</span> <span class="o">/</span> <span class="mi">2</span><span class="p">:</span>
+            <span class="n">log</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span><span class="s2">&quot;Fitted resonance at </span><span class="si">%s</span><span class="s2"> GHz is outside the sweep&quot;</span><span class="p">,</span> <span class="n">fr</span><span class="p">)</span>
+            <span class="k">return</span> <span class="kc">None</span>
+
+        <span class="c1"># Compare the fit with the data after the line delay and background are removed</span>
+        <span class="n">residual</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">port</span><span class="o">.</span><span class="n">z_data</span> <span class="o">-</span> <span class="n">port</span><span class="o">.</span><span class="n">z_data_sim_norm</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span><span class="p">)</span>
+        <span class="n">variation</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">port</span><span class="o">.</span><span class="n">z_data</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">port</span><span class="o">.</span><span class="n">z_data</span><span class="p">))</span> <span class="o">**</span> <span class="mi">2</span><span class="p">)</span>
+        <span class="n">r_squared</span> <span class="o">=</span> <span class="mi">1</span> <span class="o">-</span> <span class="n">residual</span> <span class="o">/</span> <span class="n">variation</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">r_squared</span> <span class="o">&gt;=</span> <span class="n">MIN_FIT_R_SQUARED</span><span class="p">:</span>  <span class="c1"># also rejects nan</span>
+            <span class="n">log</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span><span class="s2">&quot;Resonator fit does not describe the data: R^2=</span><span class="si">%.3g</span><span class="s2">&quot;</span><span class="p">,</span> <span class="n">r_squared</span><span class="p">)</span>
+            <span class="k">return</span> <span class="kc">None</span>
+
+        <span class="n">log</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="s2">&quot;Scattering analysis </span><span class="si">%s</span><span class="s2">&quot;</span><span class="p">,</span> <span class="n">fit_result</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">fit_result</span></div>
+
+
+<div class="viewcode-block" id="ScatteringParametersStudy.plot">
+<a class="viewcode-back" href="../../api-reference/qdesignoptimizer.sim_scattering_parameters.html#qdesignoptimizer.sim_scattering_parameters.ScatteringParametersStudy.plot">[docs]</a>
+    <span class="k">def</span> <span class="nf">plot</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">title</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;&quot;</span><span class="p">,</span>
+        <span class="n">Sij</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">block</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
+        <span class="n">file_name</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="p">):</span>
+<span class="w">        </span><span class="sd">&quot;&quot;&quot;Plot magnitude and phase of the simulated scattering parameters.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            title (str): Title of the figure. An open figure with the same title is replaced.</span>
+<span class="sd">            Sij (List[str], optional): Scattering parameters to plot, e.g. [&quot;S11&quot;, &quot;S21&quot;].</span>
+<span class="sd">                Defaults to S11 for one port and S21 for two ports.</span>
+<span class="sd">            block (bool): If True, block execution until the figure is closed.</span>
+<span class="sd">            file_name (str, optional): File to save the figure to. Defaults to None (not saved).</span>
+<span class="sd">        &quot;&quot;&quot;</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">Sij</span><span class="p">:</span>
+            <span class="n">Sij</span> <span class="o">=</span> <span class="p">[</span><span class="s2">&quot;S11&quot;</span><span class="p">]</span> <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">port_list</span><span class="p">)</span> <span class="o">==</span> <span class="mi">1</span> <span class="k">else</span> <span class="p">[</span><span class="s2">&quot;S21&quot;</span><span class="p">]</span>
+
+        <span class="n">frequencies</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">Sij</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">index</span>
+        <span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="n">figsize</span><span class="o">=</span><span class="p">(</span><span class="mi">12</span><span class="p">,</span> <span class="mi">6</span><span class="p">),</span> <span class="n">num</span><span class="o">=</span><span class="n">title</span> <span class="ow">or</span> <span class="kc">None</span><span class="p">,</span> <span class="n">clear</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">Sij</span><span class="p">:</span>
+            <span class="n">values</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">Sij</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">][</span><span class="n">name</span><span class="p">]</span>
+            <span class="n">ax</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">plot</span><span class="p">(</span><span class="n">frequencies</span><span class="p">,</span> <span class="mi">20</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">log10</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">values</span><span class="p">)),</span> <span class="n">label</span><span class="o">=</span><span class="n">name</span><span class="p">)</span>
+            <span class="n">ax</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">plot</span><span class="p">(</span><span class="n">frequencies</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">angle</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">deg</span><span class="o">=</span><span class="kc">True</span><span class="p">),</span> <span class="n">label</span><span class="o">=</span><span class="n">name</span><span class="p">)</span>
+        <span class="n">ax</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">set_title</span><span class="p">(</span><span class="s2">&quot;Magnitude&quot;</span><span class="p">)</span>
+        <span class="n">ax</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">set_ylabel</span><span class="p">(</span><span class="s2">&quot;Magnitude (dB)&quot;</span><span class="p">)</span>
+        <span class="n">ax</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">set_title</span><span class="p">(</span><span class="s2">&quot;Phase&quot;</span><span class="p">)</span>
+        <span class="n">ax</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">set_ylabel</span><span class="p">(</span><span class="s2">&quot;Phase (degrees)&quot;</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">axis</span> <span class="ow">in</span> <span class="n">ax</span><span class="p">:</span>
+            <span class="n">axis</span><span class="o">.</span><span class="n">set_xlabel</span><span class="p">(</span><span class="s2">&quot;Frequency (GHz)&quot;</span><span class="p">)</span>
+            <span class="n">axis</span><span class="o">.</span><span class="n">grid</span><span class="p">()</span>
+            <span class="n">axis</span><span class="o">.</span><span class="n">legend</span><span class="p">()</span>
+        <span class="n">fig</span><span class="o">.</span><span class="n">suptitle</span><span class="p">(</span><span class="n">title</span><span class="p">,</span> <span class="n">fontsize</span><span class="o">=</span><span class="mi">16</span><span class="p">)</span>
+        <span class="n">plt</span><span class="o">.</span><span class="n">tight_layout</span><span class="p">()</span>
+        <span class="k">if</span> <span class="n">file_name</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">fig</span><span class="o">.</span><span class="n">savefig</span><span class="p">(</span><span class="n">file_name</span><span class="p">)</span>
+        <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">(</span><span class="n">block</span><span class="o">=</span><span class="n">block</span><span class="p">)</span></div>
+</div>
+
+</pre></div>
+
+           </div>
+          </div>
+          <footer>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2026, 202Q-lab.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

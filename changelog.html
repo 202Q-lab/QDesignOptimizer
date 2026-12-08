@@ -56,28 +56,33 @@
 <li class="toctree-l2"><a class="reference internal" href="authors.html">Authors</a></li>
 <li class="toctree-l2"><a class="reference internal" href="contributing.html">Contributing</a></li>
 <li class="toctree-l2 current"><a class="current reference internal" href="#">Changelog</a><ul>
-<li class="toctree-l3"><a class="reference internal" href="#unreleased">[Unreleased]</a></li>
-<li class="toctree-l3"><a class="reference internal" href="#id1">[0.2.0] - 2026-10-07</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="#unreleased">[Unreleased]</a><ul>
 <li class="toctree-l4"><a class="reference internal" href="#added">Added</a></li>
-<li class="toctree-l4"><a class="reference internal" href="#fixed">Fixed</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#changed">Changed</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#fixed">Fixed</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="#id1">[0.2.0] - 2026-10-07</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="#id2">Added</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#id3">Fixed</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#id4">Changed</a></li>
 <li class="toctree-l4"><a class="reference internal" href="#note-on-progress-screenshots">Note on progress screenshots</a></li>
 </ul>
 </li>
-<li class="toctree-l3"><a class="reference internal" href="#id2">[0.1.0] - 2026-02-21</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="#id5">[0.1.0] - 2026-02-21</a><ul>
 <li class="toctree-l4"><a class="reference internal" href="#breaking-changes">Breaking Changes</a></li>
-<li class="toctree-l4"><a class="reference internal" href="#id3">Changed</a></li>
-<li class="toctree-l4"><a class="reference internal" href="#id4">Fixed</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#id6">Changed</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#id7">Fixed</a></li>
 </ul>
 </li>
-<li class="toctree-l3"><a class="reference internal" href="#id5">[0.0.2]</a><ul>
-<li class="toctree-l4"><a class="reference internal" href="#id6">Added</a></li>
-<li class="toctree-l4"><a class="reference internal" href="#id7">Changed</a></li>
-<li class="toctree-l4"><a class="reference internal" href="#id8">Fixed</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#id8">[0.0.2]</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="#id9">Added</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#id10">Changed</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#id11">Fixed</a></li>
 </ul>
 </li>
-<li class="toctree-l3"><a class="reference internal" href="#id9">[0.0.1]</a><ul>
-<li class="toctree-l4"><a class="reference internal" href="#id10">Added</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#id12">[0.0.1]</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="#id13">Added</a></li>
 </ul>
 </li>
 </ul>
@@ -119,17 +124,85 @@
 <p>All notable changes to this project will be documented in this file.</p>
 <section id="unreleased">
 <h2>[Unreleased]<a class="headerlink" href="#unreleased" title="Link to this heading"></a></h2>
-</section>
-<section id="id1">
-<h2>[0.2.0] - 2026-10-07<a class="headerlink" href="#id1" title="Link to this heading"></a></h2>
 <section id="added">
 <h3>Added<a class="headerlink" href="#added" title="Link to this heading"></a></h3>
 <ul class="simple">
-<li><p>Support and example for partitioning the simulations of designs</p></li>
+<li><p>Scattering parameter studies, which extract the kappa of a resonator by fitting a driven-modal
+simulation (<code class="docutils literal notranslate"><span class="pre">ScatteringParametersStudy</span></code>, set through <code class="docutils literal notranslate"><span class="pre">MiniStudy.scattering_parameters_studies</span></code>).
+<code class="docutils literal notranslate"><span class="pre">MiniStudy</span></code> raises an error if they are combined with <code class="docutils literal notranslate"><span class="pre">surface_properties</span></code>, or if their
+<code class="docutils literal notranslate"><span class="pre">component_of_interest</span></code> is not one of its modes. The saved results of each iteration have the new
+keys <code class="docutils literal notranslate"><span class="pre">scattering_parameters_kappa</span></code> and <code class="docutils literal notranslate"><span class="pre">scattering_parameters_Sij</span></code>. The S-parameters make the file
+larger. See the tutorial <code class="docutils literal notranslate"><span class="pre">main_kappa_scattering_analysis</span></code>.</p></li>
+<li><p>New dependency <code class="docutils literal notranslate"><span class="pre">resonator-tools</span></code>, which fits the scattering parameters. It is needed by
+<code class="docutils literal notranslate"><span class="pre">DesignAnalysis</span></code> and <code class="docutils literal notranslate"><span class="pre">MiniStudy</span></code>, so existing environments need a new <code class="docutils literal notranslate"><span class="pre">poetry</span> <span class="pre">install</span></code>
+(or <code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span> <span class="pre">resonator-tools==2.1.0</span></code>)</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">hfss_wire_bond_size</span></code>, <code class="docutils literal notranslate"><span class="pre">hfss_wire_bond_offset</span></code> and <code class="docutils literal notranslate"><span class="pre">hfss_wire_bond_threshold</span></code> options for
+<code class="docutils literal notranslate"><span class="pre">CapacitanceMatrixStudy</span></code> and the decay studies based on it</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">close_ansys(sweep_recovery_files=True)</span></code> also deletes the recovery files of Ansys, which otherwise
+can block its next start</p></li>
+<li><p>The eigenmodes are identified by their fields, so that their results belong to the right mode even if
+the modes have another order in frequency than their targets. A qubit is recognized by the energy in
+its junction (<code class="docutils literal notranslate"><span class="pre">junction_setup(mode)</span></code>) and a resonator by the current on its component
+(<code class="docutils literal notranslate"><span class="pre">name_mode(mode)</span></code>). The eigenmode results have a new column <code class="docutils literal notranslate"><span class="pre">Mode</span></code> with the names. Modes without a
+junction or component of their own are still named in the order of their target frequencies.</p></li>
+<li><p>Warnings when the results of two modes may be mixed up: if the eigenmodes are a mixture of several
+modes, if the junction of a mode participates more in another mode, and if a scattering study gives a
+very different kappa than the earlier simulations of the iteration</p></li>
+</ul>
+</section>
+<section id="changed">
+<h3>Changed<a class="headerlink" href="#changed" title="Link to this heading"></a></h3>
+<ul class="simple">
+<li><p><strong>The default wire bonds are smaller, which changes the simulated geometry.</strong> The wire bond span
+is <code class="docutils literal notranslate"><span class="pre">hfss_wire_bond_size</span> <span class="pre">*</span> <span class="pre">(trace_width</span> <span class="pre">+</span> <span class="pre">2</span> <span class="pre">*</span> <span class="pre">trace_gap)</span></code>. Wide bonds intersect each other on
+tightly folded meanders, which HFSS refuses to solve.</p>
+<ul>
+<li><p><code class="docutils literal notranslate"><span class="pre">MiniStudy</span></code> (eigenmode): the default <code class="docutils literal notranslate"><span class="pre">hfss_wire_bond_size</span></code> is 2 instead of 3. Set
+<code class="docutils literal notranslate"><span class="pre">hfss_wire_bond_size=3</span></code> to reproduce earlier results.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">CapacitanceMatrixStudy</span></code> and the decay studies based on it: the defaults are size 2 and
+threshold <code class="docutils literal notranslate"><span class="pre">&quot;300um&quot;</span></code> instead of size 5 and <code class="docutils literal notranslate"><span class="pre">&quot;400um&quot;</span></code>. Set <code class="docutils literal notranslate"><span class="pre">hfss_wire_bond_size=5</span></code> and
+<code class="docutils literal notranslate"><span class="pre">hfss_wire_bond_threshold=&quot;400um&quot;</span></code> to reproduce earlier results.</p></li>
+</ul>
+</li>
+<li><p><code class="docutils literal notranslate"><span class="pre">DesignAnalysis(plot_settings=None)</span></code> creates no figures at all, e.g. for automatic optimizations.
+Before, the figure of the EPR analysis was still created.</p></li>
+<li><p>The default <code class="docutils literal notranslate"><span class="pre">minimization_tol</span></code> is 1e-17 instead of 1e-12</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">DesignAnalysis.overwrite_parameters</span></code> updates the file which was passed to <code class="docutils literal notranslate"><span class="pre">create_chip_base</span></code> as
+<code class="docutils literal notranslate"><span class="pre">design_variables_file</span></code>, instead of always <code class="docutils literal notranslate"><span class="pre">design_variables.json</span></code></p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">close_ansys</span></code> closes the Ansys sessions opened by pyaedt properly before it kills the remaining
+Ansys processes</p></li>
 </ul>
 </section>
 <section id="fixed">
 <h3>Fixed<a class="headerlink" href="#fixed" title="Link to this heading"></a></h3>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">pywin32</span></code> is a dependency on Windows. pyEPR needs it to connect to Ansys, but it was only installed
+through other packages, whose current releases no longer require it. An installation with pip
+alone could therefore not connect to Ansys.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">DesignAnalysis</span></code> only activated its eigenmode design in Ansys once. From the second iteration, the
+eigenmode step therefore solved the design of a capacitance study if the <code class="docutils literal notranslate"><span class="pre">MiniStudy</span></code> had one, and
+the run moved to another project if one was opened in Ansys meanwhile.</p></li>
+<li><p>Custom air bridges (<code class="docutils literal notranslate"><span class="pre">get_air_bridge_coordinates</span></code>) were drawn 1000 times too large and far outside
+the chip in the eigenmode simulation, since their coordinates in mm were read as metres. They are
+now also perfect conductors, since the aluminum of HFSS is not superconducting and would add a
+loss to the modes.</p></li>
+<li><p>Surface participation studies crashed while the screen of the computer was locked, since they copied
+the metal through the Windows clipboard</p></li>
+<li><p>The same design gave another mesh, and therefore other results, in each new Python session, since the
+gaps were cut out of the ground plane in a random order. They are now cut in alphabetical order.</p></li>
+</ul>
+</section>
+</section>
+<section id="id1">
+<h2>[0.2.0] - 2026-10-07<a class="headerlink" href="#id1" title="Link to this heading"></a></h2>
+<section id="id2">
+<h3>Added<a class="headerlink" href="#id2" title="Link to this heading"></a></h3>
+<ul class="simple">
+<li><p>Support and example for partitioning the simulations of designs</p></li>
+</ul>
+</section>
+<section id="id3">
+<h3>Fixed<a class="headerlink" href="#id3" title="Link to this heading"></a></h3>
 <ul class="simple">
 <li><p>Two windows opening for EPR analysis</p></li>
 <li><p>missing _ in hardcoded capacitance names in targets</p></li>
@@ -142,8 +215,8 @@ raising the <code class="docutils literal notranslate"><span class="pre">quantum
 cleared once – see the Troubleshooting section of the installation docs.</p></li>
 </ul>
 </section>
-<section id="changed">
-<h3>Changed<a class="headerlink" href="#changed" title="Link to this heading"></a></h3>
+<section id="id4">
+<h3>Changed<a class="headerlink" href="#id4" title="Link to this heading"></a></h3>
 <ul class="simple">
 <li><p>Updated and extended examples used in the publication <a class="reference external" href="https://iopscience.iop.org/article/10.1088/2058-9565/ae7ab6">https://iopscience.iop.org/article/10.1088/2058-9565/ae7ab6</a></p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">quantum-metal</span></code> requirement raised from <code class="docutils literal notranslate"><span class="pre">&gt;=0.7.4</span></code> to <code class="docutils literal notranslate"><span class="pre">&gt;=0.8.1,</span> <span class="pre">&lt;0.9</span></code>.</p></li>
@@ -167,8 +240,8 @@ so progress screenshots are unchanged. If a future release does reframe them to 
 die, <code class="docutils literal notranslate"><span class="pre">renderer.options.chip_outline</span> <span class="pre">=</span> <span class="pre">False</span></code> restores the component framing.</p>
 </section>
 </section>
-<section id="id2">
-<h2>[0.1.0] - 2026-02-21<a class="headerlink" href="#id2" title="Link to this heading"></a></h2>
+<section id="id5">
+<h2>[0.1.0] - 2026-02-21<a class="headerlink" href="#id5" title="Link to this heading"></a></h2>
 <section id="breaking-changes">
 <h3>Breaking Changes<a class="headerlink" href="#breaking-changes" title="Link to this heading"></a></h3>
 <ul class="simple">
@@ -185,25 +258,25 @@ die, <code class="docutils literal notranslate"><span class="pre">renderer.optio
 </li>
 </ul>
 </section>
-<section id="id3">
-<h3>Changed<a class="headerlink" href="#id3" title="Link to this heading"></a></h3>
+<section id="id6">
+<h3>Changed<a class="headerlink" href="#id6" title="Link to this heading"></a></h3>
 <ul class="simple">
 <li><p>Updated numpy compatibility for pyEPR</p></li>
 <li><p>Updated matplotlib, shapely, ipython, pandas, pyaedt and pyEPR dependencies</p></li>
 <li><p>Improved installation documentation</p></li>
 </ul>
 </section>
-<section id="id4">
-<h3>Fixed<a class="headerlink" href="#id4" title="Link to this heading"></a></h3>
+<section id="id7">
+<h3>Fixed<a class="headerlink" href="#id7" title="Link to this heading"></a></h3>
 <ul class="simple">
 <li><p>Fixed pyEPR numpy compatibility issues</p></li>
 </ul>
 </section>
 </section>
-<section id="id5">
-<h2>[0.0.2]<a class="headerlink" href="#id5" title="Link to this heading"></a></h2>
-<section id="id6">
-<h3>Added<a class="headerlink" href="#id6" title="Link to this heading"></a></h3>
+<section id="id8">
+<h2>[0.0.2]<a class="headerlink" href="#id8" title="Link to this heading"></a></h2>
+<section id="id9">
+<h3>Added<a class="headerlink" href="#id9" title="Link to this heading"></a></h3>
 <ul class="simple">
 <li><p>Two mode examples:</p>
 <ul>
@@ -215,24 +288,24 @@ die, <code class="docutils literal notranslate"><span class="pre">renderer.optio
 <li><p>Upload of publication data and scripts to the repository</p></li>
 </ul>
 </section>
-<section id="id7">
-<h3>Changed<a class="headerlink" href="#id7" title="Link to this heading"></a></h3>
+<section id="id10">
+<h3>Changed<a class="headerlink" href="#id10" title="Link to this heading"></a></h3>
 <ul class="simple">
 <li><p>Documentation improvements and edits</p></li>
 <li><p>Refactored <code class="docutils literal notranslate"><span class="pre">design_analysis</span></code> class into <code class="docutils literal notranslate"><span class="pre">design_analysis</span></code> and <code class="docutils literal notranslate"><span class="pre">anmod_optimizer</span></code></p></li>
 </ul>
 </section>
-<section id="id8">
-<h3>Fixed<a class="headerlink" href="#id8" title="Link to this heading"></a></h3>
+<section id="id11">
+<h3>Fixed<a class="headerlink" href="#id11" title="Link to this heading"></a></h3>
 <ul class="simple">
 <li><p>Prefixed Qiskit Metal components with <code class="docutils literal notranslate"><span class="pre">_</span></code> to enable surface participation ratio analysis</p></li>
 </ul>
 </section>
 </section>
-<section id="id9">
-<h2>[0.0.1]<a class="headerlink" href="#id9" title="Link to this heading"></a></h2>
-<section id="id10">
-<h3>Added<a class="headerlink" href="#id10" title="Link to this heading"></a></h3>
+<section id="id12">
+<h2>[0.0.1]<a class="headerlink" href="#id12" title="Link to this heading"></a></h2>
+<section id="id13">
+<h3>Added<a class="headerlink" href="#id13" title="Link to this heading"></a></h3>
 <ul class="simple">
 <li><p>Initial public version of the <code class="docutils literal notranslate"><span class="pre">qdesignoptimizer</span></code></p></li>
 </ul>

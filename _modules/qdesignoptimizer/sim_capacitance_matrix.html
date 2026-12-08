@@ -95,6 +95,7 @@
     <span class="n">calculate_t1_limit_grounded_lumped_mode_decay_into_chargeline</span><span class="p">,</span>
 <span class="p">)</span>
 <span class="kn">from</span> <span class="nn">qdesignoptimizer.utils.names_parameters</span> <span class="kn">import</span> <span class="n">CHARGE_LINE_LIMITED_T1</span><span class="p">,</span> <span class="n">KAPPA</span>
+<span class="kn">from</span> <span class="nn">qdesignoptimizer.utils.utils</span> <span class="kn">import</span> <span class="n">sort_ground_cutouts</span>
 
 
 <div class="viewcode-block" id="CapacitanceMatrixStudy">
@@ -129,6 +130,15 @@
 <span class="sd">            Defaults to 0.5%.</span>
 <span class="sd">        nbr_passes (int, optional): Maximum number of mesh refinement passes to perform.</span>
 <span class="sd">            Defaults to 10.</span>
+<span class="sd">        hfss_wire_bond_size (int, optional): Size parameter for wire bonds. The</span>
+<span class="sd">            span is hfss_wire_bond_size * (trace_width + 2 * trace_gap) -- the</span>
+<span class="sd">            SUBTRACT path&#39;s width, not the metal trace&#39;s. Defaults to 2, matching</span>
+<span class="sd">            MiniStudy&#39;s default; see MiniStudy for the two geometric constraints</span>
+<span class="sd">            that fix it.</span>
+<span class="sd">        hfss_wire_bond_offset (str, optional): Offset parameter for wire bonds (with unit).</span>
+<span class="sd">            Defaults to &quot;0um&quot;.</span>
+<span class="sd">        hfss_wire_bond_threshold (str, optional): Threshold parameter for wire bonds (with unit).</span>
+<span class="sd">            Defaults to &quot;300um&quot;.</span>
 <span class="sd">    &quot;&quot;&quot;</span>
 
     <span class="k">def</span> <span class="fm">__init__</span><span class="p">(</span>
@@ -141,6 +151,9 @@
         <span class="n">render_qiskit_metal_kwargs</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">dict</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
         <span class="n">percent_error</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">float</span><span class="p">]</span> <span class="o">=</span> <span class="mf">0.5</span><span class="p">,</span>
         <span class="n">nbr_passes</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="mi">10</span><span class="p">,</span>
+        <span class="n">hfss_wire_bond_size</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">2</span><span class="p">,</span>
+        <span class="n">hfss_wire_bond_offset</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;0um&quot;</span><span class="p">,</span>
+        <span class="n">hfss_wire_bond_threshold</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;300um&quot;</span><span class="p">,</span>
     <span class="p">):</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">qiskit_component_names</span> <span class="o">=</span> <span class="n">qiskit_component_names</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">open_pins</span><span class="p">:</span> <span class="nb">list</span> <span class="o">=</span> <span class="n">open_pins</span> <span class="ow">or</span> <span class="p">[]</span>
@@ -152,6 +165,9 @@
 
         <span class="bp">self</span><span class="o">.</span><span class="n">percent_error</span> <span class="o">=</span> <span class="n">percent_error</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">nbr_passes</span> <span class="o">=</span> <span class="n">nbr_passes</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">hfss_wire_bond_size</span> <span class="o">=</span> <span class="n">hfss_wire_bond_size</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">hfss_wire_bond_offset</span> <span class="o">=</span> <span class="n">hfss_wire_bond_offset</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">hfss_wire_bond_threshold</span> <span class="o">=</span> <span class="n">hfss_wire_bond_threshold</span>
 
         <span class="bp">self</span><span class="o">.</span><span class="n">capacitance_matrix_fF</span> <span class="o">=</span> <span class="kc">None</span>
 <span class="w">        </span><span class="sd">&quot;&quot;&quot;pandas.DataFrame: Capacitance matrix results from simulation in femtofarads (fF).</span>
@@ -207,7 +223,16 @@
         <span class="n">lom_analysis</span><span class="o">.</span><span class="n">sim</span><span class="o">.</span><span class="n">setup</span><span class="o">.</span><span class="n">percent_error</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">percent_error</span>
         <span class="n">lom_analysis</span><span class="o">.</span><span class="n">sim</span><span class="o">.</span><span class="n">renderer</span><span class="o">.</span><span class="n">options</span><span class="p">[</span><span class="s2">&quot;x_buffer_width_mm&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">x_buffer_width_mm</span>
         <span class="n">lom_analysis</span><span class="o">.</span><span class="n">sim</span><span class="o">.</span><span class="n">renderer</span><span class="o">.</span><span class="n">options</span><span class="p">[</span><span class="s2">&quot;y_buffer_width_mm&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">y_buffer_width_mm</span>
+        <span class="c1"># Pass the wire-bond options explicitly. Otherwise the renderer falls</span>
+        <span class="c1"># back to qiskit_metal&#39;s default (wb_size=5), which draws oversized,</span>
+        <span class="c1"># overlapping bonds on tightly spaced meanders.</span>
+        <span class="n">lom_analysis</span><span class="o">.</span><span class="n">sim</span><span class="o">.</span><span class="n">renderer</span><span class="o">.</span><span class="n">options</span><span class="p">[</span><span class="s2">&quot;wb_size&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">hfss_wire_bond_size</span>
+        <span class="n">lom_analysis</span><span class="o">.</span><span class="n">sim</span><span class="o">.</span><span class="n">renderer</span><span class="o">.</span><span class="n">options</span><span class="p">[</span><span class="s2">&quot;wb_threshold&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">hfss_wire_bond_threshold</span>
+        <span class="p">)</span>
+        <span class="n">lom_analysis</span><span class="o">.</span><span class="n">sim</span><span class="o">.</span><span class="n">renderer</span><span class="o">.</span><span class="n">options</span><span class="p">[</span><span class="s2">&quot;wb_offset&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">hfss_wire_bond_offset</span>
 
+        <span class="n">sort_ground_cutouts</span><span class="p">(</span><span class="n">lom_analysis</span><span class="o">.</span><span class="n">sim</span><span class="o">.</span><span class="n">renderer</span><span class="p">)</span>
         <span class="n">lom_analysis</span><span class="o">.</span><span class="n">sim</span><span class="o">.</span><span class="n">run</span><span class="p">(</span>
             <span class="n">components</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">qiskit_component_names</span><span class="p">,</span> <span class="n">open_terminations</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">open_pins</span>
         <span class="p">)</span>
@@ -244,6 +269,12 @@
 <span class="sd">            function. Defaults to an empty dict.</span>
 <span class="sd">        percent_error (float, optional): Target simulation error. Defaults to 0.5.</span>
 <span class="sd">        nbr_passes (int, optional): Maximum simulation passes. Defaults to 10.</span>
+<span class="sd">        hfss_wire_bond_size (int, optional): Size parameter for wire bonds, see</span>
+<span class="sd">            CapacitanceMatrixStudy. Defaults to 2.</span>
+<span class="sd">        hfss_wire_bond_offset (str, optional): Offset parameter for wire bonds (with unit).</span>
+<span class="sd">            Defaults to &quot;0um&quot;.</span>
+<span class="sd">        hfss_wire_bond_threshold (str, optional): Threshold parameter for wire bonds (with unit).</span>
+<span class="sd">            Defaults to &quot;300um&quot;.</span>
 
 <span class="sd">    &quot;&quot;&quot;</span>
 
@@ -261,6 +292,9 @@
         <span class="n">render_qiskit_metal_kwargs</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">dict</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
         <span class="n">percent_error</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.5</span><span class="p">,</span>
         <span class="n">nbr_passes</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">10</span><span class="p">,</span>
+        <span class="n">hfss_wire_bond_size</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">2</span><span class="p">,</span>
+        <span class="n">hfss_wire_bond_offset</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;0um&quot;</span><span class="p">,</span>
+        <span class="n">hfss_wire_bond_threshold</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;300um&quot;</span><span class="p">,</span>
     <span class="p">):</span>
         <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">(</span>
             <span class="n">qiskit_component_names</span><span class="o">=</span><span class="n">qiskit_component_names</span><span class="p">,</span>
@@ -271,6 +305,9 @@
             <span class="n">render_qiskit_metal_kwargs</span><span class="o">=</span><span class="n">render_qiskit_metal_kwargs</span><span class="p">,</span>
             <span class="n">percent_error</span><span class="o">=</span><span class="n">percent_error</span><span class="p">,</span>
             <span class="n">nbr_passes</span><span class="o">=</span><span class="n">nbr_passes</span><span class="p">,</span>
+            <span class="n">hfss_wire_bond_size</span><span class="o">=</span><span class="n">hfss_wire_bond_size</span><span class="p">,</span>
+            <span class="n">hfss_wire_bond_offset</span><span class="o">=</span><span class="n">hfss_wire_bond_offset</span><span class="p">,</span>
+            <span class="n">hfss_wire_bond_threshold</span><span class="o">=</span><span class="n">hfss_wire_bond_threshold</span><span class="p">,</span>
         <span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">mode</span> <span class="o">=</span> <span class="n">mode</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">mode_freq_GHz</span> <span class="o">=</span> <span class="n">mode_freq_GHz</span>
@@ -337,6 +374,12 @@
 <span class="sd">            function. Defaults to an empty dict.</span>
 <span class="sd">        percent_error (float, optional): Target simulation error. Defaults to 0.5.</span>
 <span class="sd">        nbr_passes (int, optional): Maximum simulation passes. Defaults to 10.</span>
+<span class="sd">        hfss_wire_bond_size (int, optional): Size parameter for wire bonds, see</span>
+<span class="sd">            CapacitanceMatrixStudy. Defaults to 2.</span>
+<span class="sd">        hfss_wire_bond_offset (str, optional): Offset parameter for wire bonds (with unit).</span>
+<span class="sd">            Defaults to &quot;0um&quot;.</span>
+<span class="sd">        hfss_wire_bond_threshold (str, optional): Threshold parameter for wire bonds (with unit).</span>
+<span class="sd">            Defaults to &quot;300um&quot;.</span>
 
 <span class="sd">    Note:</span>
 <span class="sd">        The calculation method differs between grounded and floating designs:</span>
@@ -364,6 +407,9 @@
         <span class="n">render_qiskit_metal_kwargs</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">dict</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
         <span class="n">percent_error</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.5</span><span class="p">,</span>
         <span class="n">nbr_passes</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">10</span><span class="p">,</span>
+        <span class="n">hfss_wire_bond_size</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">2</span><span class="p">,</span>
+        <span class="n">hfss_wire_bond_offset</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;0um&quot;</span><span class="p">,</span>
+        <span class="n">hfss_wire_bond_threshold</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;300um&quot;</span><span class="p">,</span>
     <span class="p">):</span>
         <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">(</span>
             <span class="n">mode</span><span class="o">=</span><span class="n">mode</span><span class="p">,</span>
@@ -376,6 +422,9 @@
             <span class="n">render_qiskit_metal_kwargs</span><span class="o">=</span><span class="n">render_qiskit_metal_kwargs</span><span class="p">,</span>
             <span class="n">percent_error</span><span class="o">=</span><span class="n">percent_error</span><span class="p">,</span>
             <span class="n">nbr_passes</span><span class="o">=</span><span class="n">nbr_passes</span><span class="p">,</span>
+            <span class="n">hfss_wire_bond_size</span><span class="o">=</span><span class="n">hfss_wire_bond_size</span><span class="p">,</span>
+            <span class="n">hfss_wire_bond_offset</span><span class="o">=</span><span class="n">hfss_wire_bond_offset</span><span class="p">,</span>
+            <span class="n">hfss_wire_bond_threshold</span><span class="o">=</span><span class="n">hfss_wire_bond_threshold</span><span class="p">,</span>
         <span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">mode_capacitance_name</span> <span class="o">=</span> <span class="n">mode_capacitance_name</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">ground_plane_capacitance_name</span> <span class="o">=</span> <span class="n">ground_plane_capacitance_name</span>
@@ -523,6 +572,12 @@
 <span class="sd">            function. Defaults to an empty dict.</span>
 <span class="sd">        percent_error (float, optional): Target simulation error. Defaults to 0.5.</span>
 <span class="sd">        nbr_passes (int, optional): Maximum simulation passes. Defaults to 10.</span>
+<span class="sd">        hfss_wire_bond_size (int, optional): Size parameter for wire bonds, see</span>
+<span class="sd">            CapacitanceMatrixStudy. Defaults to 2.</span>
+<span class="sd">        hfss_wire_bond_offset (str, optional): Offset parameter for wire bonds (with unit).</span>
+<span class="sd">            Defaults to &quot;0um&quot;.</span>
+<span class="sd">        hfss_wire_bond_threshold (str, optional): Threshold parameter for wire bonds (with unit).</span>
+<span class="sd">            Defaults to &quot;300um&quot;.</span>
 
 <span class="sd">    Note:</span>
 <span class="sd">        The calculation differs between quarter-wavelength and half-wavelength resonators:</span>
@@ -550,6 +605,9 @@
         <span class="n">render_qiskit_metal_kwargs</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">dict</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
         <span class="n">percent_error</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.5</span><span class="p">,</span>
         <span class="n">nbr_passes</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">10</span><span class="p">,</span>
+        <span class="n">hfss_wire_bond_size</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">2</span><span class="p">,</span>
+        <span class="n">hfss_wire_bond_offset</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;0um&quot;</span><span class="p">,</span>
+        <span class="n">hfss_wire_bond_threshold</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;300um&quot;</span><span class="p">,</span>
     <span class="p">):</span>
         <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">(</span>
             <span class="n">mode</span><span class="o">=</span><span class="n">mode</span><span class="p">,</span>
@@ -562,6 +620,9 @@
             <span class="n">render_qiskit_metal_kwargs</span><span class="o">=</span><span class="n">render_qiskit_metal_kwargs</span><span class="p">,</span>
             <span class="n">percent_error</span><span class="o">=</span><span class="n">percent_error</span><span class="p">,</span>
             <span class="n">nbr_passes</span><span class="o">=</span><span class="n">nbr_passes</span><span class="p">,</span>
+            <span class="n">hfss_wire_bond_size</span><span class="o">=</span><span class="n">hfss_wire_bond_size</span><span class="p">,</span>
+            <span class="n">hfss_wire_bond_offset</span><span class="o">=</span><span class="n">hfss_wire_bond_offset</span><span class="p">,</span>
+            <span class="n">hfss_wire_bond_threshold</span><span class="o">=</span><span class="n">hfss_wire_bond_threshold</span><span class="p">,</span>
         <span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">resonator_name</span> <span class="o">=</span> <span class="n">resonator_name</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">waveguide_name</span> <span class="o">=</span> <span class="n">waveguide_name</span>

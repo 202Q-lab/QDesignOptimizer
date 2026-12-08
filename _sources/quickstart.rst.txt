@@ -196,7 +196,7 @@ Mini Studies
 
     import name as n
     from qdesignoptimizer.design_analysis_types import MiniStudy
-    from qdesignoptimizer.utils.utils_design_variables import junction_setup
+    from qdesignoptimizer.utils.names_design_variables import junction_setup
 
     CONVERGENCE = dict(nbr_passes=7, delta_f=0.03)
 
@@ -212,14 +212,16 @@ Mini Studies
         ],
         open_pins=[],
         modes=[n.QUBIT_1, n.RESONATOR_1],
-        jj_setup={**junction_setup(n.RESONATOR_1)},
+        jj_setup={**junction_setup(n.QUBIT_1)},
         design_name="get_mini_study_qb_res",
         adjustment_rate=1,
         build_fine_mesh=False,
         **CONVERGENCE
         )
 
-.. caution:: The order of modes defined in the MiniStudy must match the order of modes resulting from the HFSS eigenmode simulation, which goes from lowest to highest frequency.
+.. note:: HFSS returns the eigenmodes ordered from the lowest to the highest frequency. The ``DesignAnalysis`` identifies which of them is which mode by its fields, so the order of ``modes`` does not matter. A qubit is recognized by the energy in its junction (``junction_setup(mode)``) and a resonator by the current on its component, which must be named ``name_mode(mode)``. Modes which have neither of them are assigned in the order of their target frequencies.
+
+.. caution:: Only the lowest ``len(modes)`` eigenmodes are simulated. If another resonance of the design, e.g. of the ground plane, takes the place of one of the ``modes``, the log warns that an eigenmode has little energy in the mode which it was assigned to.
 
 Plot Settings
 -------------
@@ -333,3 +335,21 @@ The analysis returns a dictionary containing:
 * **Dielectric contributions**: Bulk dielectric loss contributions
 
 This enables quantitative assessment of surface loss mechanisms and guides design optimization for improved coherence times.
+
+Scattering parameter simulations
+--------------------------------
+| A ``ScatteringParametersStudy`` extracts the kappa of a resonator from a driven-modal simulation. After each eigenmode simulation, it sweeps the S-parameters around the resonator frequency, fits the resonance with `resonator_tools <https://github.com/sebastianprobst/resonator_tools>`_ and uses ``kappa = fr / Ql`` in the optimization. See the tutorial ``main_kappa_scattering_analysis``.
+
+.. code-block:: python
+
+    from qdesignoptimizer.sim_scattering_parameters import ScatteringParametersStudy
+
+    scattering_study = ScatteringParametersStudy(
+        qiskit_component_names=components,  # as in the MiniStudy
+        open_pins=[],
+        port_list=ports,
+        component_of_interest=n.RESONATOR_1,
+    )
+    MiniStudy(..., scattering_parameters_studies=[scattering_study])
+
+.. note:: The study reuses the mesh of the eigenmode simulation, so its components, ports and open pins must be the same as in the ``MiniStudy``. If no resonance can be fitted, the log warns, the earlier kappa is kept and the scattering kappa is saved as ``None``. Both simulations need enough passes, about as many in each, for their results to agree: the scattering study refines the eigenmode mesh further, and on a coarse eigenmode mesh the resonance can move out of the sweep.

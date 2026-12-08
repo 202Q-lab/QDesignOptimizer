@@ -90,23 +90,185 @@
 <span class="sd">for string parsing of values with units and process management.</span>
 <span class="sd">&quot;&quot;&quot;</span>
 
+<span class="kn">import</span> <span class="nn">glob</span>
 <span class="kn">import</span> <span class="nn">os</span>
+<span class="kn">import</span> <span class="nn">re</span>
 <span class="kn">import</span> <span class="nn">time</span>
 <span class="kn">from</span> <span class="nn">typing</span> <span class="kn">import</span> <span class="n">List</span><span class="p">,</span> <span class="n">Tuple</span>
 
 <span class="kn">import</span> <span class="nn">numpy</span> <span class="k">as</span> <span class="nn">np</span>
 
+<span class="kn">from</span> <span class="nn">qdesignoptimizer.logger</span> <span class="kn">import</span> <span class="n">log</span>
+
+
+<span class="k">def</span> <span class="nf">_aedt_project_directories</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;Folders AEDT writes its projects, and therefore its recovery files, into.</span>
+
+<span class="sd">    Read from AEDT&#39;s own user configuration rather than hard-coded: every</span>
+<span class="sd">    install records</span>
+<span class="sd">    ``&lt;VALUE ObjectName=&quot;ProjectDirectory&quot; Value=&quot;...&quot;/&gt;`` in</span>
+<span class="sd">    ``~/Documents/Ansoft/ElectronicsDesktop&lt;version&gt;/config/*_user.XML``.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Existing directories, newest config first. Falls back to AEDT&#39;s own</span>
+<span class="sd">        default ``C:/Ansoft`` when no configuration can be read.</span>
+<span class="sd">    &quot;&quot;&quot;</span>
+    <span class="n">found</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
+    <span class="n">pattern</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span>
+        <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">expanduser</span><span class="p">(</span><span class="s2">&quot;~&quot;</span><span class="p">),</span>
+        <span class="s2">&quot;Documents&quot;</span><span class="p">,</span>
+        <span class="s2">&quot;Ansoft&quot;</span><span class="p">,</span>
+        <span class="s2">&quot;ElectronicsDesktop*&quot;</span><span class="p">,</span>
+        <span class="s2">&quot;config&quot;</span><span class="p">,</span>
+        <span class="s2">&quot;*_user.XML&quot;</span><span class="p">,</span>
+    <span class="p">)</span>
+    <span class="k">for</span> <span class="n">cfg</span> <span class="ow">in</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">glob</span><span class="o">.</span><span class="n">glob</span><span class="p">(</span><span class="n">pattern</span><span class="p">),</span> <span class="n">key</span><span class="o">=</span><span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">getmtime</span><span class="p">,</span> <span class="n">reverse</span><span class="o">=</span><span class="kc">True</span><span class="p">):</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="n">cfg</span><span class="p">,</span> <span class="n">encoding</span><span class="o">=</span><span class="s2">&quot;utf-8&quot;</span><span class="p">,</span> <span class="n">errors</span><span class="o">=</span><span class="s2">&quot;replace&quot;</span><span class="p">)</span> <span class="k">as</span> <span class="n">file</span><span class="p">:</span>
+                <span class="n">text</span> <span class="o">=</span> <span class="n">file</span><span class="o">.</span><span class="n">read</span><span class="p">()</span>
+        <span class="k">except</span> <span class="ne">OSError</span><span class="p">:</span>
+            <span class="k">continue</span>
+        <span class="k">for</span> <span class="n">match</span> <span class="ow">in</span> <span class="n">re</span><span class="o">.</span><span class="n">finditer</span><span class="p">(</span>
+            <span class="sa">r</span><span class="s1">&#39;ObjectName=&quot;ProjectDirectory&quot;\s+Value=&quot;([^&quot;]+)&quot;&#39;</span><span class="p">,</span> <span class="n">text</span>
+        <span class="p">):</span>
+            <span class="n">directory</span> <span class="o">=</span> <span class="n">match</span><span class="o">.</span><span class="n">group</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">isdir</span><span class="p">(</span><span class="n">directory</span><span class="p">)</span> <span class="ow">and</span> <span class="n">directory</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">found</span><span class="p">:</span>
+                <span class="n">found</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">directory</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">found</span> <span class="ow">and</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">isdir</span><span class="p">(</span><span class="sa">r</span><span class="s2">&quot;C:/Ansoft&quot;</span><span class="p">):</span>
+        <span class="n">found</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="sa">r</span><span class="s2">&quot;C:/Ansoft&quot;</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">found</span>
+
+
+<span class="k">def</span> <span class="nf">_release_pyaedt_desktops</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;Shut down every AEDT session pyaedt opened, gracefully.</span>
+
+<span class="sd">    A clean shutdown writes no ``.aedt.auto``/``.aedt.lock`` at all, so this</span>
+<span class="sd">    is what keeps the next launch from blocking on a recovery dialog. Sessions</span>
+<span class="sd">    pyaedt never owned are not visible here and are left to the taskkill below.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Number of sessions released.</span>
+<span class="sd">    &quot;&quot;&quot;</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="kn">from</span> <span class="nn">ansys.aedt.core.desktop</span> <span class="kn">import</span> <span class="n">_desktop_sessions</span>
+    <span class="k">except</span> <span class="ne">ImportError</span><span class="p">:</span>
+        <span class="k">return</span> <span class="mi">0</span>
+    <span class="n">released</span> <span class="o">=</span> <span class="mi">0</span>
+    <span class="k">for</span> <span class="n">session</span> <span class="ow">in</span> <span class="nb">list</span><span class="p">(</span><span class="n">_desktop_sessions</span><span class="o">.</span><span class="n">values</span><span class="p">()):</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="n">session</span><span class="o">.</span><span class="n">release_desktop</span><span class="p">(</span><span class="n">close_projects</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">close_on_exit</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+            <span class="n">released</span> <span class="o">+=</span> <span class="mi">1</span>
+        <span class="k">except</span> <span class="ne">Exception</span><span class="p">:</span>  <span class="c1"># noqa: BLE001 - a dead session must not stop the rest</span>
+            <span class="k">pass</span>
+    <span class="k">return</span> <span class="n">released</span>
+
 
 <div class="viewcode-block" id="close_ansys">
 <a class="viewcode-back" href="../../../api-reference/qdesignoptimizer.utils.utils.html#qdesignoptimizer.utils.utils.close_ansys">[docs]</a>
-<span class="k">def</span> <span class="nf">close_ansys</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
-<span class="w">    </span><span class="sd">&quot;&quot;&quot;</span>
-<span class="sd">    Terminate all running Ansys HFSS processes using Windows task management.</span>
+<span class="k">def</span> <span class="nf">close_ansys</span><span class="p">(</span><span class="n">sweep_recovery_files</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;Shut down Ansys Electronics Desktop.</span>
+
+<span class="sd">    Releases any session pyaedt is holding first, which shuts AEDT down</span>
+<span class="sd">    cleanly and leaves no recovery files, then force-kills whatever is still</span>
+<span class="sd">    running (a GUI left open by hand, or an orphan from an earlier run).</span>
+<span class="sd">    With ``sweep_recovery_files=True``, recovery files in the project folders are</span>
+<span class="sd">    deleted afterwards, also those of earlier sessions, because AEDT blocks on a</span>
+<span class="sd">    modal &quot;found a recovery file&quot; dialog on its next launch -- invisible to a headless</span>
+<span class="sd">    caller, and surfacing minutes later as an opaque COM error from ``Analyze()``.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        sweep_recovery_files: Delete ``.aedt.auto``/``.aedt.lock`` files from the</span>
+<span class="sd">            project folders AEDT itself reports. Changes which were not saved to the</span>
+<span class="sd">            ``.aedt`` project are lost. The ``.aedt.auto`` file of a project which was</span>
+<span class="sd">            never saved is kept, since it is the only copy. Defaults to False.</span>
 
 <span class="sd">    Note:</span>
-<span class="sd">        This function only works on Windows operating systems.</span>
+<span class="sd">        The force-kill step is Windows-only.</span>
 <span class="sd">    &quot;&quot;&quot;</span>
-    <span class="n">os</span><span class="o">.</span><span class="n">system</span><span class="p">(</span><span class="s2">&quot;taskkill /f /im ansysedt.exe&quot;</span><span class="p">)</span></div>
+    <span class="n">released</span> <span class="o">=</span> <span class="n">_release_pyaedt_desktops</span><span class="p">()</span>
+    <span class="k">if</span> <span class="n">released</span><span class="p">:</span>
+        <span class="n">log</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="s2">&quot;Released </span><span class="si">%d</span><span class="s2"> pyaedt-owned AEDT session(s) gracefully&quot;</span><span class="p">,</span> <span class="n">released</span><span class="p">)</span>
+
+    <span class="n">os</span><span class="o">.</span><span class="n">system</span><span class="p">(</span><span class="s2">&quot;taskkill /f /im ansysedt.exe&quot;</span><span class="p">)</span>
+    <span class="n">time</span><span class="o">.</span><span class="n">sleep</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">sweep_recovery_files</span><span class="p">:</span>
+        <span class="k">return</span>
+    <span class="k">for</span> <span class="n">directory</span> <span class="ow">in</span> <span class="n">_aedt_project_directories</span><span class="p">():</span>
+        <span class="k">for</span> <span class="n">fname</span> <span class="ow">in</span> <span class="n">os</span><span class="o">.</span><span class="n">listdir</span><span class="p">(</span><span class="n">directory</span><span class="p">):</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="n">fname</span><span class="o">.</span><span class="n">endswith</span><span class="p">((</span><span class="s2">&quot;.aedt.auto&quot;</span><span class="p">,</span> <span class="s2">&quot;.aedt.lock&quot;</span><span class="p">)):</span>
+                <span class="k">continue</span>
+            <span class="n">path</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">directory</span><span class="p">,</span> <span class="n">fname</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">fname</span><span class="o">.</span><span class="n">endswith</span><span class="p">(</span><span class="s2">&quot;.auto&quot;</span><span class="p">)</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">exists</span><span class="p">(</span>
+                <span class="n">path</span><span class="o">.</span><span class="n">removesuffix</span><span class="p">(</span><span class="s2">&quot;.auto&quot;</span><span class="p">)</span>
+            <span class="p">):</span>
+                <span class="n">log</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span><span class="s2">&quot;Kept </span><span class="si">%s</span><span class="s2">, the only copy of an unsaved project&quot;</span><span class="p">,</span> <span class="n">path</span><span class="p">)</span>
+                <span class="k">continue</span>
+            <span class="k">try</span><span class="p">:</span>
+                <span class="n">os</span><span class="o">.</span><span class="n">remove</span><span class="p">(</span><span class="n">path</span><span class="p">)</span>
+                <span class="n">log</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="s2">&quot;Removed recovery file </span><span class="si">%s</span><span class="s2">&quot;</span><span class="p">,</span> <span class="n">fname</span><span class="p">)</span>
+            <span class="k">except</span> <span class="ne">OSError</span><span class="p">:</span>
+                <span class="k">pass</span></div>
+
+
+
+<div class="viewcode-block" id="sort_ground_cutouts">
+<a class="viewcode-back" href="../../../api-reference/qdesignoptimizer.utils.utils.html#qdesignoptimizer.utils.utils.sort_ground_cutouts">[docs]</a>
+<span class="k">def</span> <span class="nf">sort_ground_cutouts</span><span class="p">(</span><span class="n">renderer</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;Make an Ansys renderer cut the shapes out of the ground plane in a fixed order.</span>
+
+<span class="sd">    Qiskit Metal collects the names of the shapes in a set, whose order changes each time Python</span>
+<span class="sd">    starts. The mesh of Ansys depends on this order, so that the same design gave different results</span>
+<span class="sd">    in different Python sessions.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        renderer: The HFSS or Q3D renderer. The order is fixed for its next ``render_design``.</span>
+<span class="sd">    &quot;&quot;&quot;</span>
+
+    <span class="k">def</span> <span class="nf">subtract_from_ground</span><span class="p">():</span>
+        <span class="k">del</span> <span class="n">renderer</span><span class="o">.</span><span class="n">subtract_from_ground</span>  <span class="c1"># back to the method of the class</span>
+        <span class="k">for</span> <span class="n">chip</span><span class="p">,</span> <span class="n">shapes</span> <span class="ow">in</span> <span class="n">renderer</span><span class="o">.</span><span class="n">chip_subtract_dict</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+            <span class="n">renderer</span><span class="o">.</span><span class="n">chip_subtract_dict</span><span class="p">[</span><span class="n">chip</span><span class="p">]</span> <span class="o">=</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">shapes</span><span class="p">)</span>
+        <span class="n">renderer</span><span class="o">.</span><span class="n">subtract_from_ground</span><span class="p">()</span>
+
+    <span class="n">renderer</span><span class="o">.</span><span class="n">subtract_from_ground</span> <span class="o">=</span> <span class="n">subtract_from_ground</span></div>
+
+
+
+<div class="viewcode-block" id="draw_air_bridges">
+<a class="viewcode-back" href="../../../api-reference/qdesignoptimizer.utils.utils.html#qdesignoptimizer.utils.utils.draw_air_bridges">[docs]</a>
+<span class="k">def</span> <span class="nf">draw_air_bridges</span><span class="p">(</span><span class="n">modeler</span><span class="p">,</span> <span class="n">design</span><span class="p">,</span> <span class="n">component_names</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;Draw the custom air bridges of the components in the active HFSS design.</span>
+
+<span class="sd">    Air bridges are defined by components with a method ``get_air_bridge_coordinates``, which</span>
+<span class="sd">    returns a (start, end) pair of points in mm for each bridge. They are perfect conductors, like</span>
+<span class="sd">    the metal and the wire bonds of Qiskit Metal, since the aluminum of HFSS is not superconducting</span>
+<span class="sd">    and would add a loss to the modes.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        modeler: The modeler of the HFSS renderer (``renderer.modeler``).</span>
+<span class="sd">        design: The Qiskit Metal design object.</span>
+<span class="sd">        component_names: Names of the rendered components.</span>
+<span class="sd">    &quot;&quot;&quot;</span>
+    <span class="k">for</span> <span class="n">component_name</span> <span class="ow">in</span> <span class="n">component_names</span><span class="p">:</span>
+        <span class="n">component</span> <span class="o">=</span> <span class="n">design</span><span class="o">.</span><span class="n">components</span><span class="p">[</span><span class="n">component_name</span><span class="p">]</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="nb">hasattr</span><span class="p">(</span><span class="n">component</span><span class="p">,</span> <span class="s2">&quot;get_air_bridge_coordinates&quot;</span><span class="p">):</span>
+            <span class="k">continue</span>
+        <span class="k">for</span> <span class="n">start</span><span class="p">,</span> <span class="n">end</span> <span class="ow">in</span> <span class="n">component</span><span class="o">.</span><span class="n">get_air_bridge_coordinates</span><span class="p">():</span>
+            <span class="c1"># Ansys reads numbers without a unit as metres</span>
+            <span class="n">start_m</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">start</span><span class="p">[:</span><span class="mi">2</span><span class="p">],</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span> <span class="o">*</span> <span class="mf">1e-3</span>
+            <span class="n">end_m</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">end</span><span class="p">[:</span><span class="mi">2</span><span class="p">],</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span> <span class="o">*</span> <span class="mf">1e-3</span>
+            <span class="n">length</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">norm</span><span class="p">(</span><span class="n">end_m</span> <span class="o">-</span> <span class="n">start_m</span><span class="p">))</span>
+            <span class="n">modeler</span><span class="o">.</span><span class="n">draw_wirebond</span><span class="p">(</span>
+                <span class="n">pos</span><span class="o">=</span><span class="p">(</span><span class="n">start_m</span> <span class="o">+</span> <span class="n">end_m</span><span class="p">)</span> <span class="o">/</span> <span class="mi">2</span><span class="p">,</span>
+                <span class="n">ori</span><span class="o">=</span><span class="p">(</span><span class="n">end_m</span> <span class="o">-</span> <span class="n">start_m</span><span class="p">)</span> <span class="o">/</span> <span class="n">length</span><span class="p">,</span>
+                <span class="n">width</span><span class="o">=</span><span class="n">length</span><span class="p">,</span>
+                <span class="n">height</span><span class="o">=</span><span class="s2">&quot;0.005mm&quot;</span><span class="p">,</span>
+                <span class="n">wire_diameter</span><span class="o">=</span><span class="s2">&quot;0.005mm&quot;</span><span class="p">,</span>
+                <span class="n">name</span><span class="o">=</span><span class="s2">&quot;air_bridge&quot;</span><span class="p">,</span>
+                <span class="n">material</span><span class="o">=</span><span class="s2">&quot;pec&quot;</span><span class="p">,</span>
+                <span class="n">solve_inside</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
+            <span class="p">)</span></div>
 
 
 
