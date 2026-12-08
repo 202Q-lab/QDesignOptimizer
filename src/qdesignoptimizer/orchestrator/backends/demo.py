@@ -26,6 +26,7 @@ from ..engine.backend import (
     TaskSpec,
     Words,
 )
+from ..engine.sequence import load_sequence_dir
 from .fake import FakeBackend
 
 #: Seconds a demo "solve" takes.
@@ -69,7 +70,7 @@ class DemoBackend(FakeBackend):
         super().__init__(root)
 
     def catalog(self) -> Catalog:
-        return Catalog(
+        catalog = Catalog(
             tasks=[
                 TaskSpec(
                     f"{r}.{kind}",
@@ -107,6 +108,11 @@ class DemoBackend(FakeBackend):
             ],
             subjects=[SubjectSpec(r, f"Resonator {r}") for r in self.resonators],
         )
+        # And the project's study sequence files, as the QDO backend has them.
+        files, self.catalog_problems = load_sequence_dir(self.sequence_dir, self.words)
+        known = {c.key for c in catalog.sequences}
+        catalog.sequences.extend(f for f in files if f.key not in known)
+        return catalog
 
     def settings_keys(self) -> set[str]:
         return set()

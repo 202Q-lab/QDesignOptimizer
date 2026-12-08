@@ -648,11 +648,11 @@ class QDOBackend(SwitchableStore):
 
     def checks_off(self, settings: dict) -> dict[str, str]:
         """``{check: why}`` of those no study with these settings could
-        pass, whatever it solves."""
-        asked = getattr(self.project, "modes_checked", None)
-        if asked is not None and asked(dict(settings)):
-            return {}
-        return {"mode_identity": "this project's solve does not check the modes"}
+        pass, whatever it solves. None: ``mode_identity`` is also read off
+        the study's own results (``qdo_record.mode_identity``), so an
+        eigenmode study can pass it without the project's
+        ``modes_checked`` hook."""
+        return {}
 
     def code_files(self) -> list[str]:
         """The project's code, whose change reloads it and holds a half
@@ -1464,6 +1464,37 @@ class QDOBackend(SwitchableStore):
             )
         ]
 
+    def _shorted_problems(self, study) -> list[str]:
+        """Conductors a capacitance study names that its model grounds
+        (``qdo_conductors.shorted``): a pin on one that is not in the
+        study's ``open_pins`` runs the trace into the ground plane, and
+        the conductor is then not in the capacitance matrix -- the study
+        solves and reads the wrong entry, or none."""
+        try:
+            design = self.built_design()
+        except Exception:  # noqa: BLE001 -- the name check reports it
+            return []
+        if design is None:
+            return []
+        out = []
+        for n, cap in enumerate(
+            getattr(study, "capacitance_matrix_studies", None) or [], 1
+        ):
+            for name, comp, pin in qdo_conductors.shorted(
+                design,
+                getattr(cap, "qiskit_component_names", None) or [],
+                getattr(cap, "open_pins", None),
+                [name for _, name in qdo_conductors.named(cap)],
+            ):
+                out.append(
+                    f"{MINISTUDY}: capacitance study {n}: conductor {name!r} "
+                    f"is grounded -- {comp}/{pin} sits on it and is not in "
+                    f"this study's open_pins, so its trace runs into the "
+                    f"ground plane and the conductor is not in the "
+                    f"capacitance matrix. Add [{comp}, {pin}] to its open_pins"
+                )
+        return out
+
     def deep_problems(self, folder: Path) -> list[str]:
         """What ``check_folder`` adds with ``deep``, for a study without
         values of its own."""
@@ -1503,6 +1534,7 @@ class QDOBackend(SwitchableStore):
                 problems.extend(self._name_problems(study))
                 if self._design_built():
                     problems.extend(self._cut_problems(study))
+                    problems.extend(self._shorted_problems(study))
                     conductors = self.conductors
                 problems.extend(
                     f"{MINISTUDY}: {x}" for x in value_problems(study, conductors)
@@ -2261,6 +2293,7 @@ class QDOBackend(SwitchableStore):
                 )
             kept += self._keep_convergence(folder, analysis, targets, params)
             kept += self._keep_layout(folder, getattr(analysis, "design", None))
+            kept += self._keep_scattering(folder, analysis)
             kept += [str(p) for p in sorted((folder / qdo_record.ANSYS).glob("*.png"))]
         results = getattr(analysis, "optimization_results", []) or []
         _write_iterations(folder, results, entries)
@@ -2274,6 +2307,14 @@ class QDOBackend(SwitchableStore):
         # simulation-only Q3D study would say it measured nothing.
         for name, value in _named_capacitances(entries, results).items():
             outputs.setdefault(name, value)
+        # Whether the solved modes are the ones they are named, for the
+        # ``mode_identity`` check; only of a study that solved eigenmodes.
+        mixed = ""
+        identity = _mode_identity(analysis, study)
+        if identity is not None:
+            outputs["modes_checked"], outputs["modes_swapped"] = identity
+            if identity[1]:
+                mixed = "; modes probably mixed up: " + "; ".join(identity[1])
         if not targets:
             # Simulation only: what it measured, nothing tuned, judged or
             # written back.
@@ -2290,7 +2331,8 @@ class QDOBackend(SwitchableStore):
                 files=kept,
                 message=_measured_line(
                     {k: v for k, v in measured.items() if k in outputs}
-                ),
+                )
+                + mixed,
             )
         # A target's own tolerance decides; the project's hook, when it
         # has one, speaks for the targets that set none.
@@ -2320,7 +2362,7 @@ class QDOBackend(SwitchableStore):
             outputs=outputs,
             updates=updates,
             files=files + kept,
-            message=_deviation_line(off, absolute),
+            message=_deviation_line(off, absolute) + mixed,
             # On target with the value the store has: it is right as it is.
             held={
                 k: store[k]
@@ -2349,6 +2391,15 @@ class QDOBackend(SwitchableStore):
             return qdo_record.save_layout(folder, design)
         except Exception:  # noqa: BLE001 -- a layout is not the study
             log.warning("no final layout for %s", folder.name, exc_info=True)
+            return []
+
+    def _keep_scattering(self, folder: Path, analysis) -> list[str]:
+        """``scattering/``: each scattering study's S curve with the
+        resonator fitted to it; never fails the study."""
+        try:
+            return qdo_record.save_scattering(folder, analysis)
+        except Exception:  # noqa: BLE001 -- a plot is not the study
+            log.warning("no scattering plots for %s", folder.name, exc_info=True)
             return []
 
     def _keep_convergence(self, folder, analysis, targets, params):
@@ -2416,23 +2467,36 @@ class QDOBackend(SwitchableStore):
                 )
             return CheckResult(False, "; ".join(parts) or "no target could be judged")
         if name == "mode_identity":
-            # Checked inside solve on every iteration; a mismatch raises
-            # there and the study has already failed -- unless the
-            # project was told not to check, which must not pass quietly.
+            # What the study itself shows (``qdo_record.mode_identity``):
+            # a junction that participates more in another mode than its
+            # own fails it, whatever the project says.
+            swapped = result.outputs.get("modes_swapped") or []
+            if swapped:
+                return CheckResult(False, "modes mixed up: " + "; ".join(swapped))
+            # A project whose solve checks the modes on every iteration
+            # (a mismatch raises there and the study has already failed)
+            # vouches for them -- unless it was told not to check.
             asked = getattr(self.project, "modes_checked", None)
-            if asked is None:
-                # Nothing says solve checks the modes: passing would
-                # vouch for a check nobody made.
+            if asked is not None and asked(dict(job.settings)):
+                return CheckResult(True, "checked every iteration")
+            if result.outputs.get("modes_checked"):
                 return CheckResult(
-                    False,
-                    "modes not checked: the project has no modes_checked "
-                    "hook saying its solve checks them",
+                    True,
+                    "each junction participates most in its own mode, or "
+                    "the modes were told apart by their fields",
                 )
-            if not asked(dict(job.settings)):
+            if asked is not None:
                 return CheckResult(
                     False, "mode identity was switched off " "for this study"
                 )
-            return CheckResult(True, "checked every iteration")
+            # Nothing to check them with: passing would vouch for a
+            # check nobody made.
+            return CheckResult(
+                False,
+                "modes not checked: the study has no junction of a solved "
+                "mode to tell them by, QDO did not identify them by their "
+                "fields, and the project has no modes_checked hook",
+            )
         return CheckResult(False, f"no check named {name!r}")
 
     # -- reports (engine.report) -------------------------------------------
@@ -3179,6 +3243,16 @@ def _deviation_line(
             text = f"{name} {dev * 100:+.1f}%"
         parts.append(text + ("" if ok else " (off)"))
     return ", ".join(parts)
+
+
+def _mode_identity(analysis, study) -> tuple[bool, list[str]] | None:
+    """``qdo_record.mode_identity``; never fails the study (None then:
+    the ``mode_identity`` check has nothing to pass on)."""
+    try:
+        return qdo_record.mode_identity(analysis, study)
+    except Exception:  # noqa: BLE001 -- a check is not the study
+        log.warning("the modes could not be checked", exc_info=True)
+        return None
 
 
 def _measured_line(measured: dict) -> str:

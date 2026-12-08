@@ -233,8 +233,8 @@ class CoupledTransmonProject:
 
     def modes_checked(self, settings) -> bool:
         """``solve`` does not check that each iteration's modes are the
-        intended ones, so a ``mode_identity`` check on a study fails
-        rather than passing unchecked."""
+        intended ones, so a ``mode_identity`` check is decided by the
+        study's own results alone: where its junctions participate."""
         return False
 
     def reload(self) -> None:

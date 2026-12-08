@@ -12,12 +12,18 @@ All notable changes to this project will be documented in this file.
   sequences, loops (studies repeated until an output is on target), parameter sweeps, analyses
   of a study's results, campaigns with their own design variables, and reports (Markdown, PDF).
   Each study keeps the design code and package versions it ran with, and a value found
-  before the design code changed is marked so.
+  before the design code changed is marked so. A study with a scattering parameters study
+  keeps its S curve with the resonator fit over it, and its report shows the last one.
+  The study check refuses a capacitance study that grounds a conductor it names (a pin on it
+  missing from `open_pins`), and the `mode_identity` check fails a study in which a junction
+  participates more in another mode than its own.
   A Dash GUI (`qdo-orchestrator-gui`, or `python -m qdesignoptimizer.orchestrator.app`) and a CLI
   (`qdo-orchestrator`, or `python -m qdesignoptimizer.orchestrator`) drive it;
   `python -m qdesignoptimizer.orchestrator guide` prints how an agent works the queue.
-- Tutorial `tutorials/example_simulation_orchestrator/`: demo projects that run without Ansys,
-  and the coupled-transmon and tunable-coupler chips set up for the orchestrator.
+- Tutorial `tutorials/example_simulation_orchestrator/`: demo projects that run without Ansys
+  (one a sweep through an anticrossing with the coupling g fitted),
+  and the coupled-transmon and tunable-coupler chips set up for the orchestrator (with
+  `Q1.qubit_resonator_scattering`, the kappa of `main_kappa_scattering_analysis.ipynb`).
 - `qdesignoptimizer.estimation.initial_design`: first guesses of resonator lengths and junction
   inductances from the target frequencies; `estimation.junction`: a transmon's or SQUID's
   frequency from its junction's Ej, Lj or normal resistance.

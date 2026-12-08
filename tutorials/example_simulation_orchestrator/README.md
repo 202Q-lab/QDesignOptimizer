@@ -53,7 +53,7 @@ This folder holds four things:
 
 | Folder | Ansys? | What it is |
 | --- | --- | --- |
-| `demo/` | no | Three tiny projects that "solve" in 5 s. Start here to see the queue, the runner and the GUI work. `demo/chip_qdo` is the full QDO path with a dummy in place of Ansys. |
+| `demo/` | no | Four tiny projects that "solve" in 5 s. Start here to see the queue, the runner and the GUI work. `demo/chip_qdo` is the full QDO path with a dummy in place of Ansys; `demo/chip_g` is a sweep through an anticrossing with the coupling g fitted. |
 | `coupled_transmon_chip/` | yes | The chip of `examples_coupled_transmon_chip/`, set up for the orchestrator: the same design, its studies as templates. |
 | `tunable_coupler_chip/` | yes | The chip of `examples_coupled_transmons_tunable_coupler_chip/`: two qubits, their resonators and a tunable coupler, all five modes in one eigenmode solve (`main_eigenmode_two_qubit_resonator.ipynb`). |
 | `tunable_coupler_partitioned/` | yes | The same chip, split as `main_eigenmode_two_qubit_resonator_partitioned.ipynb` splits it: qubit 1 with its resonator, qubit 2 with its resonator, and the coupler with both qubits, three smaller solves in rounds. Each partition tunes only its own targets. |
@@ -96,7 +96,8 @@ coupled_transmon_chip/
 ├── ministudies/                  WHAT can be queued: one MiniStudy per file
 │   ├── resonator_kappa.yaml        -> Q1.resonator_kappa, Q2.resonator_kappa
 │   ├── qubit_charge_line.yaml      -> Q1.qubit_charge_line, Q2.qubit_charge_line
-│   └── Q1_qubit_resonator.yaml     -> Q1.qubit_resonator
+│   ├── Q1_qubit_resonator.yaml     -> Q1.qubit_resonator
+│   └── Q1_qubit_resonator_scattering.yaml -> the same, then kappa from S21
 ├── opt_targets/                  the project's OptTargets, each with a name
 │   ├── qubit_resonator.yaml
 │   └── charge_line.yaml
@@ -297,6 +298,10 @@ refused before anything runs. That is why
 `Q1_resonator_kappa_eigenmode` (`simulation: eigenmode`) in
 `Q1.qubit_resonator`, from the feedline ports. A MiniStudy that does
 both takes the linewidth from its capacitance study, as QDO does.
+`Q1.qubit_resonator_scattering` adds a driven-modal sweep of S21 after
+the eigenmode solve and takes the linewidth from a resonator fit to it;
+the study keeps the curve with the fit over it in `scattering/`, and the
+full report shows it beside the eigenmode's linewidth.
 
 A template can have **opt targets of its own** (local), for its studies
 alone: an `opt_targets:` list of the same entries in its file in
@@ -451,8 +456,12 @@ Open a queued study in the GUI:
     picker warns about an open cut, and the study check refuses one. If
     you mean it, list it in the file under
     `extra: {deliberate_open_cuts: [[component, pin]]}`. A capacitance
-    study opens cuts on purpose, so it is not checked: a grounded
-    conductor would merge with ground.
+    study opens cuts on purpose: a grounded conductor would merge with
+    ground. It is checked the other way round: a pin that sits on a
+    conductor the study names (`resonator_name`, `waveguide_name`, ...)
+    and is neither open nor joined to another of its components shorts
+    that conductor to ground, so it is not in the capacitance matrix.
+    The study check refuses it and names the pin to add to `open_pins`.
   - **Draw this study** shows the choice before it is saved, in two
     pictures. The first is the study's components over the rest of the
     chip in grey, with every pin marked. The second is the whole chip,
@@ -468,8 +477,15 @@ Before the first Ansys run:
 - One Ansys at a time: the runner takes a lock in your user folder, so
   two runners of yours never solve at once; a notebook driving Ansys, or
   another user's runner, is not stopped by it.
-- A `mode_identity` check on a study of this project fails on purpose:
-  its `solve` does not check the modes (`modes_checked` says so).
+- A `mode_identity` check (`checks: [mode_identity]`) asks that each
+  solved mode is the one it is named. It is read off the study's own
+  results: it fails when a junction participates more in another mode
+  than its own in any iteration (qubit and resonator mixed up, so their
+  frequencies, linewidths and nonlinearities are too), and passes when
+  every junction participates most in its own mode, or QDO told the
+  modes apart by their fields. A capacitance study, which solves no
+  modes, fails it: there is nothing to check. A project whose `solve`
+  checks the modes itself can say so with a `modes_checked` hook.
 - Ansys refuses a project path longer than 259 characters; queueing
   warns when a study's folder gets close. Keep the repository near the
   root of a drive.
@@ -478,8 +494,10 @@ Before the first Ansys run:
 
 **Report ...** under Completed (or `report` on the command line) makes
 a report of chosen completed studies; by default the latest of each
-study (a requeued copy counts as the same study), and you can tick any
-others to compare. It lists the latest 100; **Show all** lists the rest.
+study (a requeued copy counts as the same study; a study that failed or
+was cut off is left out once the same template's study has ended done
+since), and you can tick any others to compare (`--all`, or its id, on
+the command line). It lists the latest 100; **Show all** lists the rest.
 
 Both reports start with the design: what it is for (the first heading
 and paragraph of the project's `README.md`), its picture, its design
@@ -681,7 +699,9 @@ Beyond one study tuning its targets, a study can
   for. **Reanalyse** on the completed study runs its analysis again on the
   saved results, without solving in Ansys. Its status stays what it was:
   what waits for a failed study still waits, until it is queued again
-  (a sweep then reuses the points it has solved);
+  (a sweep then reuses the points it has solved). To try one without
+  Ansys: `demo/chip_g`, study sequence `g_sweep` (a toy anticrossing,
+  eight points, under a minute);
 - **read another study's results** in its parameter targets and sweep
   lists, `r['<study>']['<output>']`, with units tracked: a goal set
   relative to what was measured, e.g. a capacitance
@@ -751,6 +771,15 @@ and agents alike: `python -m qdesignoptimizer.orchestrator guide`.
 
 ## Known limits
 
+- **Stop now does not stop Ansys.** It ends the study's worker; a solve
+  Ansys has begun goes on in its own process (`hf3d.exe` for HFSS), and
+  AEDT 2022 R2 has no scripted way to abort it. Press *Stop* in AEDT's
+  progress bar, or end the solver process (not AEDT itself) in the Task
+  Manager, before starting the runner again: the next study would
+  otherwise wait for the old solve. A solve cut off this way leaves its
+  files in Ansys' temporary folder (tens of GB for a large mesh); delete
+  the `*.pjt` folder there once Ansys has let go of it. `timeout_hours`
+  cuts a study off the same way.
 - `write` replaces one file at a time. Put the study on hold first
   (`park`) for a change spread over two files, or the runner may take it in
   between. (A study open in Edit in the GUI is not started.)

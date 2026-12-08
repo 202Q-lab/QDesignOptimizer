@@ -24,12 +24,23 @@ ARGUMENTS = (
 )
 #: Metal closer than this touches (mm; a nanometre).
 _TOUCHING = 1e-6
+#: A pin this close to a piece of metal sits on it (mm; a tenth of a micron).
+_ON_PIN = 1e-4
 
 
 def conductors(design: Any, components) -> list[list[str]] | None:
     """The conductors of a model of these components: for each the names of
     its pieces, by the alphabet. None when the design does not say (it has
     no such component, or no drawn geometry)."""
+    groups = _groups(design, components)
+    if groups is None:
+        return None
+    return sorted(sorted(name for name, *_ in g) for g in groups) or None
+
+
+def _groups(design: Any, components) -> list[list[tuple]] | None:
+    """The pieces of metal of these components, those that touch in one
+    group; None when the design does not say."""
     try:
         ids = {design.components[str(n)].id: str(n) for n in components}
         pieces = list(_pieces(design, ids))
@@ -40,11 +51,61 @@ def conductors(design: Any, components) -> list[list[str]] | None:
         touching = [g for g in groups if any(_touch(piece, other) for other in g)]
         groups = [g for g in groups if g not in touching]
         groups.append([piece, *(p for g in touching for p in g)])
-    return sorted(sorted(name for name, *_ in g) for g in groups) or None
+    return groups
+
+
+def shorted(
+    design: Any, components, opened: Any, names: list[str]
+) -> list[tuple[str, str, str]]:
+    """The named conductors a capacitance model runs into ground:
+    ``(conductor, component, pin)`` for each pin that sits on one of them
+    and that the study neither opens (``opened``, its ``open_pins``) nor
+    joins to another of its components.
+
+    qiskit-metal's renderer ends the trace of such a pin in the ground
+    plane, so the conductor is one with ground and has no row of its own
+    in the capacitance matrix. Nothing is said where the design does not
+    tell (no drawn geometry, a pin without a place).
+    """
+    from . import qdo_pins
+
+    groups = _groups(design, components)
+    if not groups:
+        return []
+    try:
+        from shapely.geometry import Point
+    except ImportError:  # the design is drawn with shapely: not expected
+        return []
+    included = {str(c) for c in components or []}
+    opened_pins = qdo_pins.pairs(opened)
+    joined = qdo_pins.partners(design)
+    out: list[tuple[str, str, str]] = []
+    for name in dict.fromkeys(names):
+        if name.startswith("ground_"):
+            continue
+        group = next((g for g in groups if any(p[0] == name for p in g)), None)
+        if group is None:
+            continue  # no such conductor: ``problems`` says so
+        for component in sorted(included):
+            pins = getattr(design.components[component], "pins", None) or {}
+            for pin, info in pins.items():
+                key = (component, str(pin))
+                if key in opened_pins or included.intersection(joined.get(key, [])):
+                    continue  # an endcap, or a connection inside the model
+                middle = info.get("middle") if isinstance(info, dict) else None
+                if middle is None:
+                    continue
+                at = Point(float(middle[0]), float(middle[1]))
+                if any(
+                    piece[3] == component and piece[2].distance(at) < _ON_PIN
+                    for piece in group
+                ):
+                    out.append((name, component, str(pin)))
+    return out
 
 
 def _pieces(design: Any, ids: dict):
-    """``(name, chip, shape)`` of each piece of metal."""
+    """``(name, chip, shape, component)`` of each piece of metal."""
     for kind in design.qgeometry.get_element_types():
         if kind == "junction":
             continue
@@ -58,7 +119,8 @@ def _pieces(design: Any, ids: dict):
             # As qiskit-metal's Ansys renderer cleans it.
             name = re.sub(r"[^0-9a-zA-Z_]", "", str(row["name"]))
             name = re.sub(r"^[^a-zA-Z_]+", "", name)
-            yield f"{name}_{ids[row['component']]}", row["chip"], shape
+            component = ids[row["component"]]
+            yield f"{name}_{component}", row["chip"], shape, component
 
 
 def _touch(one: tuple, other: tuple) -> bool:

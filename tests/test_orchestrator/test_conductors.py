@@ -35,6 +35,10 @@ args:
       waveguide_name: "prime_cpw_tee_{n}"
       impedance_ohm: 50
       qiskit_component_names: ["res_{n}", "tee_{n}"]
+      open_pins:
+      - ["res_{n}", end]
+      - ["tee_{n}", prime_start]
+      - ["tee_{n}", prime_end]
       resonator_type: lambda_4
 """
 
@@ -165,6 +169,47 @@ def test_a_study_picks_and_checks_them_too(bridge):
     spec = bridge.file_spec(f"@hold/{job_id}", MINISTUDY)
     values = [o["value"] for c in spec["choices"].values() for o in c["options"]]
     assert "prime_cpw_tee_1" in values and "trace_res_1" not in values
+
+
+def test_a_pin_left_shorted_grounds_its_conductor(chip):
+    """A pin on a named conductor that is neither open nor joined inside
+    the model runs it into the ground plane."""
+    both = ["second_cpw_tee_1", "prime_cpw_tee_1"]
+    every = [["res_1", "end"], ["tee_1", "prime_start"], ["tee_1", "prime_end"]]
+
+    def shorted(opened, names=both, components=("res_1", "tee_1")):
+        return qdo_conductors.shorted(chip, list(components), opened, names)
+
+    assert shorted(every) == []
+    # The resonator's far end is on the resonator's conductor, the feedline's
+    # ends on the feedline's; the tee's second_end joins the resonator.
+    assert shorted([]) == [
+        ("second_cpw_tee_1", "res_1", "end"),
+        ("prime_cpw_tee_1", "tee_1", "prime_start"),
+        ("prime_cpw_tee_1", "tee_1", "prime_end"),
+    ]
+    assert shorted(every[:1], names=["trace_res_1"]) == []
+    # Without the resonator the tee's own end is a cut, and shorted too.
+    assert shorted([], names=["second_cpw_tee_1"], components=["tee_1"]) == [
+        ("second_cpw_tee_1", "tee_1", "second_end")
+    ]
+    # The ground plane, and a conductor the model does not have.
+    assert shorted([], names=["ground_main_plane", "nothing"]) == []
+    assert qdo_conductors.shorted(SimpleNamespace(components={}), ["a"], [], both) == []
+
+
+def test_a_study_with_a_grounded_conductor_is_refused(bridge):
+    bridge.make_study("R1.linewidth", {"": "R1"})
+    project = bridge.project
+    (job_id,) = project.hold.ids()
+    folder = project.hold.folder(job_id)
+    path = folder / MINISTUDY
+    text = path.read_text("utf-8")
+    assert "prime_end" in text
+    path.write_text(text.replace("prime_end", "prime_start"), "utf-8")
+    (problem,) = project.problems(job_id, deep=True, folder=folder)
+    assert "capacitance study 1: conductor 'prime_cpw_tee_1' is grounded" in problem
+    assert "Add [tee_1, prime_end] to its open_pins" in problem
 
 
 def test_a_capacitance_target_of_no_conductor_is_told(bridge):

@@ -1,0 +1,31 @@
+# A sweep with an analysis: the filter's length stepped through the
+# anticrossing with the readout resonator, and the coupling g fitted to
+# the two branches. No Ansys: the demo backend answers with a toy
+# anticrossing (simulations/orchestrator.py), 5 s a point.
+#
+# Queue it with
+#   python -m qdesignoptimizer.orchestrator <this project> sequence g_sweep --why "try a sweep"
+# or Add -> g_sweep in the GUI, then Start. The completed study has one
+# point_NN/ folder per length, the fit's outputs (RO1_RF1_g, Lc, slope,
+# f0, each with its error) and anticrossing.png; `report` shows them.
+version: 1
+name: Sweep the filter through the readout, fit g
+why_ordered: one study; a sweep writes nothing back
+studies:
+- study: RF1.frequency
+  settings:
+    # Solved once at each value; nothing is written back to the store.
+    sweep:
+      RF1_value: [8167um, 8187um, 8207um, 8217um, 8227um, 8237um, 8257um, 8277um]
+  checks: []
+  save: false
+  # Turns the points into named outputs. g is judged against the
+  # parameter target of the same name (RO1_RF1_g, 11.795 MHz within 5%):
+  # the toy gives 12.16 MHz, +3.1%.
+  analysis:
+    function: qdesignoptimizer.orchestrator.analyses:anticrossing
+    args:
+      var: RF1_value   # the swept variable
+      near: 7.0e9      # the two modes nearest this frequency (Hz)
+      output: RO1_RF1_g
+  notes: Eight lengths across the crossing at about 8223 um.

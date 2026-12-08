@@ -96,6 +96,12 @@ def _partners(design) -> dict[tuple[str, str], list[str]]:
     return partners
 
 
+def partners(design) -> dict[tuple[str, str], list[str]]:
+    """Per joined pin ``(component, pin)``: the other components on its
+    net in the design's netlist."""
+    return _partners(design)
+
+
 DELIBERATE = "deliberate_open_cuts"
 
 

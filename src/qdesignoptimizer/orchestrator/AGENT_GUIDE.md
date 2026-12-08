@@ -145,6 +145,21 @@ is the example to copy; `demo/chip_qdo` a small one.
 | What changed in the code since a study ran | `code <folder or id>` |
 | A report of completed studies (brief, full, Notion table) | `report [<id> ...] [--all] [--show brief\|full\|table\|tsv]` |
 
+**The checks a study can carry** (`checks:` in `job.yaml`, a sequence
+entry or its defaults): `on_target` (every switched-on target within its
+tolerance) and `mode_identity` (each solved mode is the one it is named:
+no junction participates more in another mode than its own, in any
+iteration). A failed check fails the study and nothing is written back.
+Put `mode_identity` on an eigenmode study whose modes lie close or may
+cross; not on a capacitance study, which solves no modes and fails it.
+Also without the check, a study whose modes look mixed up says so in its
+message and has them in `modes_swapped` in `result.json`.
+
+`check` also refuses a capacitance study that grounds a conductor it
+names: a pin on that conductor that is not in the study's `open_pins`
+(and not joined to another of its components) runs it into the ground
+plane. Add the pin it names to `open_pins`.
+
 `write` says afterwards whether the study can still run (exit 2 and the
 problems if not). Fix them before moving on. `add` queues without
 checking: run `check` after it, as a study that cannot run stops the
@@ -466,7 +481,8 @@ The store is `design_variables.json`; `design_variables.meta.json` says
 which study wrote each value and when. A campaign's study writes its
 campaign's store instead (`campaigns/<name>/`).
 
-`report` summarizes chosen completed studies (default: the latest of each study)
+`report` summarizes chosen completed studies (default: the latest of each study,
+without a failed one whose template's study has ended done since)
 and writes them to `out/reports/`; its table has a row per qubit with
 columns for the fabricated junction. Do not change `fabrication.yaml`
 (`--fab`) unless the person gives you the values.

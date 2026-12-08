@@ -117,14 +117,24 @@ def completed_runs(workspace, limit: int | None = None) -> list[dict]:
 
 
 def default_selection(runs: list[dict]) -> list[str]:
-    """The keys of the latest run of every study (``runs`` newest first)."""
+    """The keys of the latest run of every study (``runs`` newest first).
+
+    A study that did not end done is left out once the same template's
+    study has ended done since, queued anew under another id: the attempt
+    that was cut off or failed is not what the design stands on. (``--all``
+    and naming it bring it back.)"""
     seen: set[tuple[str, str]] = set()
+    done: set[tuple[str, str]] = set()
     keys = []
     for run in runs:
         study = (run["project"], run["study"])
+        task = (run["project"], run.get("task") or "")
         if study not in seen:
             seen.add(study)
-            keys.append(run["key"])
+            if run["status"] == st.DONE or not task[1] or task not in done:
+                keys.append(run["key"])
+        if run["status"] == st.DONE:
+            done.add(task)
     return keys
 
 
@@ -1145,7 +1155,7 @@ def full(
             lines.append(
                 markdown_table(
                     ["Parameter", "Value"],
-                    [[k, _value(run, k, v)] for k, v in sorted(run["outputs"].items())],
+                    [[k, _value(run, k, v)] for k, v in _measured_outputs(run)],
                 )
             )
         if run.get("points"):
@@ -1566,15 +1576,53 @@ def _worst_line(run: dict) -> str:
     )
 
 
+#: Outputs that say how a study went, not what it measured: its status,
+#: checks and sweep points say the same, so a table of results skips them.
+_BOOKKEEPING = {
+    "iterations_in_final_analysis",
+    "modes_checked",
+    "modes_swapped",
+    "off_target",
+    "on_target",
+    "points",
+    "points_done",
+    "simulation_only",
+    "started_from",
+    "unjudged",
+}
+
+
+def _measured_outputs(run: dict) -> list[tuple[str, Any]]:
+    """What the study measured, by name: its outputs without the
+    bookkeeping (all of them, when it has nothing else)."""
+    found = sorted(run["outputs"].items())
+    return [(k, v) for k, v in found if k not in _BOOKKEEPING] or found
+
+
 def _outputs_line(run: dict) -> str:
-    if run["outputs"].get("simulation_only") and run["message"]:
-        return run["message"]  # "simulation only: what it measured"
+    """The brief's result of a study without targets of its own: each
+    output its analysis judged, against its target; else what it
+    measured, each value with its unit."""
+    judged = {
+        k: j for k, j in sorted((run.get("judged") or {}).items()) if _judged_text(j)
+    }
+    if judged:
+        values = run.get("values") or {}
+        return "; ".join(
+            f"{k} {_output_text(values.get(k))}, {_judged_text(j)}"
+            for k, j in judged.items()
+        )
     return (
-        "; ".join(
-            f"{k} {_value(run, k, v)}" for k, v in sorted(run["outputs"].items())
-        )[:400]
+        "; ".join(f"{k} {_value(run, k, v)}" for k, v in _measured_outputs(run))[:400]
         or run["message"]
     )
+
+
+def _output_text(item: Any) -> str:
+    """``12.164 ± 0.008 MHz``: an analysis output for a line of text."""
+    if not isinstance(item, dict):
+        return _num(item)
+    return _readable(item.get("value"), item.get("unit"), item.get("error"))
 
 
 def _points(folder: Path) -> list[dict]:

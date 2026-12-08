@@ -84,6 +84,29 @@ def test_the_page_drops_the_mermaid_source_and_cuts_a_tall_picture(tmp_path):
     assert folder.resolve().as_uri() in page
 
 
+def test_a_picture_with_too_long_a_path_is_copied_for_the_browser(
+    tmp_path, monkeypatch
+):
+    """Past Windows' 260 characters the browser prints the caption and no
+    picture (seen with a project deep in the disk)."""
+    folder, scratch = tmp_path / "report", tmp_path / "scratch"
+    scratch.mkdir(parents=True)
+    _picture(folder / "study_flow.png", 200, 150)
+    model = folder / "pictures" / "run" / "hfss.png"
+    _picture(model, 200, 150)
+    monkeypatch.setattr(pdf, "LONG_PATH", len(str(model.resolve())))
+
+    page = pdf.page(REPORT, folder, scratch)
+
+    (copy,) = scratch.glob("long_*.png")
+    assert copy.as_uri() in page and 'src="pictures/run/hfss.png"' not in page
+    assert copy.read_bytes() == model.read_bytes()
+    # The shorter path stays where it is; a picture that is not there too.
+    assert 'src="study_flow.png"' in page
+    model.unlink()
+    assert 'src="pictures/run/hfss.png"' in pdf.page(REPORT, folder, scratch)
+
+
 def test_a_browser_that_does_not_print_leaves_no_pdf(tmp_path, monkeypatch):
     monkeypatch.setenv(pdf.BROWSER_ENV, str(tmp_path / "no-such-browser"))
     report = tmp_path / "report.md"

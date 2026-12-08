@@ -26,6 +26,9 @@ TIMEOUT_SECONDS = 120
 LATE_SECONDS = 30
 #: How long that process may take to let go of its profile's files.
 CLOSE_SECONDS = 5
+#: A picture with a path this long is copied where the browser can open it:
+#: Windows' limit is 260 characters, and a ``file:`` address is longer.
+LONG_PATH = 240
 # The printable part of an A4 page (12 mm margins) is this much taller than wide.
 PAGE_ASPECT = 273 / 186
 
@@ -136,7 +139,9 @@ def page(markdown: str, folder: Path, scratch: Path) -> str:
     text = _MERMAID.sub("", markdown)
 
     def image(match: re.Match) -> str:
-        parts = _page_parts(folder / match[2], scratch)
+        parts = _page_parts(folder / match[2], scratch) or _within_reach(
+            folder / match[2], scratch
+        )
         return "\n\n".join(f"![{match[1]}]({p.as_uri()})" for p in parts) or match[0]
 
     body = _html(_IMAGE.sub(image, text))
@@ -200,6 +205,24 @@ def _remove(folder: Path) -> None:
     while folder.exists() and time.monotonic() < until:
         time.sleep(0.2)
         shutil.rmtree(folder, ignore_errors=True)
+
+
+def _within_reach(picture: Path, scratch: Path) -> list[Path]:
+    """A copy in ``scratch`` of a picture whose path is too long for the
+    browser ([] for one it can open where it is, or that does not read).
+
+    A report's pictures are ``pictures/<study>_<start>/<name>.png``: in a
+    project deep in the disk that passes Windows' 260 characters, which
+    Python reads and a Chromium browser does not -- the PDF then has the
+    picture's caption and no picture."""
+    try:
+        if len(str(picture.resolve())) < LONG_PATH:
+            return []
+        copy = scratch / f"long_{len(list(scratch.glob('long_*')))}{picture.suffix}"
+        shutil.copyfile(picture, copy)
+    except OSError:
+        return []
+    return [copy]
 
 
 def _page_parts(picture: Path, scratch: Path) -> list[Path]:

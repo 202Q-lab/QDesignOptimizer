@@ -151,10 +151,12 @@ def _files(project, job_id):
 def test_a_check_no_study_can_pass_is_said(tiny):
     made, project = tiny
     backend = project.backend
+    # mode_identity is read off the study's own results too, so no
+    # settings and no missing hook rule it out beforehand.
     assert backend.checks_off({}) == {}
-    assert set(backend.checks_off({"strict_modes": False})) == {"mode_identity"}
+    assert backend.checks_off({"strict_modes": False}) == {}
     made.modes_checked = None
-    assert "does not check the modes" in backend.checks_off({})["mode_identity"]
+    assert backend.checks_off({}) == {}
 
 
 def test_generate_writes_the_two_files(tiny):
@@ -332,6 +334,91 @@ def test_mode_identity_switched_off_fails_the_study(tiny):
     assert rec["status"] == "failed" and "switched off" in rec["message"]
     store = json.loads(qdo_project.design_variables_file.read_text())
     assert store[LENGTH] == "5000um"
+
+
+def _two_modes(*iterations, identified=None):
+    """A qubit and its resonator, and the junction's participation in
+    each mode per iteration: ``(in the qubit, in the resonator)``."""
+    study = SimpleNamespace(
+        modes=["qubit_1", "resonator_1"],
+        jj_setup={"jj_q1": {"Lj_variable": "design_var_lj_qubit_1"}},
+    )
+    results = [
+        {
+            "eig_results": object(),
+            "system_optimized_params": {
+                "qubit_1_in_jj_q1_participation_ratio": in_qubit,
+                "resonator_1_in_jj_q1_participation_ratio": in_resonator,
+            },
+        }
+        for in_qubit, in_resonator in iterations
+    ]
+    return (
+        SimpleNamespace(optimization_results=results, _identified_modes=identified),
+        study,
+    )
+
+
+def test_the_modes_are_checked_by_where_the_junction_participates():
+    from qdesignoptimizer.orchestrator.backends import qdo_record
+
+    assert qdo_record.mode_identity(*_two_modes((0.95, 0.02), (0.9, 0.05))) == (
+        True,
+        [],
+    )
+    checked, swapped = qdo_record.mode_identity(*_two_modes((0.95, 0.02), (0.1, 0.8)))
+    assert checked and swapped == [
+        "iteration 2: the junction of qubit_1 participates more in the mode "
+        "named resonator_1 (0.80) than in qubit_1 (0.10)"
+    ]
+    # No EPR analysis (a junction without its participations): only the
+    # identification by fields can vouch for the names.
+    assert qdo_record.mode_identity(*_two_modes((None, None))) == (False, [])
+    assert qdo_record.mode_identity(
+        *_two_modes((None, None), identified={"qubit_1": 0, "resonator_1": 1})
+    ) == (True, [])
+    # A study that solved no eigenmodes has no modes to check.
+    analysis, study = _two_modes((0.9, 0.1))
+    del analysis.optimization_results[0]["eig_results"]
+    assert qdo_record.mode_identity(analysis, study) is None
+
+
+@pytest.mark.parametrize(
+    "shares, hook, status, said",
+    [
+        ((0.9, 0.05), None, "done", ""),
+        ((0.1, 0.8), None, "failed", "modes mixed up: iteration 1"),
+        # The project's own word does not outweigh a swap the study shows.
+        ((0.1, 0.8), True, "failed", "modes mixed up: iteration 1"),
+        ((None, None), None, "failed", "modes not checked"),
+        ((None, None), True, "done", ""),
+    ],
+)
+def test_mode_identity_is_read_off_the_study(tiny, shares, hook, status, said):
+    qdo_project, project = tiny
+    qdo_project.modes_checked = (lambda settings: True) if hook else None
+    solve = qdo_project.solve
+
+    def with_modes(study, *args):
+        analysis = solve(study, *args)
+        study.modes = ["qubit_1", "resonator_1"]
+        study.jj_setup = {"jj_q1": {"Lj_variable": "design_var_lj_qubit_1"}}
+        (result,) = analysis.optimization_results
+        result["eig_results"] = object()
+        if shares[0] is not None:
+            result["system_optimized_params"].update(
+                qubit_1_in_jj_q1_participation_ratio=shares[0],
+                resonator_1_in_jj_q1_participation_ratio=shares[1],
+            )
+        return analysis
+
+    qdo_project.solve = with_modes
+    project.add("X.freq", checks=["mode_identity"], on_failure="continue")
+    Runner(project).run()
+    (done,) = project.queue.completed()
+    rec = json.loads((done / "result.json").read_text("utf-8"))
+    assert rec["status"] == status and said in rec["message"]
+    assert rec["outputs"]["modes_checked"] is (shares[0] is not None)
 
 
 def test_a_malformed_targets_file_is_a_problem_not_a_crash(tiny):

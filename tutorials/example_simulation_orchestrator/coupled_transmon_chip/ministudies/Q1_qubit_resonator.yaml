@@ -23,8 +23,13 @@ args:
       Cj_variable: design_var_cj_qubit_1
   design_name: Q1_qubit_resonator
   adjustment_rate: 1
-  build_fine_mesh: true
-  # The solver settings live here and only here: at least 15 passes for
-  # an eigenmode solve you mean to trust.
-  nbr_passes: 15
+  # The solver settings live here and only here. These are the light ones
+  # main_kappa_scattering_analysis.ipynb runs with: about half an hour a
+  # solve. With build_fine_mesh: true (the adapter then meshes the tee's
+  # lines finely) and 15 passes the mesh reaches 1.75 million tetrahedra
+  # by pass 13 -- 28 GB of memory, a 50 GB matrix file -- and does not
+  # finish on a 64 GB workstation. Raise the passes for a solve you mean
+  # to trust, and watch the mesh grow (about 30% a pass).
+  build_fine_mesh: false
+  nbr_passes: 10
   delta_f: 0.001

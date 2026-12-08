@@ -55,6 +55,33 @@ def test_the_latest_run_of_each_study_is_chosen(project):
     assert any("_r" in key for key in chosen)
 
 
+def test_a_failed_study_is_left_out_once_its_template_has_ended_done():
+    """A study cut off and queued anew under another id (seen in Ansys:
+    the report had the failed attempt beside the one that solved)."""
+
+    def run(key, study, status, task="A.calibrate", project="p"):
+        return {
+            "key": key,
+            "id": study,
+            "study": study,
+            "task": task,
+            "status": status,
+            "project": project,
+        }
+
+    newest_first = [
+        run("4", "s2-b", "failed", task="B.calibrate"),  # nothing after it
+        run("3", "s2-a", "done"),
+        run("2", "x-a", "failed"),  # the attempt s2-a replaced
+        run("1", "x-a", "failed", project="q"),  # another project's
+        run("0", "old-a", "done"),  # done itself: it stays
+    ]
+
+    assert rp.default_selection(newest_first) == ["4", "3", "1", "0"]
+    # A failed study run after the one that ended done is the news.
+    assert rp.default_selection(newest_first[2:3] + newest_first[1:2]) == ["2", "3"]
+
+
 def test_a_study_id_picks_its_latest_run(project):
     workspace = _ran(project, requeue=True)
     first = rp.completed_runs(workspace)[-1]

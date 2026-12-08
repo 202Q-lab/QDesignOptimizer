@@ -19,7 +19,7 @@ _DEMO = (
 
 def test_the_demo_folder_opens_every_project():
     found = [Path(f).parents[1].name for f in find_adapters(_DEMO)]
-    assert found == ["chip_a", "chip_b", "chip_qdo"]
+    assert found == ["chip_a", "chip_b", "chip_g", "chip_qdo"]
 
 
 def test_a_demo_sequence_runs_and_writes_back(tmp_path):
@@ -106,5 +106,44 @@ def test_the_qdo_demo_loop_tunes_r1s_linewidth(tmp_path):
             "design_var_coupl_length_resonator_R1_tee"
         ]
         assert coupling != "500.0 um"
+    finally:
+        workspace.close()
+
+
+def test_the_g_sweep_demo_fits_the_coupling_and_reports_it(tmp_path, monkeypatch):
+    """chip_g's study_sequences/g_sweep.yaml on the toy anticrossing:
+    eight points, g fitted within its target's 5%, and a report of it."""
+    import shutil
+
+    from qdesignoptimizer.orchestrator.engine import report as rp
+    from qdesignoptimizer.orchestrator.engine.workspace import open_workspace
+
+    monkeypatch.setenv("QDO_DEMO_SOLVE_SECONDS", "0")
+    root = tmp_path / "chip_g"
+    shutil.copytree(
+        _DEMO / "chip_g",
+        root,
+        ignore=shutil.ignore_patterns("out", "store.json", "*.meta.json"),
+    )
+    workspace = open_workspace([root], isolate=True)
+    try:
+        (project,) = workspace.projects.values()
+        spec = project.backend.catalog().sequence("g_sweep")
+        assert spec is not None, project.backend.catalog_problems
+        project.add_sequence(spec, why="demo")
+        final = Runner(workspace).run()
+        assert final.status == st.FINISHED, final.message
+        (done,) = project.queue.completed()
+        result = st.result_of(done)
+        assert result["status"] == st.DONE, result
+        assert len(list(done.glob("point_*"))) == 8
+        g = result["outputs"]["RO1_RF1_g"]
+        assert abs(g - 12.16e6) < 0.1e6  # the toy's, +3.1% of 11.795 MHz
+        assert (done / "anticrossing.png").exists()
+        # The sweep wrote nothing back.
+        assert project.backend.store_values()["RF1_value"] == "8000um"
+        runs = rp.collect(workspace, rp.default_selection(rp.completed_runs(workspace)))
+        text = rp.full(runs, flow=False)
+        assert "RO1_RF1_g" in text and "anticrossing" in text
     finally:
         workspace.close()

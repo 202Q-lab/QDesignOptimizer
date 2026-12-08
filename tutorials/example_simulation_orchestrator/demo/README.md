@@ -1,6 +1,6 @@
 # Orchestrator demo: no Ansys needed
 
-Three tiny projects whose "simulation" takes **5 seconds**, to try the
+Four tiny projects whose "simulation" takes **5 seconds**, to try the
 queue, the runner and the GUI without Ansys:
 
 | Project | Backend | Resonators | Studies |
@@ -8,6 +8,7 @@ queue, the runner and the GUI without Ansys:
 | `chip_qdo` | QDO, dummy solver | R1, R2 | `<R>.frequency`, `<R>.linewidth`; study sequences `tune_<R>` (in code) and `tune_all` (a file) |
 | `chip_a` | fake | R1, R2 | the same names |
 | `chip_b` | fake | R3 | the same names |
+| `chip_g` | fake, a toy anticrossing | RF1 | `RF1.frequency`; study sequence `g_sweep` (a file): a sweep with an analysis |
 
 **`chip_qdo` is the real QDO path** with a dummy in place of Ansys
 (`dummy_solver.py`). What it can queue comes from its templates:
@@ -59,7 +60,7 @@ One project (added to those connected before):
 python -m qdesignoptimizer.orchestrator.app tutorials/example_simulation_orchestrator/demo/chip_qdo
 ```
 
-All three, one shared queue (each project in its own worker process):
+All four, one shared queue (each project in its own worker process):
 
 ```bash
 python -m qdesignoptimizer.orchestrator.app tutorials/example_simulation_orchestrator/demo
@@ -97,6 +98,15 @@ study sequence plus one more study takes about 15 s.
   listed under it, and once it ends it is one entry in Completed. Click
   its name for its rounds, a plot and Edit; Report gives a Tune-ups
   section. Reset (below) to run it again from 500 um.
+- **A sweep with an analysis**: in `chip_g`, Add `g_sweep`, then Start.
+  One study solves at eight lengths of a filter resonator, stepped
+  through its anticrossing with the readout at 7 GHz (about 40 s), and
+  the `anticrossing` analysis fits the coupling: g 12.16 MHz, +3.1% of
+  its 11.795 MHz target (tolerance 5%), crossing at 8222.8 um. Click
+  the completed study for its points and the fit's plot; Report shows
+  both; **Reanalyse** fits again without solving. Nothing is written
+  back. This is the mocked version of the eigenmode sweep a real chip
+  takes hours for: `chip_g/simulations/orchestrator.py` has the toy.
 - **A chained sequence**: Add `tune_all`, then Start. Each linewidth
   study starts from the frequency its frequency study wrote back; click
   a completed study for its files and convergence plot, and see
@@ -259,6 +269,7 @@ python -m qdesignoptimizer.orchestrator tutorials/example_simulation_orchestrato
 ## Reset
 
 Delete each project's `out/`, `chip_a/store.json`, `chip_b/store.json`,
+`chip_g/store.json`,
 `chip_qdo/design_variables.json` and the `*.meta.json` next to them, and
 any sub-campaign you made under `chip_qdo/campaigns/tune_resonators/`
 (all git-ignored). With several

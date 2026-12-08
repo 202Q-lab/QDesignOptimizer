@@ -46,6 +46,7 @@ def test_the_tutorial_project_queues_its_sequence_and_checks_clean(tmp_path):
         assert project.backend.catalog_problems == []
         assert {t.key for t in catalog.tasks} == {
             "Q1.qubit_resonator",
+            "Q1.qubit_resonator_scattering",
             "Q1.qubit_charge_line",
             "Q2.qubit_charge_line",
             "Q1.resonator_kappa",

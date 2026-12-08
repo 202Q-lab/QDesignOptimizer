@@ -3046,8 +3046,8 @@ def report_view(data: dict) -> Any:
                 },
             ),
             html.Div(
-                "The latest of each study is chosen; tick others to "
-                "compare. Each report is also written to out/reports/.",
+                "The latest of each study is chosen (not a failed one "
+                "that was solved since); tick others to compare. Each report is also written to out/reports/.",
                 className="qs-small",
             ),
             html.Div(
