@@ -301,7 +301,9 @@ both takes the linewidth from its capacitance study, as QDO does.
 `Q1.qubit_resonator_scattering` adds a driven-modal sweep of S21 after
 the eigenmode solve and takes the linewidth from a resonator fit to it;
 the study keeps the curve with the fit over it in `scattering/`, and the
-full report shows it beside the eigenmode's linewidth.
+full report shows it beside the eigenmode's linewidth. The eigenmode's
+own numbers stay in the results as `resonator_1_eigenmode_kappa` and
+`resonator_1_eigenmode_freq`, next to the fit's `resonator_1_kappa`.
 
 A template can have **opt targets of its own** (local), for its studies
 alone: an `opt_targets:` list of the same entries in its file in

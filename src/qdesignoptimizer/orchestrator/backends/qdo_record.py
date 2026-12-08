@@ -607,6 +607,25 @@ def save_scattering(folder: Path, analysis) -> list[str]:
     return written
 
 
+def eigenmode_beside_scattering(analysis) -> dict[str, float]:
+    """``{<mode>_eigenmode_freq, <mode>_eigenmode_kappa}`` (Hz) of the last
+    iteration, for each mode a scattering study fitted: the scattering
+    kappa replaces the eigenmode's in the study's results, so the one it
+    replaced is kept under a name of its own, to compare. {} for a study
+    without a scattering study, or without eigenmode results."""
+    results = getattr(analysis, "optimization_results", None) or []
+    out: dict[str, float] = {}
+    if not results:
+        return out
+    last = results[-1]
+    for mode, _sij in last.get("scattering_parameters_Sij") or []:
+        found = _eigenmode_of(last.get("eig_results"), mode)
+        if found is not None:
+            out[f"{mode}_eigenmode_freq"] = found["freq_GHz"] * 1e9
+            out[f"{mode}_eigenmode_kappa"] = found["kappa_Hz"]
+    return out
+
+
 def fit_scattering(table) -> dict:
     """The resonator fit of a scattering study's S parameters (a table
     indexed by frequency in GHz), as QDO's ScatteringParametersStudy

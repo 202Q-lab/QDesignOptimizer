@@ -2307,6 +2307,14 @@ class QDOBackend(SwitchableStore):
         # simulation-only Q3D study would say it measured nothing.
         for name, value in _named_capacitances(entries, results).items():
             outputs.setdefault(name, value)
+        # The eigenmode's frequency and kappa of a mode whose kappa a
+        # scattering study replaced, to read beside the fit's.
+        try:
+            beside = qdo_record.eigenmode_beside_scattering(analysis)
+        except Exception:  # noqa: BLE001 -- the study has its results
+            beside = {}
+        for name, value in beside.items():
+            outputs.setdefault(name, value)
         # Whether the solved modes are the ones they are named, for the
         # ``mode_identity`` check; only of a study that solved eigenmodes.
         mixed = ""

@@ -1719,7 +1719,8 @@ def _measured_outputs(run: dict) -> list[tuple[str, Any]]:
 def _outputs_line(run: dict) -> str:
     """The brief's result of a study without targets of its own: each
     output its analysis judged, against its target; else what it
-    measured, each value with its unit."""
+    measured, each value with its unit -- of that, what the project has
+    a parameter target for, when it has for any, and how many more."""
     judged = {
         k: j for k, j in sorted((run.get("judged") or {}).items()) if _judged_text(j)
     }
@@ -1729,10 +1730,25 @@ def _outputs_line(run: dict) -> str:
             f"{k} {_output_text(values.get(k))}, {_judged_text(j)}"
             for k, j in judged.items()
         )
+    measured = _measured_outputs(run)
+    wanted = _target_names(run)
+    shown = [(k, v) for k, v in measured if k in wanted] or measured
+    more = len(measured) - len(shown)
     return (
-        "; ".join(f"{k} {_value(run, k, v)}" for k, v in _measured_outputs(run))[:400]
+        "; ".join(f"{k} {_value(run, k, v)}" for k, v in shown)[:400]
+        + (f" (and {more} more in the full report)" if more else "")
         or run["message"]
     )
+
+
+def _target_names(run: dict) -> set[str]:
+    """The names the project has parameter targets for: of what a study
+    measured, what the design asks for."""
+    hook = getattr(run.get("_backend"), "parameter_targets", None)
+    try:
+        return set(hook()) if hook is not None else set()
+    except Exception:  # noqa: BLE001 -- every output is shown instead
+        return set()
 
 
 def _output_text(item: Any) -> str:

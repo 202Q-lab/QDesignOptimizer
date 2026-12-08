@@ -130,3 +130,20 @@ def test_a_failing_plot_does_not_fail_the_study(tmp_path, monkeypatch):
     monkeypatch.setattr(qdo_record, "save_scattering", broken)
     backend = object.__new__(QDOBackend)
     assert backend._keep_scattering(tmp_path, SimpleNamespace()) == []
+
+
+def test_the_eigenmode_a_scattering_fit_replaced_is_kept_beside_it():
+    """The fit's kappa takes the eigenmode's place in the results: the
+    eigenmode's own frequency and kappa stay, under their own names."""
+    frequency = np.linspace(5.85, 6.15, 301)
+    analysis = _analysis(_table(frequency, _notch(frequency)))
+    assert qdo_record.eigenmode_beside_scattering(analysis) == {
+        "resonator_1_eigenmode_freq": pytest.approx(5.999e9),
+        "resonator_1_eigenmode_kappa": 1.1e6,
+    }
+    # No scattering study, no eigenmode results, no iterations: nothing.
+    assert qdo_record.eigenmode_beside_scattering(SimpleNamespace()) == {}
+    plain = SimpleNamespace(optimization_results=[{"eig_results": None}])
+    assert qdo_record.eigenmode_beside_scattering(plain) == {}
+    analysis.optimization_results[0]["eig_results"] = None
+    assert qdo_record.eigenmode_beside_scattering(analysis) == {}

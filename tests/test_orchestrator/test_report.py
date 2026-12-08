@@ -326,3 +326,33 @@ def test_the_brief_names_only_the_studies_that_wrote_nothing_back(project):
     # Every study still has its section in the full report.
     full = rp.full(runs, flow=False)
     assert f"Study: {wrote}" in full and f"Study: {measured}" in full
+
+
+def test_the_brief_line_of_a_measured_only_study_has_what_the_design_asks_for():
+    """Of eight values an eigenmode study measured, the brief has the
+    ones with a parameter target and says how many it left out."""
+
+    class Backend:
+        def parameter_targets(self):
+            return {"resonator_1_kappa": 1e6, "qubit_1_freq": 4e9}
+
+        def report_value(self, parameter, value):
+            return f"{value / 1e6:g} MHz"
+
+    run = {
+        "_backend": Backend(),
+        "message": "",
+        "outputs": {
+            "simulation_only": True,
+            "qubit_1_freq": 4.9e9,
+            "resonator_1_kappa": 0.667e6,
+            "resonator_1_in_jj_participation_ratio": 0.05e6,
+        },
+    }
+    assert rp._outputs_line(run) == (
+        "qubit_1_freq 4900 MHz; resonator_1_kappa 0.667 MHz "
+        "(and 1 more in the full report)"
+    )
+    # A project without targets for any of them: all of them.
+    run["_backend"] = None
+    assert rp._outputs_line(run).count(";") == 2
