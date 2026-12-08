@@ -9,7 +9,9 @@ All notable changes to this project will be documented in this file.
 - Scattering parameter studies, which extract the kappa of a resonator by fitting a driven-modal
   simulation (`ScatteringParametersStudy`, set through `MiniStudy.scattering_parameters_studies`).
   `MiniStudy` raises an error if they are combined with `surface_properties`, or if their
-  `component_of_interest` is not one of its modes.
+  `component_of_interest` is not one of its modes. The saved results of each iteration have the new
+  keys `scattering_parameters_kappa` and `scattering_parameters_Sij`. The S-parameters make the file
+  larger. See the tutorial `main_kappa_scattering_analysis`.
 - New dependency `resonator-tools`, which fits the scattering parameters. It is needed by
   `DesignAnalysis` and `MiniStudy`, so existing environments need a new `poetry install`
   (or `pip install resonator-tools==2.1.0`)
@@ -24,7 +26,7 @@ All notable changes to this project will be documented in this file.
   junction or component of their own are still named in the order of their target frequencies.
 - Warnings when the results of two modes may be mixed up: if the eigenmodes are a mixture of several
   modes, if the junction of a mode participates more in another mode, and if a scattering study gives a
-  very different kappa than the eigenmode simulation
+  very different kappa than the earlier simulations of the iteration
 
 ### Changed
 - **The default wire bonds are smaller, which changes the simulated geometry.** The wire bond span
