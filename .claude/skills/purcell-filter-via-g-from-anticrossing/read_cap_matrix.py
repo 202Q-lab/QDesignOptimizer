@@ -1,4 +1,4 @@
-"""Print the Q3D capacitance matrices of a completed sequencer study, and
+"""Print the Q3D capacitance matrices of a completed orchestrator study, and
 the calibrated coupling-capacitance target (SKILL.md, step 5b).
 
 QDO keeps each iteration's matrices (fF, Maxwell form: mutual entries are

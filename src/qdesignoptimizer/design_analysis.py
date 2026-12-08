@@ -273,7 +273,7 @@ class DesignAnalysis:
     """
 
     #: The folder for Ansys pictures when a DesignAnalysis is not given one (see
-    #: ``ansys_pictures``); the simulation sequencer sets it while a study runs.
+    #: ``ansys_pictures``); the simulation orchestrator sets it while a study runs.
     ansys_pictures_default: Optional[str] = None
 
     def __init__(

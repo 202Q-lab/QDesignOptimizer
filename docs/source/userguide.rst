@@ -8,6 +8,6 @@ User Guide
 
    quickstart
    tutorials
-   sequencer
-   sequencer_demo
+   orchestrator
+   orchestrator_demo
    videos

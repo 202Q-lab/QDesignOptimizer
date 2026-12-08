@@ -12,7 +12,7 @@ Four tutorial examples are provided, ranging from a single-qubit chip to a gener
 
 **Working with a tunable coupler?** Go directly to `examples_coupled_transmons_tunable_coupler_chip/` after completing the single-qubit notebook.
 
-**Running many studies unattended?** See `example_simulation_sequencer/`: a queue of studies made from YAML templates, run one at a time, each writing its tuned design variables back. Its `demo/` runs without Ansys.
+**Running many studies unattended?** See `example_simulation_orchestrator/`: a queue of studies made from YAML templates, run one at a time, each writing its tuned design variables back. Its `demo/` runs without Ansys.
 
 **Interested in large-scale optimization or the ANMod algorithm?** See `example_clusters_anmod_scaliability/` — this is an advanced standalone example, not tied to a physical chip design.
 
@@ -95,12 +95,12 @@ A scalability benchmark for the ANMod optimizer showcasing an abstract mathemati
 
 ---
 
-## 4. `example_simulation_sequencer/`
+## 4. `example_simulation_orchestrator/`
 
-The studies of `examples_coupled_transmon_chip/` as a queue, with `qdesignoptimizer.sequencer`. A study is a folder of YAML files made from the project's templates when it is queued; studies run one at a time and one that ends on target writes its tuned design variables back for the next. See its `README.md`.
+The studies of `examples_coupled_transmon_chip/` as a queue, with `qdesignoptimizer.orchestrator`. A study is a folder of YAML files made from the project's templates when it is queued; studies run one at a time and one that ends on target writes its tuned design variables back for the next. See its `README.md`.
 
 **You will learn:**
-- How to plug a QDO design into the sequencer with one adapter (`simulations/sequencer.py`)
+- How to plug a QDO design into the orchestrator with one adapter (`simulations/orchestrator.py`)
 - How to write MiniStudies and OptTargets as YAML templates, one study per qubit-resonator group
 - How a study picks its opt targets, and which it switches on (eigenmode vs capacitance)
 - How to queue a study sequence and run it from the command line or the GUI

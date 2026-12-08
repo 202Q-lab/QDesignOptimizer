@@ -1,4 +1,4 @@
-# Handover: the simulation sequencer (PR #56)
+# Handover: the simulation orchestrator (PR #56)
 
 For a session that continues this work. Updated 2026-12-03.
 
@@ -10,7 +10,7 @@ For a session that continues this work. Updated 2026-12-03.
   branch `claude/sequencer-worktree-setup-93c58f`, pushed to the PR's branch.
   The older worktree `simulation-framework-b9c89e` holds studies written
   with the old keys `subsystem` and `converged`: `engine/job.py` reads them.
-- **Code**: `src/qdesignoptimizer/sequencer/`
+- **Code**: `src/qdesignoptimizer/orchestrator/`
   - `engine/`: queue, runner and worker, sequences, loops (`loop.py`), sweeps,
     analyses, `r` expressions and units, campaigns, reports (`report.py`, PDF),
     pre-figures drawn ahead (`prefigures.py`), CLI (`cli.py`).
@@ -20,11 +20,11 @@ For a session that continues this work. Updated 2026-12-03.
   - `app/`: the Dash GUI (`layout.py`, `callbacks.py`, `queue_state.py` is the
     bridge to the engine, `forms.py` / `form_layout.py` the file forms).
 - **Docs**:
-  - `src/qdesignoptimizer/sequencer/AGENT_GUIDE.md`, printed by `python -m qdesignoptimizer.sequencer guide`:
+  - `src/qdesignoptimizer/orchestrator/AGENT_GUIDE.md`, printed by `python -m qdesignoptimizer.orchestrator guide`:
     how an agent works the queue, including "A project for a new chip".
-  - `tutorials/example_simulation_sequencer/README.md`: for people; also the online docs page.
+  - `tutorials/example_simulation_orchestrator/README.md`: for people; also the online docs page.
   - The skill `.claude/skills/purcell-filter-via-g-from-anticrossing/SKILL.md`.
-- **Examples**: `tutorials/example_simulation_sequencer/` --
+- **Examples**: `tutorials/example_simulation_orchestrator/` --
   - `coupled_transmon_chip/` (QDO, needs Ansys; `study_sequences/tune_Q1_kappa_loop.yaml`
     is the loop the Ansys test runs);
   - `demo/chip_qdo/` (QDO on a dummy solver, no Ansys;
@@ -40,7 +40,7 @@ For a session that continues this work. Updated 2026-12-03.
 - Tests (from the worktree, bash):
   `PYTHONPATH=src QDO_PDF_BROWSER=none <qdo-ci python> -m pytest tests -p no:faulthandler -q`
   -- about 7-11 min. Run all of `tests`: `tests/integration` covers the
-  sequencer too. Ansys tests: `QDO_ANSYS=1`, `-m ansys`, in
+  orchestrator too. Ansys tests: `QDO_ANSYS=1`, `-m ansys`, in
   qdesignenv-new (about 3 min each). Run Ansys tests only when the person agrees.
 - pre-commit: `...\envs\qdo-ci\Scripts\pre-commit.exe run` (black reformats;
   stage and run again).
@@ -62,7 +62,7 @@ For a session that continues this work. Updated 2026-12-03.
 
 `C:\Users\marer\AppData\Local\Temp\claude\95028c2289959093\62d719b0-2f5d-4d53-ae14-c9b7aa267ba0\scratchpad\`
 - `pbc11/`: a copy of PBC V10's design as a stand-in "PBC11" (`design_v11/`)
-  and a sequencer project for it set up by a fresh agent from the docs
+  and an orchestrator project for it set up by a fresh agent from the docs
   (`project/`, store in `seqhome/`). 7 studies queued, nothing solved;
   pre-figures drawn. Its `B1.ro_rf` still takes the bare-frequency targets
   (needs `only_in`). GUI: launch config `pbc11` (port 8097).

@@ -20,13 +20,13 @@ tutorial optimizations by hand. They need no Ansys installation:
 * ``test_design_analysis_scenarios.py`` covers features that no notebook uses
   (non-default settings, linear junctions, adjustment rate, constraints, ...), and
   ``test_scalability_example.py`` runs a scaled-down version of the cluster example.
-* ``test_sequencer_workflow.py`` runs the simulation sequencer's tutorial project
+* ``test_orchestrator_workflow.py`` runs the simulation orchestrator's tutorial project
   against the same fakes: it queues a study and a study sequence, runs them, and
   follows each through ``out/queue`` and ``out/completed`` into the design
   variables (also in a campaign, and for a study that fails its check). It works
   on a copy in a temporary folder, so nothing is left in the repository.
 
-The sequencer's own tests are in ``tests/test_sequencer`` and need no Ansys
+The orchestrator's own tests are in ``tests/test_orchestrator`` and need no Ansys
 either. Those marked ``ansys`` solve small Q3D studies in Ansys (minutes) and
 run only with ``QDO_ANSYS=1``.
 

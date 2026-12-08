@@ -39,8 +39,8 @@ dependencies = [
 ]
 
 [project.scripts]
-qdo-seq = "qdesignoptimizer.sequencer.engine.cli:main"
-qdo-seq-gui = "qdesignoptimizer.sequencer.app.server:main"
+qdo-orchestrator = "qdesignoptimizer.orchestrator.engine.cli:main"
+qdo-orchestrator-gui = "qdesignoptimizer.orchestrator.app.server:main"
 
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]

@@ -1,6 +1,6 @@
 ---
 name: purcell-filter-via-g-from-anticrossing
-description: Tune up a Purcell filter's coupling g via the g anticrossing, with the QDO simulation sequencer -- measure the readout-filter coupling g with one sweep study of the filter's length through the anticrossing with the readout (the anticrossing analysis fits it), correct the coupling (a direct proportional step, or a Q3D capacitance study whose goal is computed from the sweep), and place the filter's bare frequency from the crossing. Use when asked to tune up, check or reproduce a Purcell filter, find g between a readout resonator and its filter, or measure an anticrossing.
+description: Tune up a Purcell filter's coupling g via the g anticrossing, with the QDO simulation orchestrator -- measure the readout-filter coupling g with one sweep study of the filter's length through the anticrossing with the readout (the anticrossing analysis fits it), correct the coupling (a direct proportional step, or a Q3D capacitance study whose goal is computed from the sweep), and place the filter's bare frequency from the crossing. Use when asked to tune up, check or reproduce a Purcell filter, find g between a readout resonator and its filter, or measure an anticrossing.
 ---
 
 # Purcell filter tune-up: g from the anticrossing
@@ -21,17 +21,17 @@ modes. So:
 This follows PBC V10's procedure (`3_1main_Readout_Filter.ipynb`, step
 5, and `markdown/_g_ro_rf_optimization_summary.md`) and three runs on
 V10's branch 1 (2026-11-28/29, campaigns `rf1_tuneup/g_sweep`, `g_redo`
-and `sweep_check`), with their lessons built in. The sequencer now does
+and `sweep_check`), with their lessons built in. The orchestrator now does
 the sweep and the fit itself: one **sweep study** with the
 **`anticrossing` analysis** (see the guide's "Sweep studies" and
 "Analyses").
 
 ## Before you start
 
-1. Run `python -m qdesignoptimizer.sequencer guide` and follow it, and the
+1. Run `python -m qdesignoptimizer.orchestrator guide` and follow it, and the
    project's `CLAUDE.md` (may you start the runner?). Every command below
-   is `python -m qdesignoptimizer.sequencer <chip folder> <command>`
-   (`qdo-seq` once installed), with `--by claude` and `--why "..."` on
+   is `python -m qdesignoptimizer.orchestrator <chip folder> <command>`
+   (`qdo-orchestrator` once installed), with `--by claude` and `--why "..."` on
    every `add`. Study keys (`<B>.ro_rf` below) are what
    `check-templates` lists for the templates you write (e.g. `B1.ro_rf`).
 2. Work in a **campaign** (`campaign new <name> --question "..."`), so
@@ -58,8 +58,8 @@ it has them (V10: `mini_studies.get_mini_study_ro_rf` and
 `get_mini_study_ro_rf_open_cap_matrix`), in a small script:
 
 ```python
-from qdesignoptimizer.sequencer.backends import qdo_files as qf
-from qdesignoptimizer.sequencer.backends.qdo_templates import write_ministudy
+from qdesignoptimizer.orchestrator.backends import qdo_files as qf
+from qdesignoptimizer.orchestrator.backends.qdo_templates import write_ministudy
 qf.allow_modules(<the chip's modules the study names>)
 data = qf.to_file_data(study)          # the MiniStudy object
 data["args"]["design_name"] = "B1_ro_rf"
@@ -173,7 +173,7 @@ repeat:
     simulation_only: true
     settings:
       sweep: {design_var_length_resonator_RF<g>: "=linspace(r['sweep']['Lc'] - 55*um, r['sweep']['Lc'] + 55*um, 8)"}
-    analysis: {function: qdesignoptimizer.sequencer.analyses:anticrossing,
+    analysis: {function: qdesignoptimizer.orchestrator.analyses:anticrossing,
                args: {var: design_var_length_resonator_RF<g>, near: <f_RO in Hz>, output: RO<g>_RF<g>_g}}
   until: {after: sweep, output: RO<g>_RF<g>_g}
   set:
@@ -202,7 +202,7 @@ watch the first round's `points.json` and plot before the loop steps.
 The analysis, in a file `anticrossing.yaml`:
 
 ```yaml
-function: qdesignoptimizer.sequencer.analyses:anticrossing
+function: qdesignoptimizer.orchestrator.analyses:anticrossing
 args: {var: design_var_length_resonator_RF<g>, near: <f_RO in Hz>, output: RO<g>_RF<g>_g}
 ```
 
