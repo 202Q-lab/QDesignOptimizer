@@ -24,6 +24,31 @@ into a queue:
   with their convergence plot, and lets you add, reorder, edit and
   requeue studies.
 
+## Getting started
+
+1. **Install** from the repository root: `pip install -e .`, then
+   `pip install --no-deps "quantum-metal>=0.8.1,<0.9"` (see the
+   installation page). This brings the GUI's `dash` and the commands
+   `qdo-orchestrator` and `qdo-orchestrator-gui`.
+2. **Try it without Ansys**:
+   `qdo-orchestrator-gui tutorials/example_simulation_orchestrator/demo`,
+   open <http://127.0.0.1:8051>, **Add** the study sequence `tune_R1` of
+   `chip_qdo` and press **Start**. Two studies run in about 10 s.
+3. **Set up your chip**: copy `coupled_transmon_chip/` into a folder
+   beside your design code, point `simulations/orchestrator.py` at it
+   (where the code is, the function that builds the design) and turn
+   your mini-studies and opt targets into templates. Then
+   `qdo-orchestrator <folder> check-templates` builds the chip from each
+   one without solving. [A project on top of QDO](#a-project-on-top-of-qdo)
+   says what each file is.
+4. **Queue and run**: in the GUI, or
+   `qdo-orchestrator <folder> sequence <name>` and
+   `qdo-orchestrator <folder> run --yes` (this solves with Ansys).
+5. **Read the results**: click a study under **Completed**, or open its
+   folder `out/completed/<id>_<start time>/`.
+6. **With Claude**: copy this folder's `CLAUDE.md` into your project.
+   Claude then reads `qdo-orchestrator guide` and follows the rules in it.
+
 This folder holds four things:
 
 | Folder | Ansys? | What it is |

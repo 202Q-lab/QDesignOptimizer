@@ -11,6 +11,8 @@ All notable changes to this project will be documented in this file.
   that ends on target writes its tuned design variables back for the next. With it come study
   sequences, loops (studies repeated until an output is on target), parameter sweeps, analyses
   of a study's results, campaigns with their own design variables, and reports (Markdown, PDF).
+  Each study keeps the design code and package versions it ran with, and a value found
+  before the design code changed is marked so.
   A Dash GUI (`qdo-orchestrator-gui`, or `python -m qdesignoptimizer.orchestrator.app`) and a CLI
   (`qdo-orchestrator`, or `python -m qdesignoptimizer.orchestrator`) drive it;
   `python -m qdesignoptimizer.orchestrator guide` prints how an agent works the queue.
