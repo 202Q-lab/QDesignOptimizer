@@ -153,17 +153,27 @@ def write_text(
         # old one or the new one, never an empty one.
         handle.flush()
         os.fsync(handle.fileno())
+    try:
+        replace(tmp, path, seconds)
+    except PermissionError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def replace(source: str | Path, target: Path, seconds: float = 1.0) -> None:
+    """``os.replace``, retried for ``seconds`` while Windows refuses it
+    because a reader holds the target (the GUI polls, the virus scanner
+    looks); then the PermissionError is raised."""
     deadline = time.monotonic() + seconds
     while True:
         try:
-            os.replace(tmp, path)
+            os.replace(source, target)
             return
         except PermissionError:
             if time.monotonic() > deadline:
-                try:
-                    os.unlink(tmp)
-                except OSError:
-                    pass
                 raise
             time.sleep(0.05)
 

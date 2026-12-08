@@ -33,7 +33,7 @@ from pathlib import Path
 
 import yaml
 
-from . import yaml_edit
+from . import state, yaml_edit
 from .backend import SequenceEntry, SequenceSpec, Words
 from .job import ON_FAILURE, check_name, dump_yaml, numbers, save_problem
 
@@ -368,7 +368,7 @@ def save_sequence(
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(text)
         if overwrite:
-            os.replace(tmp, path)
+            state.replace(tmp, path)
         else:
             try:
                 # Fails if a save of the same name won the race.

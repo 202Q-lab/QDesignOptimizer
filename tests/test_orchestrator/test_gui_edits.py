@@ -390,6 +390,27 @@ def test_a_renamed_sequence_that_cannot_be_saved_keeps_its_name(bridge, sequence
     assert sequence.with_name("tune_all.yaml").is_file() and not sequence.exists()
 
 
+def test_saving_a_sequence_waits_while_a_reader_holds_it(bridge, sequence, monkeypatch):
+    from qdesignoptimizer.orchestrator.engine import state
+
+    real, calls = state.os.replace, []
+
+    def held_twice(src, dst):
+        calls.append(1)
+        if len(calls) < 3:
+            raise PermissionError("held by a reader")
+        real(src, dst)
+
+    monkeypatch.setattr(state.os, "replace", held_twice)
+    monkeypatch.setattr(state.time, "sleep", lambda s: None)
+    view = bridge.sequence_view("tune")
+    view["why_ordered"] = "saved through a held file"
+    bridge.save_sequence("tune", view, overwrite=True)
+    assert len(calls) == 3
+    assert "saved through a held file" in sequence.read_text(encoding="utf-8")
+    assert [p.name for p in sequence.parent.iterdir()] == [sequence.name]
+
+
 def test_a_moved_study_waits_for_the_same_one():
     rows = [{"task": t, "needs": n} for t, n in (("a", ""), ("b", ""), ("c", "2, x"))]
     assert [(r["task"], r["needs"]) for r in reordered(rows, [1, 0, 2])] == [
