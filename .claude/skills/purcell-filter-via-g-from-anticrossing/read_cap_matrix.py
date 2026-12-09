@@ -15,10 +15,10 @@ Usage:
 With --pair it prints that mutual entry; with --g-sweep/--g-target too,
 that target:  C_target = C_AB * g_target / g_sweep
 (g follows the coupling capacitance about in proportion while the
-resonators' own capacitances barely move: PBC V10 measured g ~
-Cg**(1.25 +- 0.16), good for steps of ~20%). With --f0 it also prints
-the lumped g = Cg / (2 sqrt(Ca Cb)) * f0, which is low in absolute terms
-(V10: 25-32%) and only useful calibrated on a sweep.
+resonators' own capacitances barely move; good for steps of ~20%). With
+--f0 it also prints the lumped g = Cg / (2 sqrt(Ca Cb)) * f0, which is
+low in absolute terms (by 25-30% on one chip) and only useful calibrated
+on a sweep.
 """
 
 from __future__ import annotations
