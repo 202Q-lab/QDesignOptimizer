@@ -118,7 +118,7 @@ def test_a_study_and_a_sequence_move_through_the_queue_into_the_store(chip):
             p.name for p in folder.iterdir()
         }
         assert project.problems(job_id, deep=True) == []
-    assert project.job(sequence[2]).settings == {"iterations": 4}
+    assert project.job(sequence[2]).settings == {"iterations": 8}
     assert project.job(sequence[0]).sequence == {
         "id": "s001",
         "name": "tune_Q1",

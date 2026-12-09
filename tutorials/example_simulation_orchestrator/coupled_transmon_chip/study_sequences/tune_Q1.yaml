@@ -12,4 +12,4 @@ defaults:
 studies:
 - study: Q1.resonator_kappa
 - study: Q1.qubit_charge_line
-- {study: Q1.qubit_resonator, settings: {iterations: 4}}
+- {study: Q1.qubit_resonator, settings: {iterations: 8}}

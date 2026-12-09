@@ -331,7 +331,7 @@ defaults: {settings: {iterations: 3}, checks: [on_target], save: true}
 studies:
 - study: Q1.resonator_kappa
 - study: Q1.qubit_charge_line
-- {study: Q1.qubit_resonator, settings: {iterations: 4}}
+- {study: Q1.qubit_resonator, settings: {iterations: 8}}
 ```
 
 A file may name a campaign (`campaign: tuneup_chip`) to queue its
