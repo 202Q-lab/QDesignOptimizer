@@ -327,6 +327,52 @@ FILE_FIELD_HELP = {
     "(a mode's target frequency).",
     "mode": "The mode this capacitance study belongs to.",
     "impedance_ohm": "The line's impedance.",
+    "project_name": "The name of the project in Ansys.",
+    "x_buffer_width_mm": "The empty margin (mm) around the drawn components "
+    "in x: the simulated box ends there.",
+    "y_buffer_width_mm": "The empty margin (mm) around the drawn components "
+    "in y: the simulated box ends there.",
+    "max_mesh_length_port": "The largest mesh element at a port, with its "
+    "unit (3um). Smaller is finer and slower.",
+    "max_mesh_length_lines_to_ports": "The largest mesh element on the lines "
+    "leading to ports, with its unit (5um): finer gives a more accurate "
+    "decay (kappa).",
+    "hfss_wire_bond_size": "How wide a wire bond is drawn, in units of the "
+    "line's width with both gaps (2: the smallest that still lands on the "
+    "ground plane; larger needs more room beside the line).",
+    "hfss_wire_bond_offset": "The offset the wire bonds are placed with, "
+    "with its unit (0um).",
+    "build_fine_mesh": "On: the fine mesh at ports and their lines "
+    "(max_mesh_length_...) is built. Off: the default mesh, whose decay "
+    "estimates from an eigenmode solve are unreliable.",
+    "cos_trunc": "EPR analysis: the order the junction's cosine is expanded "
+    "to (8). Lower it when simulating many modes.",
+    "fock_trunc": "EPR analysis: the number of levels kept per mode (7). "
+    "Lower it when simulating many modes.",
+    "render_qiskit_metal_eigenmode_kw_args": "More options for drawing the "
+    "model into Ansys for the eigenmode solve.",
+    "scattering_parameters_studies": "Driven (S-parameter) studies run after "
+    "the eigenmode solve, e.g. a resonator's linewidth from S21. Not "
+    "together with surface_properties.",
+    "surface_properties": "The surfaces' interfaces, sheet material and "
+    "thickness, for loss estimates. With it, no fine mesh and no wire bonds.",
+    "percent_error": "The capacitance solve stops refining once its error "
+    "is below this (percent; 0.5).",
+    "render_qiskit_metal": "The function that draws the model for this "
+    "capacitance study (the project's, unless given).",
+    "resonator_name": "The resonator's conductor, by its name in the Ansys "
+    "capacitance matrix (second_cpw_name_tee_1_).",
+    "waveguide_name": "The feedline's conductor, by its name in the Ansys "
+    "capacitance matrix (prime_cpw_name_tee_1_).",
+    "resonator_type": "lambda_4: a quarter-wave resonator (one end shorted); "
+    "lambda_2: a half-wave one (both ends open).",
+    "mode_capacitance_name": "The mode's island, by its name in the Ansys "
+    "capacitance matrix; a list of two for a floating qubit.",
+    "charge_line_capacitance_name": "The charge line's conductor, by its "
+    "name in the Ansys capacitance matrix.",
+    "charge_line_impedance_Ohm": "The charge line's impedance (50).",
+    "ground_plane_capacitance_name": "The ground plane's name in the Ansys "
+    "capacitance matrix: needed for a floating qubit.",
     # Opt targets
     "name": "The target's name, unique in the project.",
     "why": "Why this target is here (shown with it).",
@@ -338,7 +384,10 @@ FILE_FIELD_HELP = {
     "design_var_constraint": "Bounds the design variable stays within "
     "(larger_than, smaller_than).",
     "prop_to": "How the parameter scales with the design variables: QDO "
-    "steps the variable so this ratio matches target / measured.",
+    "steps the variable so this ratio matches target / measured. A formula "
+    "of p['<parameter target>'] and v['<design variable>'], written as "
+    "text without a leading =, e.g. v['design_var_length_resonator_1'] ** -1 "
+    "(in a notebook: lambda p, v: ...).",
     "tolerance": "How close is close enough to be on target "
     "(a fraction, or {abs: ...} in the parameter's unit).",
     "only_in": "Only these studies take this target (keys or patterns: " "*.ro_bare).",
@@ -346,10 +395,23 @@ FILE_FIELD_HELP = {
 }
 
 
-def _hover(item: forms.Field) -> str:
-    """A field's hover: what it is (when known), and its type."""
+#: Added to the hover of a MiniStudy field that takes a value.
+_FORMULA_HINT = (
+    " In place of a value, a formula starting with = is calculated when "
+    "the study starts, from the parameter targets p and the design "
+    "variables v: =p['resonator_1_freq'] / 1e9"
+)
+
+
+def _hover(item: forms.Field, name: str = "") -> str:
+    """A field's hover: what it is (when known), and its type; for a
+    MiniStudy's value (``name`` is its file), that a formula is taken."""
     known = FILE_FIELD_HELP.get(str(item.label))
-    return f"{known} ({item.kind})" if known else item.kind
+    text = f"{known} ({item.kind})" if known else item.kind
+    formula = item.kind == "text" and str(item.value).startswith("=")
+    if "ministudy" in name.lower() and (item.kind in ("number", "none") or formula):
+        text += "." + _FORMULA_HINT
+    return text
 
 
 def _picker(name: str, path: str, choice: dict) -> Any:
@@ -426,8 +488,8 @@ def _field(item: forms.Field, name: str, editable: bool, ids=_IDS, choice=None) 
         )
     return html.Div(
         className="qs-frow",
-        title=_hover(item),
-        children=[html.Label(item.label, title=_hover(item)), control],
+        title=_hover(item, name),
+        children=[html.Label(item.label, title=_hover(item, name)), control],
     )
 
 

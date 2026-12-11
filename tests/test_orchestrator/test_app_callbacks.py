@@ -901,3 +901,42 @@ def test_a_ministudys_modes_are_picked_from_the_projects():
     drawn = str(form_layout.file_form(spec, True))
     assert "ffpick" in drawn and "add a mode ..." in drawn
     assert "ffpick" not in str(form_layout.file_form(spec, False))
+
+
+def test_every_field_of_a_ministudy_and_its_capacitance_studies_has_a_hover():
+    """A field QDO adds without a description here would show only its
+    type on hover."""
+    import inspect
+
+    import qdesignoptimizer.sim_capacitance_matrix as cm
+    from qdesignoptimizer.design_analysis_types import MiniStudy
+    from qdesignoptimizer.orchestrator.app import form_layout
+
+    classes = [MiniStudy] + [
+        c
+        for name, c in inspect.getmembers(cm, inspect.isclass)
+        if c.__module__ == cm.__name__ and name.endswith("Study")
+    ]
+    assert len(classes) >= 4
+    for cls in classes:
+        fields = set(inspect.signature(cls.__init__).parameters) - {"self"}
+        missing = sorted(fields - set(form_layout.FILE_FIELD_HELP))
+        assert not missing, f"{cls.__name__}: no hover for {missing}"
+
+
+def test_a_ministudy_value_says_on_hover_that_it_takes_a_formula():
+    from qdesignoptimizer.orchestrator.app import form_layout, forms
+
+    hover = form_layout._hover  # pylint: disable=protected-access
+    number = forms.Field(("args", "delta_f"), "delta_f", "number", "0.03")
+    assert "=p['resonator_1_freq'] / 1e9" in hover(number, "ministudy.yaml")
+    assert hover(number, "ministudy.yaml").startswith("Mesh convergence")
+    written = forms.Field(("args", "mode_freq_GHz"), "mode_freq_GHz", "text", "=p['x']")
+    assert "formula starting with =" in hover(written, "MiniStudy")
+    # Not for a list or a name, and not in the opt targets' form.
+    names = forms.Field(("args", "modes"), "modes", "list", "[]")
+    assert "formula" not in hover(names, "ministudy.yaml")
+    assert "formula starting with =" not in hover(number, "opt_targets.yaml")
+    # prop_to explains its own form, with an example.
+    prop = forms.Field(("targets", 0, "prop_to"), "prop_to", "text", "v['x']")
+    assert "without a leading =" in hover(prop, "opt_targets.yaml")
