@@ -17,6 +17,13 @@ into a queue:
   the project's `design_variables.json`, so the next study starts from
   them, and records each write in `design_variables.meta.json`;
 - a **study sequence** queues a named sequence of studies in one go;
+- a **sweep** solves one study at a list of values of a design variable,
+  and an **analysis** turns its points into a result (the coupling g
+  from an anticrossing, say);
+- a **loop** repeats a set of studies, stepping a design variable between
+  rounds, until a result is on target or its rounds run out;
+- a **report** (brief or full, Markdown and PDF) shows what was run and
+  which study set each design variable;
 - a **campaign** is a lab-log folder for one question (tune up the
   chip, a Purcell filter, mesh sensitivity), optionally with its own
   copy of the design variables, nested as deep as the question needs;
