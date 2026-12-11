@@ -52,10 +52,9 @@
 <text x="874.75" y="298" font-size="13" fill="#ffffff" font-weight="400" text-anchor="middle">this study</text>
 <path d="M767.5 284L788.5 284" stroke="#52606d" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
 <path d="M500.0 325L500.0 355" stroke="#1f2933" stroke-width="2" fill="none" marker-end="url(#a)"/>
-<text x="514.0" y="345" font-size="13.5" fill="#52606d" font-weight="400" text-anchor="start">waits on hold or in the queue</text>
 <rect x="24" y="360" width="952" height="186" rx="10" fill="#fdf4ec" stroke="#b7571b" stroke-width="1.6"/>
 <text x="42" y="387" font-size="17" fill="#b7571b" font-weight="700" text-anchor="start">2  Read when the study starts</text>
-<text x="42" y="406" font-size="13.5" fill="#52606d" font-weight="400" text-anchor="start">A change made while it waits still counts, and so does what the studies before it wrote back.</text>
+<text x="42" y="406" font-size="13.5" fill="#52606d" font-weight="400" text-anchor="start">Design variables and parameter targets can change until the study starts: by hand, or by another study writing design variables back.</text>
 <text x="42" y="440" font-size="15" fill="#1f2933" font-weight="700" text-anchor="start">Design variables</text>
 <text x="42" y="458" font-size="12" fill="#52606d" font-weight="400" text-anchor="start">the geometry it starts from</text>
 <rect x="406.5" y="420" width="166.5" height="48" rx="6" fill="#ffffff" stroke="#b7571b" stroke-width="1.2"/>
@@ -80,7 +79,7 @@
 <text x="874.75" y="505" font-size="13" fill="#ffffff" font-weight="600" text-anchor="middle">set in</text>
 <text x="874.75" y="522" font-size="13" fill="#ffffff" font-weight="400" text-anchor="middle">this study</text>
 <path d="M767.5 508L788.5 508" stroke="#52606d" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
-<text x="42" y="568" font-size="13.5" fill="#52606d" font-weight="400" text-anchor="start">Then each &quot;=&quot; value of the MiniStudy is worked out from these two.</text>
+<text x="42" y="568" font-size="13.5" fill="#52606d" font-weight="400" text-anchor="start">Last, a MiniStudy field written as a formula, such as mode_freq_GHz: &quot;=p[&#x27;resonator_1_freq&#x27;] / 1e9&quot;, is calculated from these two.</text>
 <path d="M500.0 580L500.0 606" stroke="#1f2933" stroke-width="2" fill="none" marker-end="url(#a)"/>
 <rect x="24" y="611" width="952" height="97" rx="10" fill="#eef7f0" stroke="#2f7d4f" stroke-width="1.6"/>
 <text x="42" y="638" font-size="17" fill="#2f7d4f" font-weight="700" text-anchor="start">3  Written back when it ends</text>
