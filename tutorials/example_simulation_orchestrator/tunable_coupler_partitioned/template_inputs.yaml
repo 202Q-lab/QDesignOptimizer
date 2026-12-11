@@ -1,7 +1,13 @@
-# The template inputs: template + input = study (Q1.resonator_kappa).
+# What the MiniStudy templates in ministudies/ are filled in with: the
+# parts of the chip a template can be made a study for.
 #   <name>: <what it is, for people>
-# A template that lists numbers (inputs: {branch: [1, 2]}) finds the name
-# with that number here. One that fills in several blanks:
+# A template with a blank, e.g. ministudies/resonator_kappa.yaml with
+#   inputs: {branch: [1, 2]}
+# makes one study per value, named <input>.<template file>: its {branch}
+# is 1 for the input here with the number 1 in its name (Q1) and 2 for
+# Q2, so the studies are Q1.resonator_kappa and Q2.resonator_kappa. A template
+# file named <input>_<rest>.yaml, without blanks, is the one study
+# <input>.<rest>. An input that fills in several blanks by name:
 #   <name>: {label: <what it is>, values: {a: 1, b: 2}}
 # The GUI (Template inputs) writes this file anew: comments are not kept.
 Q1: Qubit 1 and its resonator, with the coupler

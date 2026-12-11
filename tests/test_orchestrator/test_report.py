@@ -194,6 +194,26 @@ def test_a_qubit_row_with_its_fabricated_junction(tmp_path):
     assert cell["Δf01 (MHz)"] == "713"
 
 
+def test_a_process_s_gap_and_resistance_ratio_scale_the_fabricated_ej(tmp_path):
+    """``gap_ueV`` and ``resistance_ratio`` in fabrication.yaml: a film's
+    gap, and the junction's resistance cold over the one measured warm."""
+    run = _qdo_run(tmp_path)
+    made = qdo_report.table(
+        [run],
+        {"qubit_1": "9 kOhm", "gap_ueV": "206", "resistance_ratio": "1.27"},
+    )
+    cell = dict(zip(made["columns"], made["rows"][0]))
+    # 15.604 GHz with the defaults (180 ueV, ratio 1)
+    assert float(cell["Ej fab (GHz)"]) == pytest.approx(
+        15.604 * 206 / 180 / 1.27, abs=2e-3
+    )
+    notes = " ".join(made["notes"])
+    assert "gap 206 µeV, Rn taken 1.27 times as large when cold" in notes
+    # Without a ratio the note does not mention one.
+    plain = qdo_report.table([run], {"qubit_1": "9 kOhm"})
+    assert "times as large" not in " ".join(plain["notes"])
+
+
 def test_without_fabrication_the_columns_are_left_to_fill_in(tmp_path):
     made = qdo_report.table([_qdo_run(tmp_path)], {})
     cell = dict(zip(made["columns"], made["rows"][0]))

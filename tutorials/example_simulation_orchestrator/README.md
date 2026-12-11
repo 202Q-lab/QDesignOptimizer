@@ -591,8 +591,10 @@ qubit_1:
 
 The table's last columns are for fabrication. Give each junction as it
 was made, as Ej (`12.5 GHz`), its normal resistance Rn (`8.1 kOhm`,
-converted by Ambegaokar-Baratoff with aluminium's gap; set `gap_ueV` to
-change it) or Lj (`14 nH`). The table then estimates each qubit's
+converted by Ambegaokar-Baratoff with bulk aluminium's gap, 180 µeV;
+set `gap_ueV` to your film's, and `resistance_ratio` to the junction's
+resistance cold over the one measured at room temperature, 1 unless
+given) or Lj (`14 nH`). The table then estimates each qubit's
 frequency with that junction, rescaling the simulated one:
 `f01' = (f01 + α) · sqrt(Ej' / Ej) − α`. What you give is kept in the
 project's `fabrication.yaml`, so every report after uses it:

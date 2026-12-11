@@ -550,7 +550,9 @@ def save_fabrication(project, values: dict[str, str]) -> Path:
     path.write_text(
         "# What fabrication gave, per junction's qubit: Ej (GHz), the\n"
         "# normal resistance Rn (kOhm) or Lj (nH) -- the unit says which.\n"
-        "# Optional: gap_ueV, the superconducting gap for Rn (180 for Al).\n"
+        "# Optional, for Rn: gap_ueV, the superconducting gap (180, bulk\n"
+        "# Al, unless given) and resistance_ratio, the junction's resistance\n"
+        "# cold over the one measured at room temperature (1 unless given).\n"
         + (yaml.safe_dump(kept, sort_keys=True) if kept else ""),
         encoding="utf-8",
     )

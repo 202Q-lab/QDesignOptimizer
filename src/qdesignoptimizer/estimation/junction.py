@@ -17,7 +17,9 @@ from scipy.constants import e as ELEMENTARY_CHARGE
 from scipy.constants import h as PLANCK
 from scipy.constants import physical_constants
 
-#: The superconducting gap of thin-film aluminium (eV).
+#: The superconducting gap of bulk aluminium (eV). A thin film's is
+#: larger and depends on its thickness: give the one of your process
+#: (``gap_ev``) when you know it.
 ALUMINIUM_GAP_EV = 180e-6
 
 _REDUCED_FLUX_QUANTUM = physical_constants["mag. flux quantum"][0] / (2 * math.pi)
@@ -37,19 +39,27 @@ def inductance_from_josephson_energy(ej: float) -> float:
 
 
 def josephson_energy_from_resistance(
-    resistance: float, gap_ev: float = ALUMINIUM_GAP_EV
+    resistance: float,
+    gap_ev: float = ALUMINIUM_GAP_EV,
+    resistance_ratio: float = 1.0,
 ) -> float:
     """Ej (Hz) of a junction with normal resistance ``resistance`` (Ohm),
     by Ambegaokar-Baratoff at zero temperature: ``Ic = pi Delta / (2 e
     Rn)``, ``Ej = hbar Ic / 2e``, so ``Ej / h = Delta / (8 e Rn)`` with
     Delta in eV.
 
-    A resistance measured at room temperature is typically some 10 %
-    below the one at millikelvin; correct it before, if known.
+    Rn is the resistance at millikelvin, which is higher than the one a
+    probe station measures at room temperature, by a factor that depends
+    on the process. ``resistance_ratio`` is that factor (cold over warm):
+    the resistance given is multiplied by it. With the default 1 and the
+    bulk gap, a room-temperature resistance gives an Ej that is too
+    high; a process calibrated on cooled junctions has its own pair of
+    gap and ratio.
     """
     _positive(resistance, "resistance")
     _positive(gap_ev, "gap")
-    return gap_ev / (8 * ELEMENTARY_CHARGE * resistance)
+    _positive(resistance_ratio, "resistance ratio")
+    return gap_ev / (8 * ELEMENTARY_CHARGE * resistance * resistance_ratio)
 
 
 def transmon_frequency_for_josephson_energy(
@@ -101,17 +111,59 @@ def squid_frequency_range(
 
 
 _MEASURED = re.compile(r"^\s*([-+]?[0-9]*\.?[0-9]+(?:[eE][-+]?[0-9]+)?)\s*(\S*)\s*$")
-_ENERGY = {"hz": 1.0, "khz": 1e3, "mhz": 1e6, "ghz": 1e9}
-_RESISTANCE = {"ohm": 1.0, "kohm": 1e3, "mohm": 1e6, "ω": 1.0, "kω": 1e3}
-_INDUCTANCE = {"h": 1.0, "nh": 1e-9, "ph": 1e-12, "uh": 1e-6}
+#: The SI prefixes each kind of value takes. A prefix is read as
+#: written -- ``m`` is milli and ``M`` mega -- so "10 mOhm" is not taken
+#: for 10 megaohm; only ``K`` (kilo) and ``g`` (giga), which can mean
+#: nothing else, are read in the other case too.
+_PREFIX = {
+    "": 1.0,
+    "k": 1e3,
+    "K": 1e3,
+    "M": 1e6,
+    "G": 1e9,
+    "g": 1e9,
+    "u": 1e-6,
+    "µ": 1e-6,  # micro sign
+    "μ": 1e-6,  # Greek mu
+    "n": 1e-9,
+    "p": 1e-12,
+}
+_ENERGY_PREFIXES = ("", "k", "K", "M", "G", "g")
+_RESISTANCE_PREFIXES = ("", "k", "K", "M")
+_INDUCTANCE_PREFIXES = ("", "u", "µ", "μ", "n", "p")
+_BASE = {"hz": "energy", "ohm": "resistance", "ω": "resistance", "h": "inductance"}
+
+
+def _unit(unit: str) -> tuple[str, float] | None:
+    """``(kind, factor to SI)`` of a unit such as ``kOhm``; None when it
+    is not an energy, a resistance or an inductance with a prefix that
+    kind takes. The base unit is read in any case, the prefix as written.
+    """
+    for base, kind in _BASE.items():
+        if not unit.lower().endswith(base):
+            continue
+        prefix = unit[: len(unit) - len(base)]
+        allowed = {
+            "energy": _ENERGY_PREFIXES,
+            "resistance": _RESISTANCE_PREFIXES,
+            "inductance": _INDUCTANCE_PREFIXES,
+        }[kind]
+        if prefix in allowed:
+            return kind, _PREFIX[prefix]
+    return None
 
 
 def josephson_energy_from_measurement(
-    text: str | float, gap_ev: float = ALUMINIUM_GAP_EV
+    text: str | float,
+    gap_ev: float = ALUMINIUM_GAP_EV,
+    resistance_ratio: float = 1.0,
 ) -> float:
     """Ej (Hz) from what fabrication reports, by its unit: an energy
     (``"12.3 GHz"``), a normal resistance (``"8.1 kOhm"``, see
-    ``josephson_energy_from_resistance``) or an inductance (``"14 nH"``).
+    ``josephson_energy_from_resistance`` for ``gap_ev`` and
+    ``resistance_ratio``) or an inductance (``"14 nH"``). A prefix is
+    read as written: ``MOhm`` is megaohm, and ``mOhm`` or ``mHz`` are
+    refused.
 
     Raises:
         ValueError: For a value without one of these units, or not positive.
@@ -119,18 +171,22 @@ def josephson_energy_from_measurement(
     match = _MEASURED.match(str(text))
     if not match:
         raise ValueError(f"{text!r} is not a number with a unit")
-    number, unit = float(match.group(1)), match.group(2).lower()
-    if unit in _ENERGY:
-        ej = number * _ENERGY[unit]
+    number, found = float(match.group(1)), _unit(match.group(2))
+    if found is None:
+        raise ValueError(
+            f"{text!r}: give Ej in GHz, Rn in kOhm or Lj in nH (the unit says "
+            "which; a prefix as written: MOhm is megaohm)"
+        )
+    kind, factor = found
+    if kind == "energy":
+        ej = number * factor
         _positive(ej, "Josephson energy")
         return ej
-    if unit in _RESISTANCE:
-        return josephson_energy_from_resistance(number * _RESISTANCE[unit], gap_ev)
-    if unit in _INDUCTANCE:
-        return josephson_energy_from_inductance(number * _INDUCTANCE[unit])
-    raise ValueError(
-        f"{text!r}: give Ej in GHz, Rn in kOhm or Lj in nH (the unit says which)"
-    )
+    if kind == "resistance":
+        return josephson_energy_from_resistance(
+            number * factor, gap_ev, resistance_ratio
+        )
+    return josephson_energy_from_inductance(number * factor)
 
 
 def _positive(value: float, name: str) -> None:

@@ -107,6 +107,7 @@ def table(
     gap = ALUMINIUM_GAP_EV
     if fabrication.get("gap_ueV"):
         gap = float(fabrication["gap_ueV"]) * 1e-6
+    ratio = float(fabrication.get("resistance_ratio") or 1.0)
     found, notes = [], []
     simulated: dict[str, tuple] = {}  # mode -> (rank, frequency)
     targets: dict[str, float] = {}
@@ -155,7 +156,7 @@ def table(
             ej_fab = f01_fab = None
             if measured:
                 try:
-                    ej_fab = josephson_energy_from_measurement(measured, gap)
+                    ej_fab = josephson_energy_from_measurement(measured, gap, ratio)
                     if f01 and ej:
                         f01_fab = transmon_frequency_for_josephson_energy(
                             f01, alpha, ej, ej_fab
@@ -211,7 +212,9 @@ def table(
         )
         notes.append(
             "Fabricated: Ej (GHz), a normal resistance Rn (kOhm, by "
-            f"Ambegaokar-Baratoff, gap {gap * 1e6:g} µeV) or Lj (nH); "
+            f"Ambegaokar-Baratoff, gap {gap * 1e6:g} µeV"
+            + (f", Rn taken {ratio:g} times as large when cold" if ratio != 1 else "")
+            + ") or Lj (nH); "
             "set in the project's fabrication.yaml or in the GUI."
         )
         if any(e["band"] for e in elements):

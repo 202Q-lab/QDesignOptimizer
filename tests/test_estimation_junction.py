@@ -19,10 +19,25 @@ def test_ambegaokar_baratoff_for_aluminium():
     assert josephson_energy_from_resistance(10e3, 170e-6) < 14.0430e9
 
 
+def test_a_resistance_measured_warm_is_scaled_to_the_cold_one():
+    # Rn cold = 1.27 x Rn warm, with a film's gap of 206 ueV:
+    # Ej / h = 206 ueV / (8 e * 12.7 kOhm)
+    ej = josephson_energy_from_resistance(10e3, 206e-6, resistance_ratio=1.27)
+    assert ej == pytest.approx(12.6550e9, rel=1e-4)
+    assert ej == pytest.approx(josephson_energy_from_resistance(12.7e3, 206e-6))
+    assert josephson_energy_from_measurement("10 kOhm", 206e-6, 1.27) == pytest.approx(
+        ej
+    )
+    # the ratio is for a resistance only
+    assert josephson_energy_from_measurement("12.5 GHz", 206e-6, 1.27) == 12.5e9
+    with pytest.raises(ValueError):
+        josephson_energy_from_resistance(10e3, resistance_ratio=0)
+
+
 def test_inductance_and_energy_are_inverses():
-    # Lj = 11.6 nH for Rn = 10 kOhm: the rule of thumb hbar Rn / (pi Delta)
+    # Lj = 11.64 nH for Rn = 10 kOhm: the rule of thumb hbar Rn / (pi Delta)
     lj = inductance_from_josephson_energy(josephson_energy_from_resistance(10e3))
-    assert lj == pytest.approx(11.638e-9, rel=1e-3)
+    assert lj == pytest.approx(11.6397e-9, rel=1e-4)
     assert josephson_energy_from_inductance(lj) == pytest.approx(
         josephson_energy_from_resistance(10e3), rel=1e-12
     )
@@ -35,14 +50,36 @@ def test_inductance_and_energy_are_inverses():
         ("12500MHz", 12.5e9),
         ("10 kOhm", 14.0430e9),
         ("10kΩ", 14.0430e9),
-        ("11.638 nH", 14.0430e9),
+        ("11.6397 nH", 14.0430e9),
+        ("0.0116397 uH", 14.0430e9),
+        ("0.0116397 µH", 14.0430e9),
+        ("11639.7 pH", 14.0430e9),
+        ("0.01 MOhm", 14.0430e9),
+        ("0.01 MΩ", 14.0430e9),
+        ("10 KOHM", 14.0430e9),
+        ("12.5 ghz", 12.5e9),
+        ("12.5e9 Hz", 12.5e9),
     ],
 )
 def test_what_fabrication_reports_is_read_by_its_unit(text, expected):
     assert josephson_energy_from_measurement(text) == pytest.approx(expected, rel=1e-3)
 
 
-@pytest.mark.parametrize("text", ["12.5", "12.5 V", "-3 GHz", "a lot"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "12.5",
+        "12.5 V",
+        "-3 GHz",
+        "a lot",
+        # a prefix is read as written: milli is not mega
+        "10 mOhm",
+        "3 mHz",
+        "5 mH",
+        "10 GOhm",
+        "14 kH",
+    ],
+)
 def test_a_measurement_without_a_known_unit_is_refused(text):
     with pytest.raises(ValueError):
         josephson_energy_from_measurement(text)
