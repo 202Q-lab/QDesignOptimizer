@@ -86,7 +86,7 @@ class _Page:
         self.template = template
         self.studies = studies
         self.base = backend.template_values()
-        self.p = dict(backend.project.parameter_targets())
+        self.p = dict(backend.targets())
         self.v = backend.store_values()
         self.raw = _read(template.ministudy_file)
         self.raw.pop(INPUTS, None)

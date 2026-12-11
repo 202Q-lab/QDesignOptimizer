@@ -163,8 +163,9 @@ chip's code there.
   on `add`), and an edit of the queued study wins over that.
 - **Read when it starts**: the design variables and the parameter targets.
   A change made while it waits still counts, and so does what the studies
-  before it wrote back. One set in the study's own tab is for that study
-  only, and wins.
+  before it wrote back. A campaign's own (its copy of the design
+  variables, the targets it sets) win over the project's. One set in the
+  study's own tab is for that study only, and wins over both.
 - **`=` expressions** in a MiniStudy are worked out when it starts, from
   those two; in an opt target, when the study is made.
 - The **solver settings** (passes, `delta_f`, mesh) are the MiniStudy's and
@@ -383,6 +384,18 @@ coupled_transmon_chip/campaigns/
   is not overwritten; `campaign promote <key> <name> ...` writes those
   names regardless. The write is recorded in that store's
   `design_variables.meta.json` as `promoted_from`.
+- **Parameter targets**: a campaign can set targets of its own, for a
+  question such as *what if the readout sat at 6.5 GHz?*
+  `campaign target <key> NAME=NUMBER --why "..."` writes them to the
+  campaign's `parameter_targets.yaml` (only the ones it changes, as
+  plain numbers in the project's unit) and records who and why in
+  `parameter_targets.meta.json`. Its studies run against the project's
+  targets with the campaign's on top, a sub-campaign's on top of its
+  parent's; a study's own still wins. `NAME=` takes one out again, and
+  `campaign target <key>` lists them. They are read when a study
+  starts, and are never promoted: the project's targets are its code
+  (`parameter_targets.py`), so a campaign's conclusion is copied there
+  by hand.
 
 ```bash
 python -m qdesignoptimizer.orchestrator tutorials/example_simulation_orchestrator/coupled_transmon_chip campaign new tuneup_chip --question "Can every mode reach its target?"
@@ -394,6 +407,10 @@ python -m qdesignoptimizer.orchestrator tutorials/example_simulation_orchestrato
 
 ```bash
 python -m qdesignoptimizer.orchestrator tutorials/example_simulation_orchestrator/coupled_transmon_chip sequence tune_Q1 --campaign tuneup_chip/q1_readout
+```
+
+```bash
+python -m qdesignoptimizer.orchestrator tutorials/example_simulation_orchestrator/coupled_transmon_chip campaign target tuneup_chip resonator_1_freq=6.5e9 --why "what if the readout sat at 6.5 GHz"
 ```
 
 ```bash

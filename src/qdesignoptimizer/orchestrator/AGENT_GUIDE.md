@@ -124,6 +124,7 @@ is the example to copy; `demo/chip_qdo` a small one.
 | One study per set of its own design values (the chip is built once) | `add <study> --values a.json b.json ... --why "..."` |
 | A study that is simulation only (every opt target off: nothing is judged or written back) | `add <study> --simulation-only --why "..."` |
 | Set a value worked out outside a study, with a record | `campaign set [<campaign>] NAME=VALUE --why "..."` |
+| Set a campaign's own parameter target (its studies run against it in place of the project's) | `campaign target <campaign> NAME=NUMBER --why "..."` (`NAME=` takes it out; no pair lists them) |
 | Queue a study with an analysis of its results | `add <study> --analysis fit.yaml --why "..."` |
 | Run a completed study's analysis again (no solve) | `reanalyse <id or folder> [--analysis other.yaml]` |
 | Queue a study sequence (one with `repeat:` starts a loop) | `sequence <name or file.yaml> --why "..." [--needs <id>]` |
@@ -177,7 +178,8 @@ name the study before it: `add <study> --values a.json b.json`.
 **What is read when.** The MiniStudy, the opt targets and `job.yaml` are
 copied into the study when it is made: a later change to a template, to
 `opt_targets/` or to a sequence does not reach it. Design variables (the
-campaign's store, else the project's) and parameter targets are read
+campaign's store, else the project's) and parameter targets (the
+project's, with those its campaign sets on top) are read
 when it starts, as are the MiniStudy's `=` values; one set in the
 study's own `design_variables.json` or `parameter_targets.yaml` wins.
 
@@ -186,6 +188,11 @@ study's own `design_variables.json` or `parameter_targets.yaml` wins.
 another dimension (`7GHz` for a length); without a campaign it writes
 the project's store. It is the one way to write a store value by hand:
 the record in `design_variables.meta.json` says who set it and why.
+`campaign target` sets a parameter target for one campaign's studies
+(a plain number in the project's unit, for a target the project has);
+it changes what those studies are tuned to, so set one only when the
+person asked for that question. The project's own targets are its code
+and not yours to edit.
 `run --keep` (only where you may start the runner) waits for more
 studies instead of finishing on an empty queue; `run --notify` shows a
 desktop notification for each failed study and when the runner ends

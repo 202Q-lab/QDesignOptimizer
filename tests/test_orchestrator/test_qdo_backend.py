@@ -904,6 +904,41 @@ def test_a_template_s_expression_uses_the_targets_as_the_study_starts(tiny):
     assert queued["args"]["delta_f"] == "=p['resonator_x_kappa'] / 1e9"
 
 
+def test_a_campaign_study_runs_against_its_campaign_s_parameter_targets(tiny):
+    """A campaign's own target replaces the project's for its studies:
+    in the targets the study ran against, in its ministudy's ``=``
+    values, and in what a queued study is shown to override."""
+    qdo_project, project = tiny
+    _templates(qdo_project)
+    project.new_campaign("wide_line")
+    project.set_targets("wide_line", {"resonator_x_kappa": 2e6}, why="a wider line")
+    in_campaign = project.add("X.res", campaign="wide_line")
+    outside = project.add("X.res")
+    backend = project.backend
+    assert backend.project_values("parameter_targets.yaml", campaign="wide_line")[
+        "resonator_x_kappa"
+    ] == pytest.approx(2e6)
+    assert backend.value_sources("parameter_targets.yaml", campaign="wide_line") == {
+        "resonator_x_kappa": "set by campaign wide_line"
+    }
+    assert backend.value_sources("parameter_targets.yaml") == {}
+    project_kappa = qdo_project.parameter_targets()["resonator_x_kappa"]
+    assert project_kappa != pytest.approx(2e6)
+    Runner(project).run()
+    by_id = {f.name: f for f in project.queue.completed()}
+    ran = {
+        job_id: next(f for name, f in by_id.items() if name.startswith(job_id))
+        for job_id in (in_campaign, outside)
+    }
+    text = (ran[in_campaign] / "parameter_targets.yaml").read_text("utf-8")
+    assert "plus campaign wide_line's: ['resonator_x_kappa']" in text
+    assert yaml.safe_load(text)["resonator_x_kappa"] == pytest.approx(2e6)
+    study = yaml.safe_load((ran[in_campaign] / "ministudy.yaml").read_text("utf-8"))
+    assert study["args"]["delta_f"] == pytest.approx(2e-3)
+    other = yaml.safe_load((ran[outside] / "parameter_targets.yaml").read_text("utf-8"))
+    assert other["resonator_x_kappa"] == pytest.approx(project_kappa)
+
+
 # -- targets: their kind, the studies they are for, what a study gets --------
 
 

@@ -1037,7 +1037,43 @@ def _design_lines(
             "",
             markdown_table(columns, rows),
         ]
+    lines += _campaign_target_lines(design, sub)
     return lines
+
+
+def _campaign_target_lines(design: dict, sub: str) -> list[str]:
+    """The parameter targets a campaign sets in place of the project's
+    (``report_design``'s ``targets``); nothing for a design without any."""
+    targets = design.get("targets") or []
+    if not targets:
+        return []
+    rows = [
+        [
+            _short_name(t["name"]),
+            _plain_number(t["value"]),
+            "" if t.get("project") is None else _plain_number(t["project"]),
+            f"campaign {t['campaign']}",
+        ]
+        for t in targets
+    ]
+    return [
+        "",
+        f"{sub} Parameter targets of the campaign",
+        "",
+        f"Studies of campaign {design.get('campaign')} run against these "
+        "in place of the project's (a study that set its own ran against "
+        "that; one completed before a target was set, against the one "
+        "then).",
+        "",
+        markdown_table(["Target", "Campaign's", "Project's", "Set in"], rows),
+    ]
+
+
+def _plain_number(value) -> str:
+    """``6.5e+09`` for a number, the text of anything else."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return f"{value:g}"
+    return str(value)
 
 
 def _head(

@@ -70,8 +70,12 @@
 <path d="M767.5 444L788.5 444" stroke="#52606d" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
 <text x="42" y="504" font-size="15" fill="#1f2933" font-weight="700" text-anchor="start">Parameter targets</text>
 <text x="42" y="522" font-size="12" fill="#52606d" font-weight="400" text-anchor="start">the values to reach</text>
+<rect x="406.5" y="484" width="166.5" height="48" rx="6" fill="#ffffff" stroke="#b7571b" stroke-width="1.2"/>
+<text x="489.75" y="513" font-size="13" fill="#1f2933" font-weight="400" text-anchor="middle">the project&#x27;s</text>
 <rect x="599.0" y="484" width="166.5" height="48" rx="6" fill="#ffffff" stroke="#b7571b" stroke-width="1.2"/>
-<text x="682.25" y="513" font-size="13" fill="#1f2933" font-weight="400" text-anchor="middle">the project&#x27;s</text>
+<text x="682.25" y="505" font-size="13" fill="#1f2933" font-weight="400" text-anchor="middle">its campaign&#x27;s,</text>
+<text x="682.25" y="522" font-size="13" fill="#52606d" font-weight="400" text-anchor="middle">for those it sets</text>
+<path d="M575.0 508L596.0 508" stroke="#52606d" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
 <rect x="791.5" y="484" width="166.5" height="48" rx="6" fill="#b7571b" stroke="#b7571b" stroke-width="1.2"/>
 <text x="874.75" y="505" font-size="13" fill="#ffffff" font-weight="600" text-anchor="middle">set in</text>
 <text x="874.75" y="522" font-size="13" fill="#ffffff" font-weight="400" text-anchor="middle">this study</text>

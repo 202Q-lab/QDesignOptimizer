@@ -201,7 +201,7 @@ class _Studies:
         project's."""
         from .qdo import study_targets, why_left_out
 
-        p, v = self.backend.project.parameter_targets(), self.backend.store_values()
+        p, v = self.backend.targets(), self.backend.store_values()
         base = self.backend.template_values()
         for key in own:
             if self.made(key) is None:

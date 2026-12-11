@@ -318,6 +318,82 @@ class Project:
         self.note_values(key, {**changed, **held}, before, why, by, code)
         return {**changed, **held}
 
+    def campaign_targets(self, key: str) -> dict[str, dict[str, Any]]:
+        """The parameter targets campaign ``key`` sets on top of the
+        project's: ``{name: {"value", "campaign", "project"}}``, with the
+        campaign (itself or a parent) that sets each and the project's
+        own value (None when the project has none)."""
+        problems = cp.problems_of(self.root, key)
+        if problems:
+            raise QueueError(problems[0])
+        try:
+            values = cp.targets_of(self.root, key)
+            sources = cp.target_sources(self.root, key)
+        except cp.CampaignError as exc:
+            raise QueueError(str(exc)) from exc
+        base = self._project_targets()
+        return {
+            name: {
+                "value": value,
+                "campaign": sources.get(name, ""),
+                "project": base.get(name),
+            }
+            for name, value in sorted(values.items())
+        }
+
+    def _project_targets(self) -> dict[str, Any]:
+        hook = getattr(self.backend, "parameter_targets", None)
+        if hook is None:
+            raise QueueError("this backend has no parameter targets")
+        return dict(hook(campaign="") or {})
+
+    def set_targets(
+        self,
+        key: str,
+        values: dict[str, Any],
+        why: str = "",
+        by: str = "",
+    ) -> dict[str, Any]:
+        """Set parameter targets of campaign ``key``: its studies run
+        against them in place of the project's. A value of None (or "")
+        takes the campaign's own target out again. Only targets the
+        project has, as plain numbers in the project's unit; each change
+        is recorded (``parameter_targets.meta.json`` in the campaign's
+        folder). A study already running or completed keeps the targets
+        it started with. Returns what changed.
+
+        Raises:
+            QueueError: For a missing campaign, a name the project has
+                no target for, or a value that is not a number.
+        """
+        if not key:
+            raise QueueError(
+                "the project's own parameter targets are its code "
+                "(parameter_targets.py): set a campaign's"
+            )
+        base = self._project_targets()
+        missing = sorted(set(values) - set(base))
+        if missing:
+            raise QueueError(f"the project has no parameter target {missing}")
+        numbers: dict[str, float | None] = {}
+        for name, value in values.items():
+            if value is None or (isinstance(value, str) and not value.strip()):
+                numbers[name] = None
+                continue
+            try:
+                if isinstance(value, bool):
+                    raise ValueError
+                numbers[name] = float(value)
+            except (TypeError, ValueError):
+                raise QueueError(
+                    f"{name}: {value!r} is not a number (targets are plain "
+                    f"numbers in the project's unit, e.g. {base[name]!r})"
+                ) from None
+        try:
+            return cp.set_targets(self.root, key, numbers, why, by, st.now())
+        except cp.CampaignError as exc:
+            raise QueueError(str(exc)) from exc
+
     def note_values(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
         key: str,

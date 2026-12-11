@@ -1039,7 +1039,8 @@ def _evaluate(project, state: dict, block: dict) -> tuple[dict, dict]:
         if runs:
             r[name] = outputs_of(runs[-1], project.words)
     p_hook = getattr(project.backend, "parameter_targets", None)
-    p = dict(p_hook() or {}) if p_hook else {}
+    # The loop's campaign's targets, as its studies ran against them.
+    p = dict(p_hook(campaign=state.get("campaign") or "") or {}) if p_hook else {}
     u_hook = getattr(project.backend, "parameter_units", None)
     p_units = dict(u_hook() or {}) if u_hook else {}
     values, notes = {}, {}

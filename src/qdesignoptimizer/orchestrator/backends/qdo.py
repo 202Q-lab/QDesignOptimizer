@@ -747,7 +747,7 @@ class QDOBackend(SwitchableStore):
         does not make a study is refused when it is queued."""
         from . import qdo_files as qf
 
-        p, v = self.project.parameter_targets(), self.store_values()
+        p, v = self.targets(), self.store_values()
         ministudy, candidates = render(
             template,
             project_targets,
@@ -765,7 +765,7 @@ class QDOBackend(SwitchableStore):
         entries = study_targets(
             built,
             candidates,
-            self.project.parameter_targets(),
+            self.targets(),
             self.design_component_names(),
             task=task,
             reasons=reasons,
@@ -983,7 +983,7 @@ class QDOBackend(SwitchableStore):
         from .qdo_templates import fill
 
         base = self.template_values()
-        p, v = self.project.parameter_targets(), self.store_values()
+        p, v = self.targets(), self.store_values()
         value_sets = [dict(base)] + [
             {**base, **subject["values"], "subject": key}
             for key, subject in self.subjects().items()
@@ -1033,7 +1033,7 @@ class QDOBackend(SwitchableStore):
         params = self._partial(folder / PARAMS, problems, json_file=False)
         known_values: dict = {}
         try:
-            known_values = dict(self.project.parameter_targets())
+            known_values = dict(self.targets())
             known_params = set(known_values)
         except Exception as exc:  # noqa: BLE001
             known_params = set(params)
@@ -1502,9 +1502,7 @@ class QDOBackend(SwitchableStore):
             name: yaml.safe_load((Path(folder) / name).read_text("utf-8"))
             for name in (MINISTUDY, TARGETS)
         }
-        return self._deep_problems(
-            texts, self.store_values(), dict(self.project.parameter_targets())
-        )
+        return self._deep_problems(texts, self.store_values(), dict(self.targets()))
 
     def _deep_problems(
         self,
@@ -1524,7 +1522,7 @@ class QDOBackend(SwitchableStore):
         try:
             study = self._load_study(
                 texts[MINISTUDY],
-                {**self.project.parameter_targets(), **_plain(params)},
+                {**self.targets(), **_plain(params)},
                 {**self.store_values(), **variables},
             )
             if not hasattr(study, "qiskit_component_names"):
@@ -1778,7 +1776,13 @@ class QDOBackend(SwitchableStore):
         return out
 
     def value_sources(self, name: str, campaign: str | None = None) -> dict:
-        """Which study last wrote each design variable."""
+        """Which study last wrote each design variable; which campaign
+        sets each parameter target that is not the project's."""
+        if name == PARAMS:
+            return {
+                k: f"set by campaign {key}"
+                for k, key in self.campaign_target_sources(campaign or "").items()
+            }
         if name != VARIABLES:
             return {}
         with self.store_of(campaign):
@@ -1886,7 +1890,7 @@ class QDOBackend(SwitchableStore):
             return {}
         out = self.conductor_choices(data, [lambda x: x])
         try:
-            targets = dict(self.project.parameter_targets())
+            targets = dict(self.targets())
         except Exception:  # noqa: BLE001 -- nothing to pick from then
             return out
         options = mode_options(targets)
@@ -1979,7 +1983,7 @@ class QDOBackend(SwitchableStore):
             fill(
                 entry,
                 self.template_values(),
-                self.project.parameter_targets(),
+                self.targets(),
                 self.store_values(),
                 name,
             )
@@ -2008,11 +2012,12 @@ class QDOBackend(SwitchableStore):
     def project_values(self, name: str, campaign: str | None = None):
         """The project's values a study's optional file overrides: the
         design variables (a campaign study's: its campaign's) or the
-        parameter targets, as they stand."""
+        parameter targets (a campaign study's: with its campaign's on
+        top), as they stand."""
         if name == VARIABLES:
             return self.store_values(campaign)
         if name == PARAMS:
-            return dict(self.project.parameter_targets())
+            return dict(self.targets(campaign))
         return None
 
     def declared_outputs(
@@ -2039,7 +2044,7 @@ class QDOBackend(SwitchableStore):
                 try:
                     study = self._load_study(
                         yaml.safe_load(files[MINISTUDY]),
-                        _plain(self.project.parameter_targets()),
+                        _plain(self.targets(campaign or None)),
                         self.store_values(campaign or None),
                     )
                     for name in _unmeasured_kappas(study, names):
@@ -2121,7 +2126,7 @@ class QDOBackend(SwitchableStore):
         if not found and not job.settings.get("sweep"):
             return {}  # nothing to check: the store is not read
         specs = self.parameter_specs()
-        base = {**self.project.parameter_targets(), **params}
+        base = {**self.targets(), **params}
         variables = {
             **self.store_values(job.campaign or None),
             **self._partial(folder / VARIABLES, [], True),
@@ -2153,15 +2158,22 @@ class QDOBackend(SwitchableStore):
             getattr(job, "result_sources", {}) or {},
         )
 
-    def parameter_targets(self) -> dict[str, Any]:
-        """The project's parameter targets (``p`` in a loop's ``set:``)."""
-        return dict(self.project.parameter_targets())
+    def targets(self, campaign: str | None = None) -> dict[str, Any]:
+        """The parameter targets a study runs against before its own: the
+        project's, with those of ``campaign`` on top (None: the campaign
+        of the call under way; "": the project's alone)."""
+        return {**self.project.parameter_targets(), **self.campaign_targets(campaign)}
+
+    def parameter_targets(self, campaign: str | None = None) -> dict[str, Any]:
+        """The parameter targets (``p`` in a loop's ``set:``): the
+        project's, with those of ``campaign`` on top."""
+        return dict(self.targets(campaign))
 
     def parameter_units(self, names=()) -> dict[str, str | None]:
         """The unit (its spec's, else its kind's) of each parameter target,
         and of ``names``."""
         specs = self.parameter_specs()
-        wanted = {**self.project.parameter_targets(), **dict.fromkeys(names)}
+        wanted = {**self.targets(), **dict.fromkeys(names)}
         return {k: parameter_unit(k, specs) for k in wanted}
 
     def parameter_specs(self) -> dict[str, dict]:
@@ -2185,7 +2197,7 @@ class QDOBackend(SwitchableStore):
         (folder / VARIABLES).write_text(
             json.dumps(full_vars, indent=4) + "\n", encoding="utf-8"
         )
-        project_params = self.project.parameter_targets()
+        project_params = self.targets()
         plain = {
             k: x
             for k, x in params.items()
@@ -2213,7 +2225,9 @@ class QDOBackend(SwitchableStore):
             dump_yaml(
                 full_params,
                 "Parameter targets this study ran "
-                "against (the project's, plus what the queued "
+                "against (the project's"
+                + _campaign_note(self.campaign_target_sources())
+                + ", plus what the queued "
                 f"folder set: {sorted(params) or 'nothing'}; its \"=\" values "
                 "filled in).",
             ),
@@ -2253,7 +2267,7 @@ class QDOBackend(SwitchableStore):
         return self._load_study(
             yaml.safe_load((folder / MINISTUDY).read_text("utf-8")),
             {
-                **self.project.parameter_targets(),
+                **self.targets(),
                 # A "=" target not yet filled in (a queued study's) stands
                 # at the project's value until the study starts.
                 **_plain(self._partial(folder / PARAMS, ignored, json_file=False)),
@@ -3558,6 +3572,16 @@ _NO_TARGETS_LIST = (
 #: A study with no target switched on only simulates: it tunes nothing,
 #: writes nothing back and is not judged.
 SIMULATION_ONLY = "simulation only"
+
+
+def _campaign_note(sources: dict[str, str]) -> str:
+    """``, plus campaign rf1's: [...]`` for a resolved file's header."""
+    by_campaign: dict[str, list[str]] = {}
+    for name, key in sorted(sources.items()):
+        by_campaign.setdefault(key, []).append(name)
+    return "".join(
+        f", plus campaign {key}'s: {names}" for key, names in by_campaign.items()
+    )
 
 
 def _targets_of(data) -> list | None:

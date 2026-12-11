@@ -26,19 +26,32 @@ new campaign starts with its own copy of the store it would otherwise
 use, so a campaign changes nothing outside itself until its values are
 promoted (``promote``) one level up.
 
+A campaign may also set parameter targets of its own
+(``parameter_targets.yaml``: only the ones it changes). Its studies run
+against the project's targets with the campaign's on top, a
+sub-campaign's on top of its parent's. They are never promoted: the
+project's targets are its code.
+
 The backend says which file that is (``store_for``) and reads and
 writes it; the engine never reads a store itself.
 """
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
+import yaml
+
 CAMPAIGN_DIR = "campaigns"
 README = "README.md"
+#: A campaign's own parameter targets: only those it sets, on top of the
+#: project's (and its parent campaigns'). The record of who set them.
+TARGETS_FILE = "parameter_targets.yaml"
+TARGETS_META = "parameter_targets.meta.json"
 #: In a campaign with its own store: the values it started from, then as
 #: last promoted. ``promote`` writes up only what differs from them --
 #: what the campaign itself changed -- so a value the parent changed
@@ -217,6 +230,121 @@ def create(
         encoding="utf-8",
     )
     return folder
+
+
+def target_layers(project_root: Path, key: str) -> list[tuple[str, dict[str, float]]]:
+    """``[(campaign key, its own parameter targets)]`` from the top-level
+    campaign down to ``key``, for those that set any
+    (``parameter_targets.yaml`` in the campaign's folder). ``key`` "" is
+    the project itself: none.
+
+    Raises:
+        CampaignError: For a file that is not a mapping of names to
+            numbers.
+    """
+    if not key:
+        return []
+    parts = check_key(key).split("/")
+    found = []
+    for n in range(1, len(parts) + 1):
+        part_key = "/".join(parts[:n])
+        path = folder_of(project_root, part_key) / TARGETS_FILE
+        if not path.is_file():
+            continue
+        try:
+            data = yaml.safe_load(path.read_text("utf-8")) or {}
+        except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+            raise CampaignError(f"{path}: cannot be read: {exc}") from exc
+        if not isinstance(data, dict):
+            raise CampaignError(f"{path}: must be a mapping of targets to numbers")
+        for name, value in data.items():
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise CampaignError(f"{path}: {name} is not a number ({value!r})")
+        if data:
+            found.append((part_key, {str(k): v for k, v in data.items()}))
+    return found
+
+
+def targets_of(project_root: Path, key: str) -> dict[str, float]:
+    """The parameter targets campaign ``key`` sets on top of the
+    project's: its own and its parent campaigns', the nearest winning."""
+    merged: dict[str, float] = {}
+    for _, own in target_layers(project_root, key):
+        merged.update(own)
+    return merged
+
+
+def target_sources(project_root: Path, key: str) -> dict[str, str]:
+    """``{target: the campaign that sets it}`` for ``targets_of``."""
+    sources: dict[str, str] = {}
+    for part_key, own in target_layers(project_root, key):
+        sources.update(dict.fromkeys(own, part_key))
+    return sources
+
+
+def set_targets(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    project_root: Path,
+    key: str,
+    values: dict[str, float | None],
+    why: str = "",
+    by: str = "",
+    written: str = "",
+) -> dict[str, float | None]:
+    """Write campaign ``key``'s own parameter targets: ``values`` on top
+    of what its file has, a None taking the target out (back to the
+    parent's, or the project's). Each change is recorded (value, the
+    one before, who, why, when) in ``parameter_targets.meta.json``.
+    Returns what changed.
+
+    Raises:
+        CampaignError: When the campaign is not there.
+    """
+    problems = problems_of(project_root, key)
+    if problems:
+        raise CampaignError(problems[0])
+    key = check_key(key)
+    folder = folder_of(project_root, key)
+    own = dict(next((o for k, o in target_layers(project_root, key) if k == key), {}))
+    changed: dict[str, float | None] = {}
+    for name, value in values.items():
+        if value is None:
+            if name in own:
+                changed[name] = None
+        elif own.get(name) != value or name not in own:
+            changed[name] = value
+    if not changed:
+        return {}
+    meta_path = folder / TARGETS_META
+    try:
+        meta = json.loads(meta_path.read_text("utf-8"))
+    except (OSError, ValueError):
+        meta = {}
+    for name, value in changed.items():
+        record = {
+            "value": value,
+            "before": own.get(name),
+            "by": by,
+            "why": why,
+            "written": written,
+        }
+        meta.setdefault(name, []).append(record)
+        if value is None:
+            own.pop(name, None)
+        else:
+            own[name] = value
+    path = folder / TARGETS_FILE
+    if own:
+        path.write_text(
+            f"# Parameter targets of campaign {key}, on top of the project's\n"
+            "# (and its parent campaigns'). Its studies run against them.\n"
+            '# Set with: campaign target <key> NAME=VALUE --why "..."\n'
+            + yaml.safe_dump(own, sort_keys=True),
+            encoding="utf-8",
+        )
+    elif path.exists():
+        path.unlink()
+    meta_path.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    return changed
 
 
 def _meta_of(store: Path) -> Path:

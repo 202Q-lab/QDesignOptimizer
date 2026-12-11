@@ -10,7 +10,8 @@ All notable changes to this project will be documented in this file.
   folder of editable YAML files made from a project's MiniStudy and opt-target templates; one
   that ends on target writes its tuned design variables back for the next. With it come study
   sequences, loops (studies repeated until an output is on target), parameter sweeps, analyses
-  of a study's results, campaigns with their own design variables, and reports (Markdown, PDF).
+  of a study's results, campaigns with their own design variables and parameter targets, and
+  reports (Markdown, PDF).
   Each study keeps the design code and package versions it ran with, and a value found
   before the design code changed is marked so. A study with a scattering parameters study
   keeps its S curve with the resonator fit over it, and its report shows the last one.

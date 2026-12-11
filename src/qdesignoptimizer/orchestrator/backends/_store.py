@@ -313,7 +313,35 @@ class SwitchableStore:
                     "written_by": latest,
                 }
             )
-        return {"name": name, "purpose": purpose, "variables": variables}
+        design = {"name": name, "purpose": purpose, "variables": variables}
+        targets = self._report_targets(campaign)
+        if targets:
+            design["targets"] = targets
+        return design
+
+    def _report_targets(self, campaign: str) -> list[dict[str, Any]]:
+        """The parameter targets ``campaign`` sets in place of the
+        project's, for a report: ``{"name", "value", "campaign",
+        "project"}`` each; [] for the project, or when they cannot be
+        read (the study that needs them says why)."""
+        if not campaign:
+            return []
+        try:
+            values = self.campaign_targets(campaign)
+            sources = self.campaign_target_sources(campaign)
+            hook = getattr(self, "parameter_targets", None)
+            base = dict(hook(campaign="") or {}) if hook is not None else {}
+        except Exception:  # noqa: BLE001 -- a report is still wanted
+            return []
+        return [
+            {
+                "name": name,
+                "value": value,
+                "campaign": sources.get(name, campaign),
+                "project": base.get(name),
+            }
+            for name, value in sorted(values.items())
+        ]
 
     def value_codes(self, campaign: str = "") -> dict[str, str]:
         """The version of the project's code each value of the store was
@@ -347,11 +375,36 @@ class SwitchableStore:
         # must get the same one, or one's choice of store is lost.
         local = self.__dict__.setdefault("_store_local", threading.local())
         previous = getattr(local, "path", None)
+        previous_campaign = getattr(local, "campaign", "")
         local.path = self.store_for(campaign) if campaign else None
+        local.campaign = campaign
         try:
             yield
         finally:
             local.path = previous
+            local.campaign = previous_campaign
+
+    @property
+    def campaign_now(self) -> str:
+        """The campaign of the call under way ("" for the project)."""
+        local = self.__dict__.get("_store_local")
+        return getattr(local, "campaign", "") if local is not None else ""
+
+    def campaign_targets(self, campaign: str | None = None) -> dict[str, Any]:
+        """The parameter targets campaign ``campaign`` sets on top of the
+        project's (its own and its parent campaigns'); None: the campaign
+        of the call under way."""
+        from ..engine import campaign as cp
+
+        key = self.campaign_now if campaign is None else campaign
+        return cp.targets_of(self.project_root, key) if key else {}
+
+    def campaign_target_sources(self, campaign: str | None = None) -> dict[str, str]:
+        """``{target: the campaign that sets it}`` for ``campaign_targets``."""
+        from ..engine import campaign as cp
+
+        key = self.campaign_now if campaign is None else campaign
+        return cp.target_sources(self.project_root, key) if key else {}
 
 
 def uses_job_store(method):

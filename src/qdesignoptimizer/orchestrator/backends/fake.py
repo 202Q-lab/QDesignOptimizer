@@ -240,7 +240,7 @@ class FakeBackend(SwitchableStore):
         )
         units = {k: (v or {}).get("unit") for k, v in self.specs.items()}
         base = {
-            **self.params,
+            **self.parameter_targets(),
             **{
                 k: x
                 for k, x in own.items()
@@ -258,7 +258,9 @@ class FakeBackend(SwitchableStore):
             PARAMS,
         )
         params_path.write_text(
-            dump_yaml({**self.params, **filled}, "parameter targets as run"),
+            dump_yaml(
+                {**self.parameter_targets(), **filled}, "parameter targets as run"
+            ),
             encoding="utf-8",
         )
 
@@ -362,7 +364,7 @@ class FakeBackend(SwitchableStore):
         params = (
             yaml.safe_load(params_path.read_text("utf-8")) or {}
             if params_path.exists()
-            else dict(self.params)
+            else self.parameter_targets()
         )
         variables = json.loads((Path(folder) / VARIABLES).read_text("utf-8"))
         return sweep_points(
@@ -374,8 +376,10 @@ class FakeBackend(SwitchableStore):
             getattr(job, "result_sources", {}) or {},
         )
 
-    def parameter_targets(self) -> dict[str, Any]:
-        return dict(self.params)
+    def parameter_targets(self, campaign: str | None = None) -> dict[str, Any]:
+        """The project's targets, with those of ``campaign`` on top (None:
+        the campaign of the call under way)."""
+        return {**self.params, **self.campaign_targets(campaign)}
 
     def parameter_specs(self) -> dict[str, dict]:
         return {k: dict(v) for k, v in self.specs.items()}
@@ -412,7 +416,7 @@ class FakeBackend(SwitchableStore):
         params = (
             yaml.safe_load(params_path.read_text("utf-8")) or {}
             if params_path.exists()
-            else dict(self.params)
+            else self.parameter_targets()
         )
         tolerances = {}
         for name, spec in self.specs.items():

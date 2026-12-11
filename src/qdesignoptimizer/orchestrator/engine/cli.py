@@ -268,9 +268,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_wait.add_argument("--every", type=float, default=5.0, help=argparse.SUPPRESS)
     p_camp = sub.add_parser(
-        "campaign", help="list, make or promote campaigns, or set store values"
+        "campaign",
+        help="list, make or promote campaigns, set store values, or set a "
+        "campaign's parameter targets",
     )
-    p_camp.add_argument("action", choices=["list", "new", "promote", "set"])
+    p_camp.add_argument("action", choices=["list", "new", "promote", "set", "target"])
     p_camp.add_argument(
         "key",
         nargs="?",
@@ -281,7 +283,9 @@ def main(argv: list[str] | None = None) -> int:
         "names",
         nargs="*",
         help="promote: only these values; set: NAME=VALUE (repeatable), "
-        "e.g. design_var_length_resonator_RF1=8245.95um",
+        "e.g. design_var_length_resonator_RF1=8245.95um; target: "
+        "NAME=NUMBER in the project's unit (resonator_1_freq=6.5e9), "
+        "NAME= to go back to the project's, none to list them",
     )
     p_camp.add_argument(
         "--by",
@@ -289,7 +293,9 @@ def main(argv: list[str] | None = None) -> int:
         help="who sets the values, as the record shows it",
     )
     p_camp.add_argument(
-        "--why", default="", help="set: why (required: it goes in the record)"
+        "--why",
+        default="",
+        help="set, target: why (required: it goes in the record)",
     )
     p_camp.add_argument("--question", default="", help="what the campaign answers")
     p_camp.add_argument(
@@ -882,6 +888,8 @@ def _campaign(args, workspace: Workspace) -> int:
     if not args.key:
         print(f"campaign {args.action} needs a campaign key", file=sys.stderr)
         return 2
+    if args.action == "target":
+        return _set_targets(args, project)
     if args.action == "new":
         folder = project.new_campaign(args.key, args.question, not args.shared)
         print(f"made {folder}; say in its README.md what it is for")
@@ -926,6 +934,46 @@ def _set_values(args, project) -> int:
             f"set in {where} store: "
             + ", ".join(f"{k}={v}" for k, v in sorted(changed.items()))
         )
+    return 0
+
+
+def _set_targets(args, project) -> int:
+    """``campaign target <key> [NAME=NUMBER ...] --why``: the parameter
+    targets a campaign's studies run against in place of the project's;
+    without a pair, the ones it has."""
+    if not args.names:
+        found = project.campaign_targets(args.key)
+        if not found:
+            print(f"campaign {args.key} sets no parameter targets: the project's")
+        for name, item in found.items():
+            print(
+                f"{name} = {item['value']:g}  (set by campaign "
+                f"{item['campaign']}; the project's: {item['project']!r})"
+            )
+        return 0
+    if not args.why.strip():
+        print("campaign target needs --why: it goes in the record", file=sys.stderr)
+        return 2
+    values = {}
+    for pair in args.names:
+        name, sep, value = pair.partition("=")
+        if not sep or not name.strip():
+            print(f"{pair!r} is not NAME=NUMBER", file=sys.stderr)
+            return 2
+        values[name.strip()] = value.strip()
+    changed = project.set_targets(args.key, values, why=args.why, by=args.by)
+    if not changed:
+        print(f"nothing changed: campaign {args.key} has these targets")
+        return 0
+    for name, value in sorted(changed.items()):
+        print(
+            f"campaign {args.key}: {name} "
+            + ("back to the project's" if value is None else f"= {value:g}")
+        )
+    print(
+        "studies of the campaign that start from now on run against them; "
+        "a completed study keeps what it ran with"
+    )
     return 0
 
 

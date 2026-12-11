@@ -450,7 +450,7 @@ def _made(
     takes."""
     from .qdo import study_targets
 
-    p, v = dict(backend.project.parameter_targets()), backend.store_values()
+    p, v = dict(backend.targets()), backend.store_values()
     data, candidates = render(
         template, entries, p, v, backend.template_values(), keep_expressions=True
     )
