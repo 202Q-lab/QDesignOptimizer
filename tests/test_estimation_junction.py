@@ -13,10 +13,15 @@ from qdesignoptimizer.estimation.junction import (
 
 
 def test_ambegaokar_baratoff_for_aluminium():
+    # Bulk aluminium, resistance measured cold:
     # Ej / h = 180 ueV / (8 e * 10 kOhm)
-    assert josephson_energy_from_resistance(10e3) == pytest.approx(14.0430e9, rel=1e-4)
+    assert josephson_energy_from_resistance(10e3, 180e-6, 1) == pytest.approx(
+        14.0430e9, rel=1e-4
+    )
     # a smaller gap, a smaller Ej
-    assert josephson_energy_from_resistance(10e3, 170e-6) < 14.0430e9
+    assert josephson_energy_from_resistance(10e3, 170e-6, 1) < 14.0430e9
+    # The defaults: a film's gap of 206 ueV, Rn cold = 1.27 x Rn warm.
+    assert josephson_energy_from_resistance(10e3) == pytest.approx(12.6550e9, rel=1e-4)
 
 
 def test_a_resistance_measured_warm_is_scaled_to_the_cold_one():
@@ -24,7 +29,7 @@ def test_a_resistance_measured_warm_is_scaled_to_the_cold_one():
     # Ej / h = 206 ueV / (8 e * 12.7 kOhm)
     ej = josephson_energy_from_resistance(10e3, 206e-6, resistance_ratio=1.27)
     assert ej == pytest.approx(12.6550e9, rel=1e-4)
-    assert ej == pytest.approx(josephson_energy_from_resistance(12.7e3, 206e-6))
+    assert ej == pytest.approx(josephson_energy_from_resistance(12.7e3, 206e-6, 1))
     assert josephson_energy_from_measurement("10 kOhm", 206e-6, 1.27) == pytest.approx(
         ej
     )
@@ -35,11 +40,14 @@ def test_a_resistance_measured_warm_is_scaled_to_the_cold_one():
 
 
 def test_inductance_and_energy_are_inverses():
-    # Lj = 11.64 nH for Rn = 10 kOhm: the rule of thumb hbar Rn / (pi Delta)
-    lj = inductance_from_josephson_energy(josephson_energy_from_resistance(10e3))
+    # Lj = 11.64 nH for Rn = 10 kOhm cold and bulk aluminium's gap: the
+    # rule of thumb hbar Rn / (pi Delta)
+    lj = inductance_from_josephson_energy(
+        josephson_energy_from_resistance(10e3, 180e-6, 1)
+    )
     assert lj == pytest.approx(11.6397e-9, rel=1e-4)
     assert josephson_energy_from_inductance(lj) == pytest.approx(
-        josephson_energy_from_resistance(10e3), rel=1e-12
+        josephson_energy_from_resistance(10e3, 180e-6, 1), rel=1e-12
     )
 
 
@@ -48,15 +56,15 @@ def test_inductance_and_energy_are_inverses():
     [
         ("12.5 GHz", 12.5e9),
         ("12500MHz", 12.5e9),
-        ("10 kOhm", 14.0430e9),
-        ("10kΩ", 14.0430e9),
+        ("10 kOhm", 12.6550e9),
+        ("10kΩ", 12.6550e9),
         ("11.6397 nH", 14.0430e9),
         ("0.0116397 uH", 14.0430e9),
         ("0.0116397 µH", 14.0430e9),
         ("11639.7 pH", 14.0430e9),
-        ("0.01 MOhm", 14.0430e9),
-        ("0.01 MΩ", 14.0430e9),
-        ("10 KOHM", 14.0430e9),
+        ("0.01 MOhm", 12.6550e9),
+        ("0.01 MΩ", 12.6550e9),
+        ("10 KOHM", 12.6550e9),
         ("12.5 ghz", 12.5e9),
         ("12.5e9 Hz", 12.5e9),
     ],

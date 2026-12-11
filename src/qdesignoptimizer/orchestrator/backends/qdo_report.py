@@ -94,6 +94,7 @@ def table(
     study is a side note."""
     from qdesignoptimizer.estimation.junction import (
         ALUMINIUM_GAP_EV,
+        RESISTANCE_RATIO,
         josephson_energy_from_inductance,
         josephson_energy_from_measurement,
         transmon_frequency_for_josephson_energy,
@@ -107,7 +108,7 @@ def table(
     gap = ALUMINIUM_GAP_EV
     if fabrication.get("gap_ueV"):
         gap = float(fabrication["gap_ueV"]) * 1e-6
-    ratio = float(fabrication.get("resistance_ratio") or 1.0)
+    ratio = float(fabrication.get("resistance_ratio") or RESISTANCE_RATIO)
     found, notes = [], []
     simulated: dict[str, tuple] = {}  # mode -> (rank, frequency)
     targets: dict[str, float] = {}

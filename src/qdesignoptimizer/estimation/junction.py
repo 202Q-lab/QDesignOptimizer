@@ -17,10 +17,14 @@ from scipy.constants import e as ELEMENTARY_CHARGE
 from scipy.constants import h as PLANCK
 from scipy.constants import physical_constants
 
-#: The superconducting gap of bulk aluminium (eV). A thin film's is
-#: larger and depends on its thickness: give the one of your process
-#: (``gap_ev``) when you know it.
-ALUMINIUM_GAP_EV = 180e-6
+#: The superconducting gap of a thin aluminium film (eV), as calibrated
+#: for the 202Q-lab junction process. It depends on the film (bulk
+#: aluminium's is 180 ueV): give the one of your process (``gap_ev``).
+ALUMINIUM_GAP_EV = 206e-6
+#: A junction's resistance at millikelvin over the one measured at room
+#: temperature, for the same process. Give your own
+#: (``resistance_ratio``), or 1 for a resistance measured cold.
+RESISTANCE_RATIO = 1.27
 
 _REDUCED_FLUX_QUANTUM = physical_constants["mag. flux quantum"][0] / (2 * math.pi)
 
@@ -41,7 +45,7 @@ def inductance_from_josephson_energy(ej: float) -> float:
 def josephson_energy_from_resistance(
     resistance: float,
     gap_ev: float = ALUMINIUM_GAP_EV,
-    resistance_ratio: float = 1.0,
+    resistance_ratio: float = RESISTANCE_RATIO,
 ) -> float:
     """Ej (Hz) of a junction with normal resistance ``resistance`` (Ohm),
     by Ambegaokar-Baratoff at zero temperature: ``Ic = pi Delta / (2 e
@@ -51,10 +55,9 @@ def josephson_energy_from_resistance(
     Rn is the resistance at millikelvin, which is higher than the one a
     probe station measures at room temperature, by a factor that depends
     on the process. ``resistance_ratio`` is that factor (cold over warm):
-    the resistance given is multiplied by it. With the default 1 and the
-    bulk gap, a room-temperature resistance gives an Ej that is too
-    high; a process calibrated on cooled junctions has its own pair of
-    gap and ratio.
+    the resistance given is multiplied by it. The defaults (206 ueV,
+    1.27) are one process's pair, calibrated on cooled junctions; give
+    ``resistance_ratio=1`` for a resistance measured cold.
     """
     _positive(resistance, "resistance")
     _positive(gap_ev, "gap")
@@ -156,7 +159,7 @@ def _unit(unit: str) -> tuple[str, float] | None:
 def josephson_energy_from_measurement(
     text: str | float,
     gap_ev: float = ALUMINIUM_GAP_EV,
-    resistance_ratio: float = 1.0,
+    resistance_ratio: float = RESISTANCE_RATIO,
 ) -> float:
     """Ej (Hz) from what fabrication reports, by its unit: an energy
     (``"12.3 GHz"``), a normal resistance (``"8.1 kOhm"``, see

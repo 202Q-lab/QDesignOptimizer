@@ -188,10 +188,11 @@ def test_a_qubit_row_with_its_fabricated_junction(tmp_path):
     # the Lj of the last iteration, not the one it started with
     assert cell["Lj design (nH)"] == "14.26"
     assert cell["Ej design (GHz)"] == "11.459"
-    # 9 kOhm: Ej = 15.60 GHz; f01 = (4.055 + 0.214) sqrt(15.60 / 11.46) - 0.214
-    assert cell["Ej fab (GHz)"] == "15.604"
-    assert cell["f01 from fab (GHz)"] == "4.7675"
-    assert cell["Δf01 (MHz)"] == "713"
+    # 9 kOhm warm (206 ueV, x 1.27 cold): Ej = 14.06 GHz;
+    # f01 = (4.055 + 0.214) sqrt(14.06 / 11.46) - 0.214
+    assert cell["Ej fab (GHz)"] == "14.061"
+    assert cell["f01 from fab (GHz)"] == "4.5149"
+    assert cell["Δf01 (MHz)"] == "460"
 
 
 def test_a_process_s_gap_and_resistance_ratio_scale_the_fabricated_ej(tmp_path):
@@ -203,15 +204,23 @@ def test_a_process_s_gap_and_resistance_ratio_scale_the_fabricated_ej(tmp_path):
         {"qubit_1": "9 kOhm", "gap_ueV": "206", "resistance_ratio": "1.27"},
     )
     cell = dict(zip(made["columns"], made["rows"][0]))
-    # 15.604 GHz with the defaults (180 ueV, ratio 1)
+    # 15.604 GHz with bulk aluminium's gap and the resistance as given
     assert float(cell["Ej fab (GHz)"]) == pytest.approx(
         15.604 * 206 / 180 / 1.27, abs=2e-3
     )
     notes = " ".join(made["notes"])
     assert "gap 206 µeV, Rn taken 1.27 times as large when cold" in notes
-    # Without a ratio the note does not mention one.
+    # They are the defaults, and the note says so too.
     plain = qdo_report.table([run], {"qubit_1": "9 kOhm"})
-    assert "times as large" not in " ".join(plain["notes"])
+    assert plain["rows"] == made["rows"]
+    assert "Rn taken 1.27 times as large" in " ".join(plain["notes"])
+    # A resistance measured cold, bulk gap: no ratio in the note.
+    cold = qdo_report.table(
+        [run], {"qubit_1": "9 kOhm", "gap_ueV": "180", "resistance_ratio": "1"}
+    )
+    cell = dict(zip(cold["columns"], cold["rows"][0]))
+    assert cell["Ej fab (GHz)"] == "15.604"
+    assert "times as large" not in " ".join(cold["notes"])
 
 
 def test_without_fabrication_the_columns_are_left_to_fill_in(tmp_path):
