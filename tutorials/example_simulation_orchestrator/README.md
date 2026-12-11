@@ -164,7 +164,8 @@ chip's code there.
 - **`=` expressions** in a MiniStudy are worked out when it starts, from
   those two; in an opt target, when the study is made.
 - The **solver settings** (passes, `delta_f`, mesh) are the MiniStudy's and
-  nowhere else.
+  nowhere else. A field that neither the template nor the study sets
+  takes QDO's own `MiniStudy` default.
 - **Parameter targets** are the values to reach (`resonator_1_freq` is
   6.2 GHz). **Opt targets** say which design variable is changed to reach
   one of them, and how close counts as on target.

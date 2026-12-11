@@ -10,6 +10,10 @@
 <text x="42" y="118" font-size="13.5" fill="#52606d" font-weight="400" text-anchor="start">The study gets its own copy. A later change to the project or the template does not reach it.</text>
 <text x="42" y="152" font-size="15" fill="#1f2933" font-weight="700" text-anchor="start">MiniStudy</text>
 <text x="42" y="170" font-size="12" fill="#52606d" font-weight="400" text-anchor="start">what is simulated, how finely</text>
+<rect x="406.5" y="132" width="166.5" height="48" rx="6" fill="#ffffff" stroke="#2b6cb0" stroke-width="1.2"/>
+<text x="489.75" y="153" font-size="13" fill="#1f2933" font-weight="400" text-anchor="middle">QDO&#x27;s MiniStudy default</text>
+<text x="489.75" y="170" font-size="13" fill="#52606d" font-weight="400" text-anchor="middle">for a field left out</text>
+<path d="M575.0 156L596.0 156" stroke="#52606d" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
 <rect x="599.0" y="132" width="166.5" height="48" rx="6" fill="#ffffff" stroke="#2b6cb0" stroke-width="1.2"/>
 <text x="682.25" y="153" font-size="13" fill="#1f2933" font-weight="400" text-anchor="middle">the template</text>
 <text x="682.25" y="170" font-size="13" fill="#52606d" font-weight="400" text-anchor="middle">with its input filled in</text>
