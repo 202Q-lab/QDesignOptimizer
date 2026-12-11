@@ -914,7 +914,8 @@ detail, is "A project for a new chip" in
 1. **Copy the folder** and empty `ministudies/`, `opt_targets/` and
    `study_sequences/`. Keep `simulations/orchestrator.py`,
    `parameter_targets.py` and `README.md`; the README's first heading and
-   paragraph name the design in reports.
+   paragraph name the design in reports. Rewrite `template_inputs.yaml`
+   for your chip's parts, or delete it: it still names the tutorial's.
 2. **The adapter**, `simulations/orchestrator.py`: point it at your
    chip's code and at the function that builds the design, and return
    your `PARAM_TARGETS` and `PARAM_SPECS` from `parameter_targets()` and
@@ -951,7 +952,10 @@ detail, is "A project for a new chip" in
 
 Every file is checked when it is read: a key not listed here is refused
 with a message that names it, by `check-templates`, by `check`, and by
-the GUI's **Validate**. There are no separate schema files.
+the GUI's **Validate**. There are no separate schema files. Two files
+are looser: `fabrication.yaml`, whose keys are your qubits' names (a
+name the report has no qubit for is ignored), and `modes.yaml`, where a
+key of your own (a note) is kept, so a misspelt one is not noticed.
 
 **`ministudies/<name>.yaml`: a MiniStudy template**
 
@@ -963,8 +967,9 @@ the GUI's **Validate**. There are no separate schema files.
 | `opt_targets` | Optional. Opt targets for this template's studies alone, in the same form as below. |
 | `extra` | Optional. What is kept beside the arguments, such as `deliberate_open_cuts` for the study check. |
 
-A string starting with `=` is a formula, calculated when the study
-starts (see "Formulas" below).
+A string starting with `=` is a formula (see "Formulas" below). In
+`args` it is calculated when the study starts; in the template's own
+`opt_targets` it is filled in when the study is queued.
 
 **Formulas: text, not a lambda**
 
@@ -983,8 +988,10 @@ A formula may use numbers, `p[...]`, `v[...]`, `+ - * / ** %`, the
 functions `abs sqrt exp log log10 min max` and the constants `pi` and
 `e`. Nothing else: no other names, no attributes, no other calls, so a
 file cannot run code. The third row's formulas also take another
-study's output, `r['<entry>']['<output>']`, and unit names (`55*um`,
-`7*GHz`), and they track units. A MiniStudy field and `prop_to` do not:
+study's output, `r['<entry>']['<output>']`, its error,
+`err(r[...][...])`, and unit names (`55*um`, `7*GHz`), and they track
+units; a sweep list may be `"=linspace(<from>, <to>, <points>)"`. A
+MiniStudy field and `prop_to` take none of these:
 there `v[...]` is the bare number, so keep the variables one formula
 combines in one unit.
 
@@ -1007,7 +1014,7 @@ combines in one unit.
 | --- | --- |
 | `version`, `name`, `why_ordered`, `notes` | What it is, for people. |
 | `campaign` | The campaign its studies run in. |
-| `defaults` | Entry keys (below) for every study. |
+| `defaults` | Entry keys (below) for every study, except `study`, `name` and `needs`. |
 | `studies` | The entries, in order. |
 | `repeat` | Makes it a loop: `studies`, `until: {after, output}`, `set: {<design variable>: {value, range}}`, `max_rounds`, and optionally `step_after_last_round`, `analysis_retries`, `first`, `finally`. See "Loops" in the agent guide. |
 
@@ -1021,7 +1028,7 @@ An entry of `studies` is a study key (`Q1.resonator_kappa`) or a mapping:
 | `checks` | The checks the result must pass: `on_target`, `mode_identity`. |
 | `save` | Write tuned values back: `true`, `false` or `always` (also when off target). |
 | `on_failure` | `abort` (the default) or `continue`. |
-| `needs` | Entries or queued studies that must succeed first. |
+| `needs` | Earlier entries of this file, by name or number, that must succeed first. In a loop also the id of a study queued before it. A whole sequence waits for a queued study with `sequence <name> --needs <id>`. |
 | `analysis` | `{function, args}`: turns a sweep's points into named outputs. |
 | `simulation_only` | `true`: solve and report, tune nothing. |
 | `parameter_targets` | Parameter targets for this study alone. |
@@ -1035,7 +1042,7 @@ An entry of `studies` is a study key (`Q1.resonator_kappa`) or a mapping:
 | `parameter_targets.py` | `PARAM_TARGETS` (name to number) and `PARAM_SPECS` (name to `{tolerance, unit}`). |
 | `campaigns/<key>/parameter_targets.yaml` | `<target name>: <number>`, for targets the project has. Written by `campaign target`. |
 | `fabrication.yaml` | Per qubit a measured junction resistance, inductance or energy (`qubit_1: 9 kOhm`), and optionally `gap_ueV` and `resistance_ratio`. |
-| `modes.yaml` | Per mode `kind`, `asymmetry` or `range`, for the report's frequency picture. Optional. |
+| `modes.yaml` | Per mode `kind`, `role`, `asymmetry` or `range`, for the report's frequency picture. Optional. |
 
 ## Where things are kept
 

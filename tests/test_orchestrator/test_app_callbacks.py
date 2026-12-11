@@ -929,13 +929,21 @@ def test_a_ministudy_value_says_on_hover_that_it_takes_a_formula():
 
     hover = form_layout._hover  # pylint: disable=protected-access
     number = forms.Field(("args", "delta_f"), "delta_f", "number", "0.03")
-    assert "=p['resonator_1_freq'] / 1e9" in hover(number, "ministudy.yaml")
-    assert hover(number, "ministudy.yaml").startswith("Mesh convergence")
+    # In a template a number takes a formula: the hover gives an example.
+    assert "=p['resonator_1_freq'] / 1e9" in hover(number, "MiniStudy")
+    assert hover(number, "MiniStudy").startswith("Mesh convergence")
+    # In a queued study's own file it does not, and the hover does not say so.
+    assert "formula" not in hover(number, "ministudy.yaml")
     written = forms.Field(("args", "mode_freq_GHz"), "mode_freq_GHz", "text", "=p['x']")
-    assert "formula starting with =" in hover(written, "MiniStudy")
-    # Not for a list or a name, and not in the opt targets' form.
+    for name in ("MiniStudy", "ministudy.yaml"):
+        assert "A formula: calculated when the study starts" in hover(written, name)
+    # Not for a list, an empty field, or the opt targets' form.
     names = forms.Field(("args", "modes"), "modes", "list", "[]")
-    assert "formula" not in hover(names, "ministudy.yaml")
+    empty = forms.Field(
+        ("args", "surface_properties"), "surface_properties", "none", ""
+    )
+    assert "formula" not in hover(names, "MiniStudy")
+    assert "formula" not in hover(empty, "MiniStudy")
     assert "formula starting with =" not in hover(number, "opt_targets.yaml")
     # prop_to explains its own form, with an example.
     prop = forms.Field(("targets", 0, "prop_to"), "prop_to", "text", "v['x']")

@@ -105,11 +105,14 @@ def table(
     from . import qdo_modes
 
     modes = modes or {}
-    gap = ALUMINIUM_GAP_EV
-    if fabrication.get("gap_ueV"):
-        gap = float(fabrication["gap_ueV"]) * 1e-6
-    ratio = float(fabrication.get("resistance_ratio") or RESISTANCE_RATIO)
     found, notes = [], []
+    gap = (
+        _process_number(fabrication, "gap_ueV", ALUMINIUM_GAP_EV * 1e6, "µeV", notes)
+        * 1e-6
+    )
+    ratio = _process_number(
+        fabrication, "resistance_ratio", RESISTANCE_RATIO, "", notes
+    )
     simulated: dict[str, tuple] = {}  # mode -> (rank, frequency)
     targets: dict[str, float] = {}
     kappas: dict[str, tuple] = {}  # parameter -> (rank, value, study)
@@ -260,6 +263,30 @@ def table(
         "picture": picture,
         "picture_title": "Frequencies",
     }
+
+
+def _process_number(
+    fabrication: dict, name: str, default: float, unit: str, notes: list
+) -> float:
+    """``fabrication.yaml``'s ``name`` as a positive number, else the
+    default with a note saying so: a mistyped value must not stop the
+    report."""
+    import math
+
+    given = fabrication.get(name)
+    if given in (None, ""):
+        return default
+    try:
+        number = float(given)
+    except (TypeError, ValueError):
+        number = math.nan
+    if not math.isfinite(number) or number <= 0:
+        notes.append(
+            f"fabrication.yaml: {name} {given!r} is not a positive number; "
+            f"{default:g}{' ' + unit if unit else ''} used instead."
+        )
+        return default
+    return number
 
 
 def _flat_row(e: dict) -> list:

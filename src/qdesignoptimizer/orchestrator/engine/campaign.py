@@ -304,6 +304,7 @@ def check_targets(project_root: Path, key: str, known) -> None:
                 f"{folder_of(project_root, part_key) / TARGETS_FILE}, or take "
                 f"them out with: campaign target {part_key} "
                 + " ".join(f"{name}=" for name in unknown)
+                + ' --why "..."'
             )
 
 
@@ -387,8 +388,7 @@ def set_targets(  # pylint: disable=too-many-arguments,too-many-positional-argum
         else:
             own[name] = value
     path = folder / TARGETS_FILE
-    # The record first: a target is never set without one.
-    _replace(meta_path, json.dumps(meta, indent=2) + "\n")
+    # The targets first: the record never says more than was written.
     if own:
         _replace(
             path,
@@ -398,15 +398,23 @@ def set_targets(  # pylint: disable=too-many-arguments,too-many-positional-argum
             + yaml.safe_dump(own, sort_keys=True),
         )
     elif path.exists():
-        path.unlink()
+        try:
+            path.unlink()
+        except OSError as exc:
+            raise CampaignError(f"{path}: cannot be removed: {exc}") from exc
+    _replace(meta_path, json.dumps(meta, indent=2) + "\n")
     return changed
 
 
 def _replace(path: Path, text: str) -> None:
     """Write ``text`` to ``path`` whole or not at all."""
     part = path.with_name(path.name + ".part")
-    part.write_text(text, encoding="utf-8")
-    os.replace(part, path)
+    try:
+        part.write_text(text, encoding="utf-8")
+        os.replace(part, path)
+    except OSError as exc:  # open in another program, say
+        part.unlink(missing_ok=True)
+        raise CampaignError(f"{path}: cannot be written: {exc}") from exc
 
 
 def _meta_of(store: Path) -> Path:

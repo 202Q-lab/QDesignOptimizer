@@ -370,7 +370,7 @@ FILE_FIELD_HELP = {
     "capacitance matrix; a list of two for a floating qubit.",
     "charge_line_capacitance_name": "The charge line's conductor, by its "
     "name in the Ansys capacitance matrix.",
-    "charge_line_impedance_Ohm": "The charge line's impedance (50).",
+    "charge_line_impedance_Ohm": "The charge line's impedance in ohms, e.g. 50.",
     "ground_plane_capacitance_name": "The ground plane's name in the Ansys "
     "capacitance matrix: needed for a floating qubit.",
     # Opt targets
@@ -395,22 +395,35 @@ FILE_FIELD_HELP = {
 }
 
 
-#: Added to the hover of a MiniStudy field that takes a value.
+#: Added to the hover of a number in a MiniStudy template, where a
+#: formula can be typed in its place.
 _FORMULA_HINT = (
-    " In place of a value, a formula starting with = is calculated when "
-    "the study starts, from the parameter targets p and the design "
+    " In place of the number, a formula starting with = is calculated "
+    "when the study starts, from the parameter targets p and the design "
     "variables v: =p['resonator_1_freq'] / 1e9"
 )
+#: Added to the hover of a field that holds a formula.
+_IS_FORMULA = (
+    " A formula: calculated when the study starts, from the parameter "
+    "targets p and the design variables v."
+)
+#: The name a MiniStudy template's form is drawn under (the template
+#: editor's, ``template_edit.PARTS``): there a number takes a formula; in
+#: a study's own ministudy.yaml it does not.
+_TEMPLATE_MINISTUDY = "MiniStudy"
 
 
 def _hover(item: forms.Field, name: str = "") -> str:
-    """A field's hover: what it is (when known), and its type; for a
-    MiniStudy's value (``name`` is its file), that a formula is taken."""
+    """A field's hover: what it is (when known), and its type; in a
+    MiniStudy, that a formula is held or (a template's number) taken."""
     known = FILE_FIELD_HELP.get(str(item.label))
     text = f"{known} ({item.kind})" if known else item.kind
-    formula = item.kind == "text" and str(item.value).startswith("=")
-    if "ministudy" in name.lower() and (item.kind in ("number", "none") or formula):
-        text += "." + _FORMULA_HINT
+    if "ministudy" not in name.lower():
+        return text
+    if item.kind == "text" and str(item.value).startswith("="):
+        return text + "." + _IS_FORMULA
+    if item.kind == "number" and name == _TEMPLATE_MINISTUDY:
+        return text + "." + _FORMULA_HINT
     return text
 
 

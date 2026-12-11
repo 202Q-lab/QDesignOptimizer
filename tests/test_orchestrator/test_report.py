@@ -385,3 +385,24 @@ def test_the_brief_line_of_a_measured_only_study_has_what_the_design_asks_for():
     # A project without targets for any of them: all of them.
     run["_backend"] = None
     assert rp._outputs_line(run).count(";") == 2
+
+
+@pytest.mark.parametrize(
+    "name, value",
+    [
+        ("resistance_ratio", "abc"),
+        ("resistance_ratio", "1,27"),
+        ("resistance_ratio", "0"),
+        ("gap_ueV", "abc"),
+        ("gap_ueV", "-5"),
+    ],
+)
+def test_a_mistyped_gap_or_ratio_does_not_stop_the_report(tmp_path, name, value):
+    """The default is used instead, and a note says so."""
+    run = _qdo_run(tmp_path)
+    plain = qdo_report.table([run], {"qubit_1": "9 kOhm"})
+    made = qdo_report.table([run], {"qubit_1": "9 kOhm", name: value})
+    assert made["rows"] == plain["rows"]
+    notes = " ".join(made["notes"])
+    assert f"{name} {value!r} is not a positive number" in notes
+    assert "gap 206 µeV, Rn taken 1.27 times as large when cold" in notes

@@ -2266,6 +2266,15 @@ class QDOBackend(SwitchableStore):
         top of its campaign's targets and store."""
         campaign = self.campaign_now or _campaign_in(folder)
         with self.store_of(campaign or None):
+            try:
+                return self._study_in_now(folder)
+            except cp_errors():
+                # A campaign's targets file broken since: a study that
+                # has run holds every value of its own, and is still
+                # shown. One that waits is refused, as it will be.
+                if not campaign or not (Path(folder) / "result.json").exists():
+                    raise
+        with self.store_of(""):
             return self._study_in_now(folder)
 
     def _study_in_now(self, folder: Path):
@@ -3608,6 +3617,13 @@ def _returns_one_target(fn) -> bool:
         else getattr(annotation, "__name__", str(annotation))
     )
     return str(text).split(".")[-1] == "OptTarget"
+
+
+def cp_errors() -> tuple:
+    """What a campaign's own files raise when they cannot be used."""
+    from ..engine import campaign as cp
+
+    return (cp.CampaignError,)
 
 
 def _campaign_in(folder: Path) -> str:
