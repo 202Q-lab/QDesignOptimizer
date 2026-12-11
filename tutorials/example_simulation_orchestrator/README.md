@@ -790,6 +790,118 @@ it finishes), `check-templates`, `wait`, `prune` and `export`. A study's setting
 `timeout_hours`: past it the study is cut off and counts as failed. The details, for people
 and agents alike: `python -m qdesignoptimizer.orchestrator guide`.
 
+## Make a project for your own chip
+
+A project is a folder beside your design code. Copy
+`coupled_transmon_chip/` and change it in this order; nothing in your
+`design.py` has to change. (An agent's version of these steps, with more
+detail, is "A project for a new chip" in
+`src/qdesignoptimizer/orchestrator/AGENT_GUIDE.md`.)
+
+1. **Copy the folder** and empty `ministudies/`, `opt_targets/` and
+   `study_sequences/`. Keep `simulations/orchestrator.py`,
+   `parameter_targets.py` and `README.md`; the README's first heading and
+   paragraph name the design in reports.
+2. **The adapter**, `simulations/orchestrator.py`: point it at your
+   chip's code and at the function that builds the design, and return
+   your `PARAM_TARGETS` and `PARAM_SPECS` from `parameter_targets()` and
+   `parameter_specs()`. Leave `before_step` empty unless the chip needs a
+   reset; never close Ansys there.
+3. **The store**, `design_variables.json`: a copy of the file your
+   notebooks load. From then on the orchestrator writes it; change a
+   value with `campaign set ... --why`, not by hand.
+4. **MiniStudy templates**, one file per kind of study in `ministudies/`.
+   Write the MiniStudy you use in a notebook to a file, replace what
+   differs between parts of the chip by a `{blank}`, and list its values
+   at the top: `inputs: {branch: [1, 2]}`. Optionally say what each input
+   is in `template_inputs.yaml`.
+5. **Opt targets**, in `opt_targets/`: one entry per target, each with a
+   unique `name`. A study takes every target whose modes it has.
+6. **Tolerances**: give every target you care about one in `PARAM_SPECS`
+   (or on the opt target). Without a tolerance the `on_target` check
+   cannot judge it.
+7. **Check, without solving**:
+
+   ```bash
+   python -m qdesignoptimizer.orchestrator <your project> check-templates
+   ```
+
+   It fills in every template, builds the chip and lists, per study, the
+   targets it gets and anything that is wrong. Fix until it is clean.
+8. **First studies**: queue one study of each kind with
+   `add <study> --simulation-only`, run it, and check that the modes come
+   out under the names you expect.
+9. **Sequences**: put the studies you run in order into
+   `study_sequences/<name>.yaml`, then `sequence <name>`.
+
+## File reference
+
+Every file is checked when it is read: a key not listed here is refused
+with a message that names it, by `check-templates`, by `check`, and by
+the GUI's **Validate**. There are no separate schema files.
+
+**`ministudies/<name>.yaml`: a MiniStudy template**
+
+| Key | Meaning |
+| --- | --- |
+| `class` | The class to build, `qdesignoptimizer.design_analysis_types:MiniStudy`. |
+| `args` | Its arguments, as in a notebook. Nested studies are again `class` and `args`. An argument the class does not take is refused when the study is built. |
+| `inputs` | Optional. `{<blank>: [values]}`: one study per value, named `<input>.<file name>`. |
+| `opt_targets` | Optional. Opt targets for this template's studies alone, in the same form as below. |
+| `extra` | Optional. What is kept beside the arguments, such as `deliberate_open_cuts` for the study check. |
+
+A string starting with `=` is an expression read when the study starts:
+`p[...]` is a parameter target, `r[...][...]` another study's result.
+
+**`opt_targets/<name>.yaml`: the project's opt targets** (`targets:` is a list)
+
+| Key | Meaning |
+| --- | --- |
+| `name` | Required, unique in the project. |
+| `helper`, `args` | A QDO helper function and its arguments; or write the target out with the next row's keys. |
+| `target_param_type`, `involved_modes`, `design_var`, `design_var_constraint`, `prop_to`, `independent_target` | The fields of QDO's `OptTarget`. `target_param_type` is one of `freq`, `kappa`, `nonlinearity`, `charge_line_limited_t1`, `capacitance`. |
+| `tolerance` | Relative (`0.02`) or `{abs: 5.0e6}`. Wins over `PARAM_SPECS`. |
+| `simulation` | `eigenmode` or `capacitance`: the kind of study it is tuned in. |
+| `active` | `false`: carried into a study switched off. |
+| `only_in`, `not_in` | Study keys or patterns (`*.ro_bare`) it is, or is not, for. |
+| `why`, `made_by` | Notes: the reason, and the helper a written-out target came from. |
+
+**`study_sequences/<name>.yaml`: a study sequence or a loop**
+
+| Key | Meaning |
+| --- | --- |
+| `version`, `name`, `why_ordered`, `notes` | What it is, for people. |
+| `campaign` | The campaign its studies run in. |
+| `defaults` | Entry keys (below) for every study. |
+| `studies` | The entries, in order. |
+| `repeat` | Makes it a loop: `studies`, `until: {after, output}`, `set: {<design variable>: {value, range}}`, `max_rounds`, and optionally `step_after_last_round`, `analysis_retries`, `first`, `finally`. See "Loops" in the agent guide. |
+
+An entry of `studies` is a study key (`Q1.resonator_kappa`) or a mapping:
+
+| Key | Meaning |
+| --- | --- |
+| `study` | Required: the study key. |
+| `name` | A name other entries can use in `needs`. |
+| `settings` | Study settings, e.g. `iterations`, or `sweep: {<design variable>: [values]}`. The project's adapter says which settings exist. |
+| `checks` | The checks the result must pass: `on_target`, `mode_identity`. |
+| `save` | Write tuned values back: `true`, `false` or `always` (also when off target). |
+| `on_failure` | `abort` (the default) or `continue`. |
+| `needs` | Entries or queued studies that must succeed first. |
+| `analysis` | `{function, args}`: turns a sweep's points into named outputs. |
+| `simulation_only` | `true`: solve and report, tune nothing. |
+| `parameter_targets` | Parameter targets for this study alone. |
+| `notes` | Free text, shown with the study. |
+
+**Other files**
+
+| File | Content |
+| --- | --- |
+| `template_inputs.yaml` | `<name>: <description>`, or `<name>: {label, values: {<blank>: value}}`. Optional. |
+| `parameter_targets.py` | `PARAM_TARGETS` (name to number) and `PARAM_SPECS` (name to `{tolerance, unit}`). |
+| `campaigns/<key>/parameter_targets.yaml` | `<target name>: <number>`, for targets the project has. Written by `campaign target`. |
+| `fabrication.yaml` | Per qubit a measured junction resistance, inductance or energy (`qubit_1: 9 kOhm`), and optionally `gap_ueV` and `resistance_ratio`. |
+| `modes.yaml` | Per mode `kind`, `asymmetry` or `range`, for the report's frequency picture. Optional. |
+
 ## Where things are kept
 
 - The queue, the studies on hold and the results: `<project>/out/` (`queue/`, `hold/`, `completed/`, `loops/`, and what was
