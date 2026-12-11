@@ -164,8 +164,8 @@ repeat:
 adds it). Queue it with `sequence tune_g_B<g> --by claude --why "..."`
 (it becomes `L01`) and follow it with `loop L01`; its buttons are the
 person's. **This loop has not run in Ansys** (only a small Q3D loop has;
-the sweep and its fit run on the mocked `chip_g` demo): watch the first
-round's `points.json` and plot before it steps.
+the sweep and its fit are tested on a mocked anticrossing only): watch
+the first round's `points.json` and plot before it steps.
 
 ### 3. Queue one sweep study
 

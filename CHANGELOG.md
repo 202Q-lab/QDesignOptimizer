@@ -21,8 +21,7 @@ All notable changes to this project will be documented in this file.
   A Dash GUI (`qdo-orchestrator-gui`, or `python -m qdesignoptimizer.orchestrator.app`) and a CLI
   (`qdo-orchestrator`, or `python -m qdesignoptimizer.orchestrator`) drive it;
   `python -m qdesignoptimizer.orchestrator guide` prints how an agent works the queue.
-- Tutorial `tutorials/example_simulation_orchestrator/`: demo projects that run without Ansys
-  (one a sweep through an anticrossing with the coupling g fitted),
+- Tutorial `tutorials/example_simulation_orchestrator/`: a demo project that runs without Ansys,
   and the coupled-transmon and tunable-coupler chips set up for the orchestrator (with
   `Q1.qubit_resonator_scattering`, the kappa of `main_kappa_scattering_analysis.ipynb`).
 - `qdesignoptimizer.estimation.initial_design`: first guesses of resonator lengths and junction

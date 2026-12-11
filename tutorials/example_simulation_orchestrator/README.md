@@ -60,7 +60,7 @@ This folder holds four things:
 
 | Folder | Ansys? | What it is |
 | --- | --- | --- |
-| `demo/` | no | Four tiny projects that "solve" in 5 s. Start here to see the queue, the runner and the GUI work. `demo/chip_qdo` is the full QDO path with a dummy in place of Ansys; `demo/chip_g` is a sweep through an anticrossing with the coupling g fitted. |
+| `demo/` | no | One tiny project, `demo/chip_qdo`, that "solves" in 5 s: the full QDO path with a dummy in place of Ansys. Start here to see the queue, the runner and the GUI work. |
 | `coupled_transmon_chip/` | yes | The chip of `examples_coupled_transmon_chip/`, set up for the orchestrator: the same design, its studies as templates. |
 | `tunable_coupler_chip/` | yes | The chip of `examples_coupled_transmons_tunable_coupler_chip/`: two qubits, their resonators and a tunable coupler, all five modes in one eigenmode solve (`main_eigenmode_two_qubit_resonator.ipynb`). |
 | `tunable_coupler_partitioned/` | yes | The same chip, split as `main_eigenmode_two_qubit_resonator_partitioned.ipynb` splits it: qubit 1 with its resonator, qubit 2 with its resonator, and the coupler with both qubits, three smaller solves in rounds. Each partition tunes only its own targets. |
@@ -739,9 +739,7 @@ Beyond one study tuning its targets, a study can
   for. **Reanalyse** on the completed study runs its analysis again on the
   saved results, without solving in Ansys. Its status stays what it was:
   what waits for a failed study still waits, until it is queued again
-  (a sweep then reuses the points it has solved). To try one without
-  Ansys: `demo/chip_g`, study sequence `g_sweep` (a toy anticrossing,
-  eight points, under a minute);
+  (a sweep then reuses the points it has solved);
 - **read another study's results** in its parameter targets and sweep
   lists, `r['<study>']['<output>']`, with units tracked: a goal set
   relative to what was measured, e.g. a capacitance

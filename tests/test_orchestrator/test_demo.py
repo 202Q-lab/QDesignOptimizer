@@ -1,4 +1,4 @@
-"""The demo backend and the demo projects in
+"""The demo backend and the demo project in
 tutorials/example_simulation_orchestrator/demo/."""
 
 from pathlib import Path
@@ -19,7 +19,7 @@ _DEMO = (
 
 def test_the_demo_folder_opens_every_project():
     found = [Path(f).parents[1].name for f in find_adapters(_DEMO)]
-    assert found == ["chip_a", "chip_b", "chip_g", "chip_qdo"]
+    assert found == ["chip_qdo"]
 
 
 def test_a_demo_sequence_runs_and_writes_back(tmp_path):
@@ -110,27 +110,73 @@ def test_the_qdo_demo_loop_tunes_r1s_linewidth(tmp_path):
         workspace.close()
 
 
-def test_the_g_sweep_demo_fits_the_coupling_and_reports_it(tmp_path, monkeypatch):
-    """chip_g's study_sequences/g_sweep.yaml on the toy anticrossing:
-    eight points, g fitted within its target's 5%, and a report of it."""
-    import shutil
+#: A project whose solver answers with a toy anticrossing: a filter
+#: resonator RF1 falling by ``slope`` Hz per um through a readout at
+#: ``f0``, the two split by 2 g where they cross (``Lc``).
+_G_ADAPTER = """\
+import json
+from pathlib import Path
 
+from qdesignoptimizer.orchestrator.backends.demo import DemoBackend
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def make_backend():
+    store = ROOT / "store.json"
+    if not store.exists():
+        store.write_text(json.dumps({"RF1_value": "8000um"}), encoding="utf-8")
+    backend = DemoBackend(ROOT, ("RF1",))
+    backend.toy = {
+        "var": "RF1_value",
+        "Lc": 8222.8,
+        "g": 12.16e6,
+        "slope": 0.8645e6,
+        "f0": 7.0e9,
+        "noise": 2.0e4,
+    }
+    backend.params = {"RO1_RF1_g": 11.795e6}
+    backend.specs = {"RO1_RF1_g": {"tolerance": 0.05, "unit": "Hz"}}
+    return backend
+"""
+
+#: The filter's length stepped through the crossing, g fitted to it.
+_G_SWEEP = """\
+version: 1
+name: Sweep the filter through the readout, fit g
+why_ordered: one study; a sweep writes nothing back
+studies:
+- study: RF1.frequency
+  settings:
+    sweep:
+      RF1_value: [8167um, 8187um, 8207um, 8217um, 8227um, 8237um, 8257um, 8277um]
+  checks: []
+  save: false
+  analysis:
+    function: qdesignoptimizer.orchestrator.analyses:anticrossing
+    args: {var: RF1_value, near: 7.0e9, output: RO1_RF1_g}
+"""
+
+
+def test_a_sweep_through_an_anticrossing_fits_g_and_reports_it(tmp_path, monkeypatch):
+    """A sweep study with the ``anticrossing`` analysis, end to end on a
+    toy anticrossing: eight points, g fitted within its target's 5%,
+    nothing written back, and a report of it."""
     from qdesignoptimizer.orchestrator.engine import report as rp
     from qdesignoptimizer.orchestrator.engine.workspace import open_workspace
 
     monkeypatch.setenv("QDO_DEMO_SOLVE_SECONDS", "0")
     root = tmp_path / "chip_g"
-    shutil.copytree(
-        _DEMO / "chip_g",
-        root,
-        ignore=shutil.ignore_patterns("out", "store.json", "*.meta.json"),
-    )
+    (root / "simulations").mkdir(parents=True)
+    (root / "simulations" / "orchestrator.py").write_text(_G_ADAPTER, "utf-8")
+    (root / "study_sequences").mkdir()
+    (root / "study_sequences" / "g_sweep.yaml").write_text(_G_SWEEP, "utf-8")
     workspace = open_workspace([root], isolate=True)
     try:
         (project,) = workspace.projects.values()
         spec = project.backend.catalog().sequence("g_sweep")
         assert spec is not None, project.backend.catalog_problems
-        project.add_sequence(spec, why="demo")
+        project.add_sequence(spec, why="a mocked g sweep")
         final = Runner(workspace).run()
         assert final.status == st.FINISHED, final.message
         (done,) = project.queue.completed()
