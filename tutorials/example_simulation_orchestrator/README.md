@@ -793,6 +793,116 @@ it finishes), `check-templates`, `wait`, `prune` and `export`. A study's setting
 `timeout_hours`: past it the study is cut off and counts as failed. The details, for people
 and agents alike: `python -m qdesignoptimizer.orchestrator guide`.
 
+### A loop, line by line
+
+`coupled_transmon_chip/study_sequences/tune_Q1_kappa_loop.yaml` measures
+a readout linewidth and steps the coupling length until it is on target:
+
+```yaml
+version: 1
+name: Tune Q1's readout linewidth
+repeat:                         # repeat: makes the file a loop
+  studies:                      # one round: the studies run each time
+  - name: kappa                 # the name other lines use for this entry
+    study: Q1.resonator_kappa
+    simulation_only: true       # measure only: the loop does the stepping
+    settings: {iterations: 1}
+    checks: []
+    analysis:                   # turns the result into a named output
+      function: qdesignoptimizer.orchestrator.analyses:last
+      args: {parameters: {resonator_1_kappa: MHz}}
+  until: {after: kappa, output: resonator_1_kappa}
+  set:
+    design_var_coupl_length_resonator_1_tee:
+      value: "=v['design_var_coupl_length_resonator_1_tee'] * (p['resonator_1_kappa'] / r['kappa']['resonator_1_kappa']) ** 0.5"
+      range: [300um, 1200um]
+  max_rounds: 3
+```
+
+- **`until`** ends the loop: after the entry `kappa` has run, its output
+  `resonator_1_kappa` is compared with the parameter target of the same
+  name. The loop is on target when it is within that target's tolerance,
+  so the target needs one (`PARAM_SPECS`).
+- **`set`** is the step taken when it is not: each design variable gets
+  the value of its formula, kept within `range`, and is written to the
+  store. Here kappa grows about as the coupling length squared, so the
+  length is scaled by the square root of target over measured:
+  `p[...]` is the target, `r['kappa'][...]` what the entry `kappa` just
+  measured, `v[...]` the value it was measured with.
+- **`max_rounds`** stops a loop that does not get there. The last round
+  does not take its step (add `step_after_last_round: true` if it should).
+- A round may hold several studies; an entry reads an earlier one's
+  outputs with `r['<name>']` and waits for it with `needs: [<name>]`.
+- A round that cannot read `r[...]` yet (round 1 of a sweep whose window
+  is centred on the last fit) gets its own values under `first:`; a step
+  to take once on target goes under `finally:`.
+
+Queue it with `sequence tune_Q1_kappa_loop`, check it first with `check`,
+and follow it with `loop L01` or in the GUI. The agent guide's "Loops"
+has every key and what each button does.
+
+### Your own analysis
+
+An analysis is a Python function that turns a study's records into named
+outputs. Write one when the two that ship (`last`: the final value of a
+parameter; `anticrossing`: the coupling g from a sweep) do not give the
+number you want. This one gives the qubit-resonator detuning:
+
+```python
+# <project>/my_analyses.py
+def detuning(records: list, qubit: str, resonator: str) -> dict:
+    """The resonator's frequency minus the qubit's, at the last iteration."""
+    if not records:
+        return {"ok": False, "message": "no iteration finished"}
+    measured = records[-1].get("parameters") or {}
+    missing = [m for m in (qubit, resonator) if f"{m}_freq" not in measured]
+    if missing:
+        return {"ok": False, "message": f"no frequency measured for {missing}"}
+    value = measured[f"{resonator}_freq"] - measured[f"{qubit}_freq"]
+    return {"outputs": {"detuning": {"value": value, "unit": "Hz"}}}
+
+
+# What the GUI's form shows for each argument.
+detuning.ARGS = {
+    "qubit": {"about": "the qubit's mode", "kind": "text", "example": "qubit_1"},
+    "resonator": {"about": "its readout's mode", "kind": "text", "example": "resonator_1"},
+}
+
+
+def detuning_outputs(args: dict, units: dict) -> dict:
+    """The outputs detuning gives, declared before it runs."""
+    return {"detuning": {"unit": "MHz", "error": False}}
+```
+
+- **The function** gets `records`: one per iteration, or one per point
+  of a sweep. Each has the measured `parameters` (frequencies in Hz), the
+  `design_variables` it ran with and, for a sweep point, the swept
+  `values`. The other arguments are the study's `args`.
+- **It returns** `{"outputs": {<name>: {"value", "unit"}}}`, with an
+  `"error"` beside the value if it has one. `{"ok": False, "message":
+  ...}` fails the study with that message.
+- **`<function>_outputs`** beside it declares the outputs and their
+  units before the study runs. What the function returns is converted to
+  them (here Hz to MHz); an output that is not declared, or a declared
+  one that is missing, fails the study.
+- **An output named like a parameter target** is judged against it, with
+  its tolerance, and a loop's `until` can use it.
+
+Make it usable in two steps: the module must be importable where the
+adapter runs (the tutorial's adapters put the project folder on
+`sys.path`), and the project object in `simulations/orchestrator.py`
+names it, `code_modules = ("my_analyses",)`. Then a study or a sequence
+entry uses it:
+
+```yaml
+analysis:
+  function: my_analyses:detuning
+  args: {qubit: qubit_1, resonator: resonator_1}
+```
+
+**Reanalyse** on a completed study runs it again on the saved records
+without solving, which is the quick way to try a new analysis.
+
 ## Make a project for your own chip
 
 A project is a folder beside your design code. Copy
