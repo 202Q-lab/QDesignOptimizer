@@ -2,7 +2,7 @@
 
 import os
 from abc import ABC, abstractmethod
-from typing import Callable, List, Literal, Optional, Union
+from typing import Callable, List, Literal, Mapping, Optional, Union
 
 import numpy as np
 from qiskit_metal.analyses.quantization import LOManalysis
@@ -28,7 +28,9 @@ ANSYS_PICTURE_SIZE = (1600, 1000)
 GROUND_PICTURE_COLOUR = (150, 150, 150)
 
 
-def save_ansys_picture(renderer, path: Optional[str]) -> Optional[str]:
+def save_ansys_picture(
+    renderer, path: Optional[str], with_chips: bool = False
+) -> Optional[str]:
     """Save a picture of the model as an Ansys renderer drew it, from above:
     the drawn metal and the ground plane (in grey, its gaps showing), the
     substrate and the box around the chip left out.
@@ -39,6 +41,8 @@ def save_ansys_picture(renderer, path: Optional[str]) -> Optional[str]:
     Args:
         renderer: A qiskit-metal Ansys renderer (HFSS or Q3D), connected.
         path (str, optional): The .png file; None saves nothing.
+        with_chips (bool): Draw the chips' substrates too, for a field
+            plotted on their surface.
 
     Returns:
         The path when the picture was saved, else None.
@@ -56,7 +60,11 @@ def save_ansys_picture(renderer, path: Optional[str]) -> Optional[str]:
         # the components and the ground plane with its gaps, not the
         # substrate or the box around the chip.
         grounds = _ground_planes(renderer, modeler)
-        selections = ",".join(_drawn_objects(renderer, modeler) + grounds)
+        shown = _drawn_objects(renderer, modeler) + grounds
+        if with_chips:
+            chips = _chips(renderer)
+            shown += [n for n in _model_objects(modeler) if n in chips]
+        selections = ",".join(shown)
         before = {name: _colour_of(modeler, name) for name in grounds}
         for name in grounds:
             _set_colour(modeler, name, GROUND_PICTURE_COLOUR)
@@ -89,6 +97,69 @@ def save_ansys_picture(renderer, path: Optional[str]) -> Optional[str]:
         log.warning("No Ansys picture saved to %s: %s", path, error)
         return None
     return path if os.path.exists(path) else None
+
+
+#: What a field picture shows: the size of the electric field.
+FIELD_QUANTITY = "Mag_E"
+
+
+def save_field_pictures(
+    renderer,
+    setup_name: str,
+    modes: Mapping[str, int],
+    path_of: Callable[[str], Optional[str]],
+) -> List[str]:
+    """Save a picture of each eigenmode's field: the size of its electric
+    field, |E|, on the chips' surface, drawn over the model from above as
+    ``save_ansys_picture`` draws it. Ansys plots the field of one mode at a
+    time, so each mode is picked in turn; each plot is deleted after its
+    picture.
+
+    Never raises: a missing field picture must not fail the simulation.
+
+    Args:
+        renderer: A qiskit-metal HFSS renderer whose eigenmode setup has
+            solved.
+        setup_name (str): That setup's name.
+        modes (Mapping[str, int]): Each mode's name and its eigenmode index,
+            counted from 0 (in the order of frequency).
+        path_of (Callable): A mode's name to the .png file for it; None saves
+            none for it.
+
+    Returns:
+        The paths of the pictures saved.
+    """
+    saved: List[str] = []
+    for mode, index in sorted(modes.items(), key=lambda item: item[1]):
+        path = path_of(mode)
+        if not path:
+            continue
+        plots: List[str] = []
+        try:
+            renderer.set_mode(int(index) + 1, setup_name)
+            for chip in sorted(_chips(renderer)):
+                plot = f"qdo_{FIELD_QUANTITY}_{int(index) + 1}_{chip}"
+                renderer.plot_fields(
+                    chip, name=f"NAME:{plot}", QuantityName=FIELD_QUANTITY
+                )
+                plots.append(plot)
+            # plot_fields says nothing when it could not plot: ask Ansys.
+            made = [
+                str(n) for n in renderer.pinfo.design._fields_calc.GetFieldPlotNames()
+            ]  # pylint: disable=protected-access
+            if not any(plot in made for plot in plots):
+                raise RuntimeError("Ansys made no field plot")
+            if save_ansys_picture(renderer, path, with_chips=True):
+                saved.append(path)
+        except Exception as error:  # pylint: disable=broad-exception-caught
+            log.warning("No field picture of %s saved to %s: %s", mode, path, error)
+        finally:
+            if plots:
+                try:
+                    renderer.clear_fields(plots)
+                except Exception:  # pylint: disable=broad-exception-caught
+                    pass
+    return saved
 
 
 def _chips(renderer) -> set:

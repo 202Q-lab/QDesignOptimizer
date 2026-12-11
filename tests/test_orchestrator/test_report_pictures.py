@@ -340,3 +340,102 @@ def test_the_report_says_why_a_study_has_no_final_layout(tmp_path, monkeypatch):
     assert qdo_record.NO_LAYOUT in simulation["layout"]
     run = {**_run(tmp_path, []), "simulation": simulation}
     assert "**No final layout:** Building" in rp.full([run])
+
+
+class _FieldRenderer(_Renderer):
+    """What save_field_pictures asks of an HFSS renderer that has solved."""
+
+    def __init__(self, fail=False, plots=True):
+        super().__init__(fail)
+        self.made = []
+        self.calls = []
+        self.plots = plots
+        fields = SimpleNamespace(GetFieldPlotNames=lambda: list(self.made))
+        self.pinfo = SimpleNamespace(design=SimpleNamespace(_fields_calc=fields))
+
+    def set_mode(self, mode, setup_name):
+        self.calls.append(("mode", mode, setup_name))
+
+    def plot_fields(self, object_name, name=None, QuantityName=None):  # noqa: N803
+        self.calls.append(("plot", object_name, name, QuantityName))
+        if self.plots:
+            self.made.append(name.split(":", 1)[1])
+
+    def clear_fields(self, names):
+        self.calls.append(("clear", list(names)))
+        self.made = [n for n in self.made if n not in names]
+
+
+def test_each_modes_field_is_pictured_on_the_chip_and_then_cleared(tmp_path):
+    from qdesignoptimizer.sim_capacitance_matrix import save_field_pictures
+
+    renderer = _FieldRenderer()
+    saved = save_field_pictures(
+        renderer,
+        "Setup",
+        {"resonator_1": 1, "qubit_1": 0},
+        lambda mode: str(tmp_path / f"hfss_2_E_{mode}.png"),
+    )
+    assert [Path(p).name for p in saved] == [
+        "hfss_2_E_qubit_1.png",
+        "hfss_2_E_resonator_1.png",
+    ]
+    # Ansys counts modes from 1; the field is plotted on the chip's surface.
+    assert renderer.calls[:3] == [
+        ("mode", 1, "Setup"),
+        ("plot", "main", "NAME:qdo_Mag_E_1_main", "Mag_E"),
+        ("clear", ["qdo_Mag_E_1_main"]),
+    ]
+    assert renderer.made == []
+    # The chip is drawn too, so the field on its surface shows.
+    assert renderer.modeler._modeler.selections[0].split(",")[-1] == "main"
+
+
+def test_a_field_picture_that_fails_does_not_fail_the_simulation(tmp_path):
+    from qdesignoptimizer.sim_capacitance_matrix import save_field_pictures
+
+    path = lambda mode: str(tmp_path / f"{mode}.png")  # noqa: E731
+    # Ansys made no plot (plot_fields only logs then): no field-less picture.
+    renderer = _FieldRenderer(plots=False)
+    assert save_field_pictures(renderer, "Setup", {"qubit_1": 0}, path) == []
+    assert not (tmp_path / "qubit_1.png").exists()
+    # The export fails: nothing saved, the plot still cleared.
+    renderer = _FieldRenderer(fail=True)
+    assert save_field_pictures(renderer, "Setup", {"qubit_1": 0}, path) == []
+    assert renderer.made == []
+    assert (
+        save_field_pictures(_FieldRenderer(), "Setup", {"qubit_1": 0}, lambda m: None)
+        == []
+    )
+
+
+def test_the_report_shows_each_modes_field_after_the_model(tmp_path):
+    shots = tmp_path / qdo_record.ANSYS
+    shots.mkdir()
+    for name in (
+        "hfss_1",
+        "hfss_2",
+        "hfss_1_E_qubit_1",
+        "hfss_2_E_resonator_1",
+        "hfss_2_E_qubit_1",
+    ):
+        (shots / f"{name}.png").write_bytes(PNG)
+    pictures = qdo_record.final_pictures(tmp_path)
+    assert [Path(p["path"]).name for p in pictures] == [
+        "hfss_2.png",
+        "hfss_2_E_qubit_1.png",
+        "hfss_2_E_resonator_1.png",
+    ]
+    assert pictures[1]["title"] == "Electric field of qubit_1 (iteration 2)"
+
+
+def test_a_study_card_shows_the_model_not_a_field():
+    from qdesignoptimizer.orchestrator.engine import flow
+
+    run = {
+        "pictures": [
+            {"path": "ansys/hfss_1_E_qubit_1.png"},
+            {"path": "ansys/hfss_1.png"},
+        ]
+    }
+    assert Path(flow._model_picture(run)) == Path("ansys/hfss_1.png")

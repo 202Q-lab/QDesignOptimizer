@@ -8,7 +8,8 @@
   run, as the solve was about to draw it;
 * ``study.log`` -- every log line written while the study ran;
 * ``ansys/`` -- the model as Ansys drew it, each iteration
-  (``hfss_<n>.png``, ``q3d_<study>_<n>.png``);
+  (``hfss_<n>.png``, ``q3d_<study>_<n>.png``), and each eigenmode's
+  electric field after the solve (``hfss_<n>_E_<mode>.png``);
 * ``layout/`` -- the design as it ran last, as it would be made
   (``final.gds``), and a close-up of each Josephson junction drawn from
   that file (``jj_<component>.png``);
@@ -425,7 +426,8 @@ def _metal_at(polygons, scale, point) -> bool:
 
 def final_pictures(folder: Path) -> list[dict]:
     """The pictures a report shows of a completed study: the model as
-    Ansys drew it in the last iteration (HFSS, then each Q3D study), each
+    Ansys drew it in the last iteration (HFSS and each mode's field, then
+    each Q3D study), each
     scattering study's S curve with its fit, then the junction close-ups from ``layout/final.gds``. ``[{"title",
     "path", "caption"}]``, only files that exist."""
     folder = Path(folder)
@@ -438,6 +440,11 @@ def final_pictures(folder: Path) -> list[dict]:
         kind, iteration = match.group(1), int(match.group(2))
         if kind not in latest or iteration > latest[kind][0]:
             latest[kind] = (iteration, path)
+    fields: dict[int, list[tuple[str, Path]]] = {}
+    for path in (folder / ANSYS).glob("hfss_*_E_*.png"):
+        match = re.fullmatch(r"hfss_(\d+)_E_(.+)", path.stem)
+        if match:
+            fields.setdefault(int(match.group(1)), []).append((match.group(2), path))
     for kind in sorted(latest, key=lambda k: (k != "hfss", k)):
         iteration, path = latest[kind]
         what = (
@@ -453,6 +460,17 @@ def final_pictures(folder: Path) -> list[dict]:
                 f"{ANSYS}/{path.name}",
             }
         )
+        if kind == "hfss":
+            for mode, field in sorted(fields.get(iteration, [])):
+                out.append(
+                    {
+                        "title": f"Electric field of {mode} (iteration {iteration})",
+                        "path": field,
+                        "caption": "the size of the electric field, |E|, on the "
+                        "chip's surface, as Ansys solved it in the last "
+                        f"iteration, {ANSYS}/{field.name}",
+                    }
+                )
     scattering: dict[str, tuple[int, Path]] = {}
     for path in (folder / SCATTERING).glob("*.png"):
         match = re.fullmatch(r"(.+)_(\d+)", path.stem)

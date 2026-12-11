@@ -36,6 +36,7 @@ from qdesignoptimizer.sim_capacitance_matrix import (
     ModeDecayStudy,
     ResonatorDecayIntoWaveguideStudy,
     save_ansys_picture,
+    save_field_pictures,
 )
 from qdesignoptimizer.sim_plot_progress import plot_progress  # type: ignore
 from qdesignoptimizer.sim_scattering_parameters import ScatteringParametersStudy
@@ -272,7 +273,8 @@ class DesignAnalysis:
         ansys_pictures (str, optional): A folder: every eigenmode and capacitance render in
             Ansys saves a picture of the model there, ``hfss_<iteration>.png`` for the
             eigenmode model and ``q3d_<study>_<iteration>.png`` for each capacitance study
-            (a scattering study's render saves none). None (the default) saves
+            (a scattering study's render saves none). After each eigenmode solve, the
+            electric field of each simulated mode, ``hfss_<iteration>_E_<mode>.png``. None (the default) saves
             none, unless ``DesignAnalysis.ansys_pictures_default`` names a folder.
         is_part_of_partitioned_optimization (bool): Whether the optimization is a partition of part of
         a larger system. True: will disable automatic checks for which modes are required.
@@ -623,6 +625,7 @@ class DesignAnalysis:
         eig_results["Kappas (Hz)"] = eig_results["Kappas (kHz)"] * 1e3
 
         self._identify_modes(eig_results)
+        self._save_field_pictures()
         self._update_optimized_params(eig_results)
 
         return eig_results
@@ -1233,6 +1236,21 @@ class DesignAnalysis:
     def _iteration(self) -> int:
         """The number of the iteration being simulated (1 for the first)."""
         return len(self.optimization_results) + 1
+
+    def _save_field_pictures(self):
+        """With a folder for Ansys pictures: each simulated mode's electric
+        field, ``hfss_<iteration>_E_<mode>.png``."""
+        if not self.ansys_pictures:
+            return
+        iteration = self._iteration()
+        save_field_pictures(
+            self.renderer,
+            self.setup.name,
+            self._get_mode_idx_map(),
+            lambda mode: self.ansys_picture_path(
+                f"hfss_{iteration}_E_{''.join(c if c.isalnum() else '_' for c in str(mode))}"
+            ),
+        )
 
     def ansys_picture_path(self, name: str) -> Optional[str]:
         """Where the Ansys picture ``name`` goes (None: no pictures kept)."""
