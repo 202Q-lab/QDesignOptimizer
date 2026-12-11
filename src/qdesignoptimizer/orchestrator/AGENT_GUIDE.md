@@ -494,6 +494,21 @@ and writes them to `out/reports/`; its table has a row per qubit with
 columns for the fabricated junction. Do not change `fabrication.yaml`
 (`--fab`) unless the person gives you the values.
 
+A junction given as a room-temperature resistance is converted by
+Ambegaokar-Baratoff, `Ej / h = Δ / (8 e Rn · ratio)`. The defaults are
+the 202Q-lab process's: gap Δ = 206 µeV and ratio = 1.27 (the
+junction's resistance cold over warm); they are `ALUMINIUM_GAP_EV` and
+`RESISTANCE_RATIO` in `qdesignoptimizer/estimation/junction.py`. For
+another process the person adds two lines to the project's
+`fabrication.yaml`:
+
+    gap_ueV: 200
+    resistance_ratio: 1.2      # 1 for a resistance measured cold
+
+The report's note under the table states the formula, the gap and the
+ratio it used. When you quote a fabricated Ej or a frequency estimated
+from it, quote those two numbers with it.
+
 When you report back, name the studies by id, quote the numbers from
 `result.json`, and say what you would queue next and why. Queue it only
 with `--why`, so the person can check it in the GUI.

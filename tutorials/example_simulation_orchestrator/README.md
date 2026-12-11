@@ -593,8 +593,11 @@ The table's last columns are for fabrication. Give each junction as it
 was made, as Ej (`12.5 GHz`), its normal resistance Rn (`8.1 kOhm`,
 converted by Ambegaokar-Baratoff with a gap of 206 µeV and the
 resistance taken 1.27 times as large cold as measured at room
-temperature; set `gap_ueV` and `resistance_ratio` to your process's,
-the ratio to 1 for a resistance measured cold) or Lj (`14 nH`). The table then estimates each qubit's
+temperature: `Ej / h = Δ / (8 e Rn · 1.27)`; for another process add
+`gap_ueV: <µeV>` and `resistance_ratio: <number>` as lines of
+`fabrication.yaml`, the ratio 1 for a resistance measured cold) or Lj
+(`14 nH`). A note under the table states the formula and the values
+used. The table then estimates each qubit's
 frequency with that junction, rescaling the simulated one:
 `f01' = (f01 + α) · sqrt(Ej' / Ej) − α`. What you give is kept in the
 project's `fabrication.yaml`, so every report after uses it:

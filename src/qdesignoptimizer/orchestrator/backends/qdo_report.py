@@ -212,11 +212,13 @@ def table(
             "rescaling at its operating point (an estimate)."
         )
         notes.append(
-            "Fabricated: Ej (GHz), a normal resistance Rn (kOhm, by "
-            f"Ambegaokar-Baratoff, gap {gap * 1e6:g} µeV"
+            "Fabricated: Ej (GHz), a normal resistance Rn (kOhm) or Lj (nH), "
+            "set in the project's fabrication.yaml or in the GUI. From Rn by "
+            "Ambegaokar-Baratoff, Ej / h = Δ / (8 e Rn), with "
+            f"gap {gap * 1e6:g} µeV"
             + (f", Rn taken {ratio:g} times as large when cold" if ratio != 1 else "")
-            + ") or Lj (nH); "
-            "set in the project's fabrication.yaml or in the GUI."
+            + " (gap_ueV and resistance_ratio in fabrication.yaml change them); "
+            "from Lj, Ej = (Φ0 / 2π)² / Lj."
         )
         if any(e["band"] for e in elements):
             notes.append(
