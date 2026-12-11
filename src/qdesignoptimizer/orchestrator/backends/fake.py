@@ -379,7 +379,7 @@ class FakeBackend(SwitchableStore):
     def parameter_targets(self, campaign: str | None = None) -> dict[str, Any]:
         """The project's targets, with those of ``campaign`` on top (None:
         the campaign of the call under way)."""
-        return {**self.params, **self.campaign_targets(campaign)}
+        return self.with_campaign_targets(self.params, campaign)
 
     def parameter_specs(self) -> dict[str, dict]:
         return {k: dict(v) for k, v in self.specs.items()}

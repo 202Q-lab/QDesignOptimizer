@@ -39,6 +39,8 @@ writes it; the engine never reads a store itself.
 from __future__ import annotations
 
 import json
+import math
+import os
 import re
 import shutil
 from dataclasses import dataclass
@@ -257,12 +259,52 @@ def target_layers(project_root: Path, key: str) -> list[tuple[str, dict[str, flo
             raise CampaignError(f"{path}: cannot be read: {exc}") from exc
         if not isinstance(data, dict):
             raise CampaignError(f"{path}: must be a mapping of targets to numbers")
-        for name, value in data.items():
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
-                raise CampaignError(f"{path}: {name} is not a number ({value!r})")
         if data:
-            found.append((part_key, {str(k): v for k, v in data.items()}))
+            found.append(
+                (part_key, {str(k): _target(path, k, v) for k, v in data.items()})
+            )
     return found
+
+
+def _target(path: Path, name, value) -> float:
+    """A target's value from its file: a number, also one YAML reads as
+    text (``6.5e9``: YAML wants ``6.5e+9``). Not NaN or infinite.
+
+    Raises:
+        CampaignError: For anything else.
+    """
+    number = None
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        number = float(value)
+    elif isinstance(value, str):
+        try:
+            number = float(value.replace("_", ""))
+        except ValueError:
+            number = None
+    if number is None or not math.isfinite(number):
+        raise CampaignError(f"{path}: {name} is not a number ({value!r})")
+    return value if isinstance(value, int) else number
+
+
+def check_targets(project_root: Path, key: str, known) -> None:
+    """Refuse a campaign target the project has no target for (a
+    misspelt name would be ignored, and the study judged against the
+    project's value).
+
+    Raises:
+        CampaignError: Naming the campaign, the names and what to do.
+    """
+    known = set(known)
+    for part_key, own in target_layers(project_root, key):
+        unknown = sorted(set(own) - known)
+        if unknown:
+            raise CampaignError(
+                f"campaign {part_key} sets parameter target(s) {unknown}, which "
+                f"the project does not have: correct "
+                f"{folder_of(project_root, part_key) / TARGETS_FILE}, or take "
+                f"them out with: campaign target {part_key} "
+                + " ".join(f"{name}=" for name in unknown)
+            )
 
 
 def targets_of(project_root: Path, key: str) -> dict[str, float]:
@@ -315,10 +357,20 @@ def set_targets(  # pylint: disable=too-many-arguments,too-many-positional-argum
     if not changed:
         return {}
     meta_path = folder / TARGETS_META
-    try:
-        meta = json.loads(meta_path.read_text("utf-8"))
-    except (OSError, ValueError):
-        meta = {}
+    meta = {}
+    if meta_path.exists():
+        try:
+            meta = json.loads(meta_path.read_text("utf-8"))
+        except (OSError, ValueError) as exc:
+            raise CampaignError(
+                f"{meta_path}: cannot be read ({exc}): correct or remove it first; "
+                "it is the record of who set each target"
+            ) from exc
+        if not isinstance(meta, dict):
+            raise CampaignError(
+                f"{meta_path}: must be a mapping of targets to their records: "
+                "correct or remove it first"
+            )
     for name, value in changed.items():
         record = {
             "value": value,
@@ -327,24 +379,34 @@ def set_targets(  # pylint: disable=too-many-arguments,too-many-positional-argum
             "why": why,
             "written": written,
         }
-        meta.setdefault(name, []).append(record)
+        if not isinstance(meta.get(name), list):
+            meta[name] = []
+        meta[name].append(record)
         if value is None:
             own.pop(name, None)
         else:
             own[name] = value
     path = folder / TARGETS_FILE
+    # The record first: a target is never set without one.
+    _replace(meta_path, json.dumps(meta, indent=2) + "\n")
     if own:
-        path.write_text(
+        _replace(
+            path,
             f"# Parameter targets of campaign {key}, on top of the project's\n"
             "# (and its parent campaigns'). Its studies run against them.\n"
             '# Set with: campaign target <key> NAME=VALUE --why "..."\n'
             + yaml.safe_dump(own, sort_keys=True),
-            encoding="utf-8",
         )
     elif path.exists():
         path.unlink()
-    meta_path.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     return changed
+
+
+def _replace(path: Path, text: str) -> None:
+    """Write ``text`` to ``path`` whole or not at all."""
+    part = path.with_name(path.name + ".part")
+    part.write_text(text, encoding="utf-8")
+    os.replace(part, path)
 
 
 def _meta_of(store: Path) -> Path:

@@ -15,6 +15,7 @@ adapter's code. ``add_sequence`` queues every study of one.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 from dataclasses import replace
@@ -372,7 +373,14 @@ class Project:
                 "(parameter_targets.py): set a campaign's"
             )
         base = self._project_targets()
-        missing = sorted(set(values) - set(base))
+        # Taking one out is always allowed: a misspelt name written by
+        # hand, or a target the project has dropped since.
+        missing = sorted(
+            name
+            for name, value in values.items()
+            if name not in base
+            and not (value is None or (isinstance(value, str) and not value.strip()))
+        )
         if missing:
             raise QueueError(f"the project has no parameter target {missing}")
         numbers: dict[str, float | None] = {}
@@ -384,6 +392,8 @@ class Project:
                 if isinstance(value, bool):
                     raise ValueError
                 numbers[name] = float(value)
+                if not math.isfinite(numbers[name]):
+                    raise ValueError
             except (TypeError, ValueError):
                 raise QueueError(
                     f"{name}: {value!r} is not a number (targets are plain "

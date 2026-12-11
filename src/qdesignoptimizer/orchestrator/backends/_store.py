@@ -399,6 +399,22 @@ class SwitchableStore:
         key = self.campaign_now if campaign is None else campaign
         return cp.targets_of(self.project_root, key) if key else {}
 
+    def with_campaign_targets(self, base: dict, campaign: str | None = None) -> dict:
+        """``base`` (the project's targets) with those of ``campaign`` on
+        top (None: the campaign of the call under way).
+
+        Raises:
+            CampaignError: For a campaign target the project does not
+                have, or a file that cannot be read.
+        """
+        from ..engine import campaign as cp
+
+        key = self.campaign_now if campaign is None else campaign
+        if not key:
+            return dict(base)
+        cp.check_targets(self.project_root, key, base)
+        return {**base, **cp.targets_of(self.project_root, key)}
+
     def campaign_target_sources(self, campaign: str | None = None) -> dict[str, str]:
         """``{target: the campaign that sets it}`` for ``campaign_targets``."""
         from ..engine import campaign as cp

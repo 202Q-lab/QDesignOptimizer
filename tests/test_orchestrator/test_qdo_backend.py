@@ -924,6 +924,15 @@ def test_a_campaign_study_runs_against_its_campaign_s_parameter_targets(tiny):
     assert backend.value_sources("parameter_targets.yaml") == {}
     project_kappa = qdo_project.parameter_targets()["resonator_x_kappa"]
     assert project_kappa != pytest.approx(2e6)
+    # A queued study is shown as it would run: with its campaign's target.
+    shown = backend._study_in(  # pylint: disable=protected-access
+        project.queue.folder(in_campaign)
+    )
+    assert shown.delta_f == pytest.approx(2e-3)
+    shown = backend._study_in(  # pylint: disable=protected-access
+        project.queue.folder(outside)
+    )
+    assert shown.delta_f != pytest.approx(2e-3)
     Runner(project).run()
     by_id = {f.name: f for f in project.queue.completed()}
     ran = {

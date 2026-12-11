@@ -1537,7 +1537,7 @@ def _loop_row(variable: dict, made: dict, backend, links: dict[str, str]) -> lis
             tolerance = (
                 f" ± {judged['tolerance']:.3g} {judged.get('unit') or ''}".rstrip()
             )
-    wanted = _loop_target(backend, output, judged)
+    wanted = _loop_target(backend, output, judged, made.get("campaign") or "")
     reached = ""
     if judged.get("value") is not None:
         reached = _readable(judged["value"], judged.get("unit"))
@@ -1586,7 +1586,7 @@ def _loop_row(variable: dict, made: dict, backend, links: dict[str, str]) -> lis
     ]
 
 
-def _loop_target(backend, output: str, judged: dict) -> str:
+def _loop_target(backend, output: str, judged: dict, campaign: str = "") -> str:
     """The target a loop's study was judged against, from how far it was
     from it; the target as it is now for one not judged yet."""
     value, off = judged.get("value"), judged.get("deviation")
@@ -1597,7 +1597,13 @@ def _loop_target(backend, output: str, judged: dict) -> str:
             return _readable(value - off, judged.get("unit"))
     targets = getattr(backend, "parameter_targets", None)
     try:
-        wanted = dict(targets() or {}).get(output) if targets else None
+        if targets is None:
+            found = {}
+        elif campaign:
+            found = targets(campaign=campaign)
+        else:
+            found = targets()  # also a backend whose hook takes no campaign
+        wanted = dict(found or {}).get(output)
     except Exception:  # noqa: BLE001
         wanted = None
     return "" if wanted is None else _target_text(backend, output, wanted)

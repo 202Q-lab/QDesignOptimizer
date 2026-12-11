@@ -2162,7 +2162,7 @@ class QDOBackend(SwitchableStore):
         """The parameter targets a study runs against before its own: the
         project's, with those of ``campaign`` on top (None: the campaign
         of the call under way; "": the project's alone)."""
-        return {**self.project.parameter_targets(), **self.campaign_targets(campaign)}
+        return self.with_campaign_targets(self.project.parameter_targets(), campaign)
 
     def parameter_targets(self, campaign: str | None = None) -> dict[str, Any]:
         """The parameter targets (``p`` in a loop's ``set:``): the
@@ -2262,7 +2262,13 @@ class QDOBackend(SwitchableStore):
     def _study_in(self, folder: Path):
         """The MiniStudy of a study folder, ``=`` values filled in as it
         would run now: with its own overrides of the targets and design
-        variables (in a completed folder, the values it ran with)."""
+        variables (in a completed folder, the values it ran with), on
+        top of its campaign's targets and store."""
+        campaign = self.campaign_now or _campaign_in(folder)
+        with self.store_of(campaign or None):
+            return self._study_in_now(folder)
+
+    def _study_in_now(self, folder: Path):
         ignored: list[str] = []
         return self._load_study(
             yaml.safe_load((folder / MINISTUDY).read_text("utf-8")),
@@ -3602,6 +3608,17 @@ def _returns_one_target(fn) -> bool:
         else getattr(annotation, "__name__", str(annotation))
     )
     return str(text).split(".")[-1] == "OptTarget"
+
+
+def _campaign_in(folder: Path) -> str:
+    """The campaign of the study in ``folder`` (its ``job.yaml``'s), ""
+    for the project's own or a folder that does not say."""
+    try:
+        data = yaml.safe_load((Path(folder) / "job.yaml").read_text("utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return ""
+    campaign = data.get("campaign") if isinstance(data, dict) else ""
+    return campaign if isinstance(campaign, str) else ""
 
 
 def _plain(params: dict) -> dict:

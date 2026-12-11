@@ -187,3 +187,110 @@ def test_the_report_names_the_targets_a_campaign_sets(project):
     assert "## Parameter targets of the campaign" in text
     assert "6.5e+09" in text and "5e+09" in text and "campaign high_readout" in text
     assert rp._campaign_target_lines({}, "##") == []  # pylint: disable=protected-access
+
+
+def test_a_broken_targets_file_fails_the_study_that_would_use_it(project):
+    project.new_campaign("high_readout")
+    folder = project.root / "campaigns" / "high_readout"
+    (folder / PARAMS).write_text("A_freq: 6.5GHz\n", "utf-8")
+    job_id = project.add("A.calibrate", campaign="high_readout")
+    Runner(project).run()
+    (done,) = (f for f in project.queue.completed() if f.name.startswith(job_id))
+    result = json.loads((done / "result.json").read_text("utf-8"))
+    assert result["status"] == "failed"
+    assert "A_freq is not a number" in json.dumps(result)
+
+
+def test_a_target_written_by_hand_as_6_5e9_is_read_as_a_number(project):
+    """YAML reads ``6.5e9`` as text (it wants ``6.5e+9``): the notation
+    the CLI takes is taken in the file too."""
+    project.new_campaign("high_readout")
+    folder = project.root / "campaigns" / "high_readout"
+    (folder / PARAMS).write_text("A_freq: 6.5e9\nB_freq: 7\n", "utf-8")
+    assert project.backend.parameter_targets(campaign="high_readout") == {
+        "A_freq": 6.5e9,
+        "B_freq": 7,
+    }
+    job_id = project.add("A.calibrate", campaign="high_readout")
+    Runner(project).run()
+    assert _ran_against(project, job_id)["A_freq"] == 6.5e9
+
+
+def test_a_misspelt_target_in_the_file_is_refused_and_can_be_taken_out(project):
+    project.new_campaign("high_readout")
+    folder = project.root / "campaigns" / "high_readout"
+    (folder / PARAMS).write_text("A_frq: 6.5e+9\n", "utf-8")
+    with pytest.raises(cp.CampaignError, match="A_frq.*does not have"):
+        project.backend.parameter_targets(campaign="high_readout")
+    # The project's own targets are not touched by it.
+    assert project.backend.parameter_targets(campaign="")["A_freq"] == 5e9
+    # Setting an unknown name is still refused; taking one out is not.
+    with pytest.raises(QueueError, match="no parameter target"):
+        project.set_targets("high_readout", {"A_frq": 1.0}, why="x")
+    assert project.set_targets("high_readout", {"A_frq": None}, why="a typo") == {
+        "A_frq": None
+    }
+    assert not (folder / PARAMS).exists()
+    assert project.backend.parameter_targets(campaign="high_readout")["A_freq"] == 5e9
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf", float("nan")])
+def test_a_target_that_is_not_finite_is_refused(project, value):
+    project.new_campaign("high_readout")
+    with pytest.raises(QueueError, match="not a number"):
+        project.set_targets("high_readout", {"A_freq": value}, why="x")
+    folder = project.root / "campaigns" / "high_readout"
+    assert not (folder / PARAMS).exists()
+    (folder / PARAMS).write_text("A_freq: .nan\n", "utf-8")
+    with pytest.raises(cp.CampaignError, match="A_freq is not a number"):
+        project.backend.parameter_targets(campaign="high_readout")
+
+
+@pytest.mark.parametrize("text", ["{not json", "[]"])
+def test_a_broken_record_is_not_overwritten(project, text):
+    project.new_campaign("high_readout")
+    meta = project.root / "campaigns" / "high_readout" / cp.TARGETS_META
+    meta.write_text(text, "utf-8")
+    with pytest.raises(QueueError, match="correct or remove it first"):
+        project.set_targets("high_readout", {"A_freq": 6.5e9}, why="x")
+    assert meta.read_text("utf-8") == text
+    assert not (meta.parent / PARAMS).exists()
+
+
+def test_a_loop_in_a_campaign_steps_towards_its_campaign_s_target(tmp_path):
+    """``p[...]`` in a loop's ``set:`` and the ``until`` verdict use the
+    campaign's target: a loop whose file names a campaign tunes for it."""
+    from qdesignoptimizer.orchestrator.engine import loop as lp
+    from qdesignoptimizer.orchestrator.engine.sequence import parse_sequence
+
+    from . import test_loops as tl
+
+    project = make_project(tmp_path / "p")
+    project.backend.store_path.write_text(
+        json.dumps({"A_value": "8000um", "B_value": "120um"}), "utf-8"
+    )
+    project.backend.params = {"RO1_RF1_g": 11.795e6, "RO1_RF1_delta": 20e6}
+    project.backend.specs = {
+        "RO1_RF1_g": {"tolerance": 0.05, "unit": "Hz"},
+        "RO1_RF1_delta": {"unit": "Hz"},
+    }
+    project.backend.toy = dict(tl.TOY)
+    project.new_campaign("stronger", own_store=False)
+    # The toy's g is 12.16 MHz * B / 100um: 13.376 MHz needs B = 110um.
+    project.set_targets("stronger", {"RO1_RF1_g": 13.376e6}, why="a stronger g")
+    spec = parse_sequence(
+        {
+            "version": 1,
+            "name": "Tune g",
+            "campaign": "stronger",
+            # pylint: disable-next=protected-access
+            "repeat": tl._repeat(),
+        },
+        "tune_g",
+    )
+    loop_id = project.add_loop(spec, why="tune g")
+    Runner(project).run()
+    state = lp.load(project, loop_id)
+    assert state["status"] == lp.CONVERGED, state["message"]
+    step = state["history"][0]["step"]["values"]["B_value"]
+    assert float(step.replace("um", "")) == pytest.approx(110.0, rel=2e-3)
