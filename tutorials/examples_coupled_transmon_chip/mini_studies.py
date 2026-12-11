@@ -144,7 +144,7 @@ def get_mini_study_res_feedline(group: int):
         resonator_name=f"second_cpw_name_tee_{group}_",  # These names must be found from the model list in Ansys
         waveguide_name=f"prime_cpw_name_tee_{group}_",
         impedance_ohm=50,
-        resonator_type="lambda_4",
+        resonator_type="lambda_2",  # open at both ends: the tee and the qubit
         qiskit_component_names=qiskit_component_names,
         open_pins=[
             (n.name_mode(resonator), "start"),

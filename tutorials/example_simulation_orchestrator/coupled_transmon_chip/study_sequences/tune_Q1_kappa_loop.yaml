@@ -1,0 +1,29 @@
+# A loop: qubit 1's readout linewidth measured in Q3D and the
+# resonator's coupling to the feedline stepped, round after round, until
+# kappa is within 10% of its target (1 MHz, PARAM_SPECS). One round is a
+# few minutes.
+#
+# Q3D gives 0.28 MHz at a coupling of 600 um and 0.51 MHz at 805 um, so
+# 1 MHz takes about 1100 um. If kappa is already within tolerance the loop
+# is on target in round 1. To see it step, start it off target first:
+#   python -m qdesignoptimizer.orchestrator <this project> campaign set design_var_coupl_length_resonator_1_tee=600um --why "start the loop off target"
+# Then (tests/test_orchestrator/test_ansys.py runs exactly this file):
+#   python -m qdesignoptimizer.orchestrator <this project> sequence tune_Q1_kappa_loop
+version: 1
+name: Tune Q1's readout linewidth
+repeat:
+  studies:
+  - name: kappa
+    study: Q1.resonator_kappa
+    simulation_only: true     # measure only: the loop does the stepping
+    settings: {iterations: 1}
+    checks: []
+    analysis:
+      function: qdesignoptimizer.orchestrator.analyses:last
+      args: {parameters: {resonator_1_kappa: MHz}}
+  until: {after: kappa, output: resonator_1_kappa}
+  set:                        # kappa grows about as coupling ** 2
+    design_var_coupl_length_resonator_1_tee:
+      value: "=v['design_var_coupl_length_resonator_1_tee'] * (p['resonator_1_kappa'] / r['kappa']['resonator_1_kappa']) ** 0.5"
+      range: [300um, 1200um]
+  max_rounds: 3

@@ -6,6 +6,28 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- `qdesignoptimizer.orchestrator`: a queue of QDO studies run one at a time. A study is a
+  folder of editable YAML files made from a project's MiniStudy and opt-target templates; one
+  that ends on target writes its tuned design variables back for the next. With it come study
+  sequences, loops (studies repeated until an output is on target), parameter sweeps, analyses
+  of a study's results, campaigns with their own design variables and parameter targets, and
+  reports (Markdown, PDF).
+  Each study keeps the design code and package versions it ran with, and a value found
+  before the design code changed is marked so. A study with a scattering parameters study
+  keeps its S curve with the resonator fit over it, and its report shows the last one.
+  The study check refuses a capacitance study that grounds a conductor it names (a pin on it
+  missing from `open_pins`), and the `mode_identity` check fails a study in which a junction
+  participates more in another mode than its own.
+  A Dash GUI (`qdo-orchestrator-gui`, or `python -m qdesignoptimizer.orchestrator.app`) and a CLI
+  (`qdo-orchestrator`, or `python -m qdesignoptimizer.orchestrator`) drive it;
+  `python -m qdesignoptimizer.orchestrator guide` prints how an agent works the queue.
+- Tutorial `tutorials/example_simulation_orchestrator/`: a demo project that runs without Ansys,
+  and the coupled-transmon and tunable-coupler chips set up for the orchestrator (with
+  `Q1.qubit_resonator_scattering`, the kappa of `main_kappa_scattering_analysis.ipynb`).
+- `qdesignoptimizer.estimation.initial_design`: first guesses of resonator lengths and junction
+  inductances from the target frequencies; `estimation.junction`: a transmon's or SQUID's
+  frequency from its junction's Ej, Lj or normal resistance.
+- `DesignAnalysis(ansys_pictures=...)` saves a picture of the model at every render in Ansys.
 - Scattering parameter studies, which extract the kappa of a resonator by fitting a driven-modal
   simulation (`ScatteringParametersStudy`, set through `MiniStudy.scattering_parameters_studies`).
   `MiniStudy` raises an error if they are combined with `surface_properties`, or if their
@@ -29,6 +51,7 @@ All notable changes to this project will be documented in this file.
   very different kappa than the earlier simulations of the iteration
 
 ### Changed
+- New dependencies: `dash` (the orchestrator GUI) and `mistune` (its PDF reports).
 - **The default wire bonds are smaller, which changes the simulated geometry.** The wire bond span
   is `hfss_wire_bond_size * (trace_width + 2 * trace_gap)`. Wide bonds intersect each other on
   tightly folded meanders, which HFSS refuses to solve.
@@ -46,12 +69,18 @@ All notable changes to this project will be documented in this file.
   Ansys processes
 
 ### Fixed
+- `ANModOptimizer`: the minimization scales its variables, so that it no longer stops a few
+  percent from the target.
+- Tutorial `examples_coupled_transmon_chip`: the capacitance study of a readout resonator's kappa
+  (`main_kappa_target_resonator.ipynb`) treated the half-wave resonators as quarter-wave ones and
+  gave twice their kappa.
 - `pywin32` is a dependency on Windows. pyEPR needs it to connect to Ansys, but it was only installed
   through other packages, whose current releases no longer require it. An installation with pip
   alone could therefore not connect to Ansys.
 - `DesignAnalysis` only activated its eigenmode design in Ansys once. From the second iteration, the
   eigenmode step therefore solved the design of a capacitance study if the `MiniStudy` had one, and
-  the run moved to another project if one was opened in Ansys meanwhile.
+  the run moved to another project if one was opened in Ansys meanwhile. Partitioned designs, whose
+  MiniStudies take turns in one Ansys project, each solve their own eigenmode design.
 - Custom air bridges (`get_air_bridge_coordinates`) were drawn 1000 times too large and far outside
   the chip in the eigenmode simulation, since their coordinates in mm were read as metres. They are
   now also perfect conductors, since the aluminum of HFSS is not superconducting and would add a
