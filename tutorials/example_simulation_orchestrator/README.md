@@ -853,8 +853,30 @@ the GUI's **Validate**. There are no separate schema files.
 | `opt_targets` | Optional. Opt targets for this template's studies alone, in the same form as below. |
 | `extra` | Optional. What is kept beside the arguments, such as `deliberate_open_cuts` for the study check. |
 
-A string starting with `=` is an expression read when the study starts:
-`p[...]` is a parameter target, `r[...][...]` another study's result.
+A string starting with `=` is a formula, calculated when the study
+starts (see "Formulas" below).
+
+**Formulas: text, not a lambda**
+
+In a notebook an `OptTarget`'s `prop_to` is a Python function,
+`lambda p, v: ...`. A file cannot hold a function, so in these files the
+same thing is written as text, with `p['<parameter target>']` and
+`v['<design variable>']`:
+
+| Where | Written as | Calculated |
+| --- | --- | --- |
+| a MiniStudy field | `mode_freq_GHz: "=p['resonator_1_freq'] / 1e9"` (starts with `=`) | when the study starts |
+| an opt target's `prop_to` | `prop_to: "-v['design_var_cl_pos_x_qubit_1'] ** 3"` (no `=`: it is always a formula) | at every iteration, as the lambda is |
+| a study's own parameter target, a sweep list, a loop's `set:` | `"=r['sweep']['Lc'] + 55*um"` | when the study starts, or the round ends |
+
+A formula may use numbers, `p[...]`, `v[...]`, `+ - * / ** %`, the
+functions `abs sqrt exp log log10 min max` and the constants `pi` and
+`e`. Nothing else: no other names, no attributes, no other calls, so a
+file cannot run code. The third row's formulas also take another
+study's output, `r['<entry>']['<output>']`, and unit names (`55*um`,
+`7*GHz`), and they track units. A MiniStudy field and `prop_to` do not:
+there `v[...]` is the bare number, so keep the variables one formula
+combines in one unit.
 
 **`opt_targets/<name>.yaml`: the project's opt targets** (`targets:` is a list)
 
