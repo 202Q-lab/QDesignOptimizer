@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 709" width="1000" height="709" font-family="Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-label="Which value a study runs with, by priority">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 728" width="1000" height="728" font-family="Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-label="Which value a study runs with, by priority">
 <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#52606d"/></marker></defs>
-<rect width="1000" height="709" fill="#ffffff"/>
+<rect width="1000" height="728" fill="#ffffff"/>
 <text x="24" y="34" font-size="21" fill="#1f2933" font-weight="700" text-anchor="start">Which value does a study run with?</text>
 <text x="24" y="56" font-size="14" fill="#52606d" font-weight="400" text-anchor="start">In each row, the one furthest right that is set wins.</text>
 <path d="M786 50L968 50" stroke="#1f2933" stroke-width="2" fill="none" marker-end="url(#a)"/>
@@ -78,8 +78,9 @@
 <path d="M767.5 508L788.5 508" stroke="#52606d" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
 <text x="42" y="568" font-size="13.5" fill="#52606d" font-weight="400" text-anchor="start">Then each &quot;=&quot; value of the MiniStudy is worked out from these two.</text>
 <path d="M500.0 580L500.0 606" stroke="#1f2933" stroke-width="2" fill="none" marker-end="url(#a)"/>
-<rect x="24" y="611" width="952" height="78" rx="10" fill="#eef7f0" stroke="#2f7d4f" stroke-width="1.6"/>
+<rect x="24" y="611" width="952" height="97" rx="10" fill="#eef7f0" stroke="#2f7d4f" stroke-width="1.6"/>
 <text x="42" y="638" font-size="17" fill="#2f7d4f" font-weight="700" text-anchor="start">3  Written back when it ends</text>
-<text x="42" y="659" font-size="13.5" fill="#52606d" font-weight="400" text-anchor="start">The design variables it tuned go to its campaign&#x27;s, or else the project&#x27;s, so the next study starts from them.</text>
-<text x="42" y="677" font-size="13.5" fill="#52606d" font-weight="400" text-anchor="start">With write back on, only when every target is within its tolerance; set to always, off target too.</text>
+<text x="42" y="659" font-size="13.5" fill="#52606d" font-weight="400" text-anchor="start">The study saves the design variables it tuned, and the next study starts from them.</text>
+<text x="42" y="677" font-size="13.5" fill="#52606d" font-weight="400" text-anchor="start"><tspan fill="#1f2933" font-weight="600">Where:</tspan> the campaign&#x27;s design variables if the campaign has its own, otherwise the project&#x27;s.</text>
+<text x="42" y="695" font-size="13.5" fill="#52606d" font-weight="400" text-anchor="start"><tspan fill="#1f2933" font-weight="600">When:</tspan> write back on = only if every target ended within tolerance; always = even off target; off = never.</text>
 </svg>
