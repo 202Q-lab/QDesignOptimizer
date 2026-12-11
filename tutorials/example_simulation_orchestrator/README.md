@@ -157,6 +157,10 @@ chip's code there.
   queue treats it). They are copied into its folder, so a later change to the
   template, the project's opt targets or the sequence does not reach a
   study that is already queued. Edit the study itself, or queue it again.
+  The study settings start from the project's defaults; what is given
+  when the study is queued wins over them (a sequence's `defaults:`, then
+  its entry; a loop's entry, and its `first:` for round 1; `--settings`
+  on `add`), and an edit of the queued study wins over that.
 - **Read when it starts**: the design variables and the parameter targets.
   A change made while it waits still counts, and so does what the studies
   before it wrote back. One set in the study's own tab is for that study

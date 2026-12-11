@@ -44,8 +44,8 @@
 <text x="489.75" y="298" font-size="13" fill="#52606d" font-weight="400" text-anchor="middle">defaults:</text>
 <path d="M382.5 284L403.5 284" stroke="#52606d" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
 <rect x="599.0" y="260" width="166.5" height="48" rx="6" fill="#ffffff" stroke="#2b6cb0" stroke-width="1.2"/>
-<text x="682.25" y="281" font-size="13" fill="#1f2933" font-weight="400" text-anchor="middle">the sequence&#x27;s</text>
-<text x="682.25" y="298" font-size="13" fill="#52606d" font-weight="400" text-anchor="middle">entry</text>
+<text x="682.25" y="281" font-size="13" fill="#1f2933" font-weight="400" text-anchor="middle">the sequence&#x27;s or loop&#x27;s</text>
+<text x="682.25" y="298" font-size="13" fill="#52606d" font-weight="400" text-anchor="middle">entry, or add --settings</text>
 <path d="M575.0 284L596.0 284" stroke="#52606d" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
 <rect x="791.5" y="260" width="166.5" height="48" rx="6" fill="#2b6cb0" stroke="#2b6cb0" stroke-width="1.2"/>
 <text x="874.75" y="281" font-size="13" fill="#ffffff" font-weight="600" text-anchor="middle">edited in</text>
