@@ -9,7 +9,9 @@
 * ``study.log`` -- every log line written while the study ran;
 * ``ansys/`` -- the model as Ansys drew it, each iteration
   (``hfss_<n>.png``, ``q3d_<study>_<n>.png``), and each eigenmode's
-  electric field after the solve (``hfss_<n>_E_<mode>.png``);
+  electric field after the solve (``hfss_<n>_E_<mode>.png``), and how
+  each solve converged, pass by pass (``hfss_<n>_passes.svg``,
+  ``q3d_<study>_<n>_passes.svg``, the numbers in ``.json`` beside);
 * ``layout/`` -- the design as it ran last, as it would be made
   (``final.gds``), and a close-up of each Josephson junction drawn from
   that file (``jj_<component>.png``);
@@ -426,8 +428,8 @@ def _metal_at(polygons, scale, point) -> bool:
 
 def final_pictures(folder: Path) -> list[dict]:
     """The pictures a report shows of a completed study: the model as
-    Ansys drew it in the last iteration (HFSS and each mode's field, then
-    each Q3D study), each
+    Ansys drew it in the last iteration (HFSS, each mode's field and how
+    the solve converged, then each Q3D study and how it converged), each
     scattering study's S curve with its fit, then the junction close-ups from ``layout/final.gds``. ``[{"title",
     "path", "caption"}]``, only files that exist."""
     folder = Path(folder)
@@ -460,6 +462,18 @@ def final_pictures(folder: Path) -> list[dict]:
                 f"{ANSYS}/{path.name}",
             }
         )
+        passes = path.with_name(f"{path.stem}_passes.svg")
+        if passes.is_file():
+            out.append(
+                {
+                    "title": f"Convergence of the {what} (iteration {iteration})",
+                    "path": passes,
+                    "caption": "the change between adaptive passes against "
+                    "the setup's limit, the mesh size"
+                    + (", each mode's frequency" if kind == "hfss" else "")
+                    + f", pass by pass, {ANSYS}/{passes.name}",
+                }
+            )
         if kind == "hfss":
             for mode, field in sorted(fields.get(iteration, [])):
                 out.append(

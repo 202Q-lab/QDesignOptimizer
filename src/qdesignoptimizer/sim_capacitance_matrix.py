@@ -13,6 +13,11 @@ from qdesignoptimizer.estimation.classical_model_decay_into_charge_line import (
     calculate_t1_limit_grounded_lumped_mode_decay_into_chargeline,
 )
 from qdesignoptimizer.logger import log
+from qdesignoptimizer.pass_convergence import (
+    capacitance_passes,
+    passes_path,
+    save_passes,
+)
 from qdesignoptimizer.utils.names_parameters import CHARGE_LINE_LIMITED_T1, KAPPA
 from qdesignoptimizer.utils.utils import sort_ground_cutouts
 
@@ -331,7 +336,8 @@ class CapacitanceMatrixStudy:
         Args:
             design (QDesign): The Qiskit Metal design to simulate.
             picture (str, optional): A .png file: a picture of the model as rendered in
-                Q3D is saved there. None saves none.
+                Q3D is saved there, and how the solve converged, pass by pass,
+                beside it (``<picture>_passes.svg``). None saves neither.
 
         Returns:
             pandas.DataFrame: The simulated capacitance matrix in femtofarads (fF).
@@ -363,6 +369,13 @@ class CapacitanceMatrixStudy:
             components=self.qiskit_component_names, open_terminations=self.open_pins
         )
         save_ansys_picture(lom_analysis.sim.renderer, picture)
+        save_passes(
+            lambda: capacitance_passes(
+                lom_analysis.sim.renderer.pinfo.setup, self.percent_error
+            ),
+            passes_path(picture),
+            f"Q3D capacitance solve ({os.path.basename(str(picture))[:-4]})",
+        )
         self.capacitance_matrix_fF = lom_analysis.sim.capacitance_matrix
         return self.capacitance_matrix_fF
 

@@ -623,8 +623,8 @@ def _model_picture(run: dict) -> str | None:
     first picture kept under ``ansys/`` (HFSS before Q3D)."""
     for picture in run.get("pictures") or []:
         picture_path = Path(picture.get("path") or "")
-        if "_E_" in picture_path.stem:  # a mode's field, not the model
-            continue
+        if "_E_" in picture_path.stem or picture_path.stem.endswith("_passes"):
+            continue  # a mode's field or the solve's convergence, not the model
         if picture_path.parent.name == "ansys" or picture_path.name.startswith(
             ("hfss_", "q3d_")
         ):

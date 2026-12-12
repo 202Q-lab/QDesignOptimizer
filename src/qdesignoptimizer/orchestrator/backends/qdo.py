@@ -2323,7 +2323,11 @@ class QDOBackend(SwitchableStore):
             kept += self._keep_convergence(folder, analysis, targets, params)
             kept += self._keep_layout(folder, getattr(analysis, "design", None))
             kept += self._keep_scattering(folder, analysis)
-            kept += [str(p) for p in sorted((folder / qdo_record.ANSYS).glob("*.png"))]
+            kept += [
+                str(p)
+                for pattern in ("*.png", "*_passes.svg")
+                for p in sorted((folder / qdo_record.ANSYS).glob(pattern))
+            ]
         results = getattr(analysis, "optimization_results", []) or []
         _write_iterations(folder, results, entries)
         measured = results[-1].get("system_optimized_params") or {} if results else {}

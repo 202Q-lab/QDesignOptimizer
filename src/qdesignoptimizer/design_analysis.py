@@ -31,6 +31,7 @@ from qdesignoptimizer.mode_identification import (
     get_energy_shares,
     get_mode_shares,
 )
+from qdesignoptimizer.pass_convergence import eigenmode_passes, passes_path, save_passes
 from qdesignoptimizer.sim_capacitance_matrix import (
     CapacitanceMatrixStudy,
     ModeDecayStudy,
@@ -625,6 +626,7 @@ class DesignAnalysis:
         eig_results["Kappas (Hz)"] = eig_results["Kappas (kHz)"] * 1e3
 
         self._identify_modes(eig_results)
+        self._save_passes()
         self._save_field_pictures()
         self._update_optimized_params(eig_results)
 
@@ -1236,6 +1238,18 @@ class DesignAnalysis:
     def _iteration(self) -> int:
         """The number of the iteration being simulated (1 for the first)."""
         return len(self.optimization_results) + 1
+
+    def _save_passes(self):
+        """With a folder for Ansys pictures: how the eigenmode solve
+        converged, pass by pass, ``hfss_<iteration>_passes.svg``."""
+        iteration = self._iteration()
+        save_passes(
+            lambda: eigenmode_passes(
+                self.setup, self._get_mode_idx_map(), self.mini_study.delta_f
+            ),
+            passes_path(self.ansys_picture_path(f"hfss_{iteration}")),
+            f"HFSS eigenmode solve, iteration {iteration}",
+        )
 
     def _save_field_pictures(self):
         """With a folder for Ansys pictures: each simulated mode's electric

@@ -621,6 +621,12 @@ A study keeps what the pictures are made of in its folder under
 - `ansys/hfss_<n>_E_<mode>.png`: each simulated mode's electric field,
   |E| on the chip's surface, after the eigenmode solve of iteration `n`.
   The report shows those of the last iteration next to the model.
+- `ansys/hfss_<n>_passes.svg` and `ansys/q3d_<study>_<n>_passes.svg`:
+  how each solve converged, pass by pass: the change between adaptive
+  passes against the setup's limit (`delta_f`, `percent_error`), the
+  mesh size and, for an eigenmode solve, each mode's frequency. The
+  numbers are in the `.json` beside it. A small SVG; the report shows
+  the last iteration's after each model.
 - `layout/final.gds` and `layout/jj_<component>.png`: the final layout
   and the junction close-ups, made when the study ends. Where that
   failed they are made when the study is first reported on, from the
