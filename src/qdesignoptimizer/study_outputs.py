@@ -4,7 +4,7 @@ its results, given an output folder (``DesignAnalysis(output_folder=...)``).
 One folder for each simulation, the capacitance and scattering studies
 numbered as the MiniStudy lists them (from 1); ``<n>`` is the iteration:
 
-* ``eigenmode/`` -- ``model_<n>.png``, ``field_<mode>_<n>.png``,
+* ``eigenmode/`` -- ``model_<n>.png``, ``<mode>_field_<n>.png``,
   ``passes_<n>.svg`` (and ``.json``), ``results_<n>.csv`` (each mode's
   frequency, quality factor and kappa), and with junctions
   ``chi_MHz_<n>.csv`` and ``participation_<n>.csv`` (EPR), with surface

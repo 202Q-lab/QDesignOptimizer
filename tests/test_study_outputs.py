@@ -175,7 +175,7 @@ def test_the_eigenmode_numbers_go_beside_its_pictures(tmp_path):
         "iteration 1: model_1.png was not saved; study.log says why",
         "iteration 1: passes_1.svg was not saved; study.log says why",
     ]
-    assert any("field_qubit_1_1.png" in line for line in notes)
+    assert any("qubit_1_field_1.png" in line for line in notes)
     assert notes[-1] == "iteration 1: done"
 
 
@@ -229,7 +229,7 @@ def test_the_report_shows_what_there_is_of_the_last_iteration(tmp_path):
         "eigenmode/model_1.png",
         "eigenmode/passes_1.svg",
         "eigenmode/passes_2.svg",
-        "eigenmode/field_qubit_1_2.png",
+        "eigenmode/qubit_1_field_2.png",
         "capacitance/1/passes_2.svg",
     ):
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
@@ -240,6 +240,6 @@ def test_the_report_shows_what_there_is_of_the_last_iteration(tmp_path):
     ]
     assert shown == [
         "eigenmode/passes_2.svg",
-        "eigenmode/field_qubit_1_2.png",
+        "eigenmode/qubit_1_field_2.png",
         "capacitance/1/passes_2.svg",
     ]

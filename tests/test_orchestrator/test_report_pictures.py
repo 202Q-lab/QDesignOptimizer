@@ -153,9 +153,9 @@ def test_the_report_shows_each_simulations_last_pictures_in_order(tmp_path):
         "eigenmode/passes_1.svg",
         "eigenmode/passes_2.svg",
         "eigenmode/passes_2.json",
-        "eigenmode/field_qubit_1_1.png",
-        "eigenmode/field_qubit_1_2.png",
-        "eigenmode/field_resonator_1_2.png",
+        "eigenmode/qubit_1_field_1.png",
+        "eigenmode/qubit_1_field_2.png",
+        "eigenmode/resonator_1_field_2.png",
         "capacitance/10/model_2.png",
         "capacitance/2/model_1.png",
         "capacitance/2/model_2.png",
@@ -174,8 +174,8 @@ def test_the_report_shows_each_simulations_last_pictures_in_order(tmp_path):
     assert [Path(p["path"]).relative_to(tmp_path).as_posix() for p in pictures] == [
         "eigenmode/model_2.png",
         "eigenmode/passes_2.svg",
-        "eigenmode/field_qubit_1_2.png",
-        "eigenmode/field_resonator_1_2.png",
+        "eigenmode/qubit_1_field_2.png",
+        "eigenmode/resonator_1_field_2.png",
         "capacitance/2/model_2.png",
         "capacitance/2/passes_2.svg",
         "capacitance/10/model_2.png",
@@ -474,16 +474,16 @@ def test_the_report_shows_each_modes_field_after_the_model(tmp_path):
     for name in (
         "model_1",
         "model_2",
-        "field_qubit_1_1",
-        "field_resonator_1_2",
-        "field_qubit_1_2",
+        "qubit_1_field_1",
+        "resonator_1_field_2",
+        "qubit_1_field_2",
     ):
         (shots / f"{name}.png").write_bytes(PNG)
     pictures = qdo_record.final_pictures(tmp_path)
     assert [Path(p["path"]).name for p in pictures] == [
         "model_2.png",
-        "field_qubit_1_2.png",
-        "field_resonator_1_2.png",
+        "qubit_1_field_2.png",
+        "resonator_1_field_2.png",
     ]
     assert pictures[1]["title"] == "Electric field of qubit_1 (iteration 2)"
 
@@ -494,7 +494,7 @@ def test_a_study_card_shows_the_model_not_a_field():
     run = {
         "pictures": [
             {"path": "eigenmode/passes_1.svg"},
-            {"path": "eigenmode/field_qubit_1_1.png"},
+            {"path": "eigenmode/qubit_1_field_1.png"},
             {"path": "capacitance/1/model_1.png"},
         ]
     }

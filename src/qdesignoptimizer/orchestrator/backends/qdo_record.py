@@ -20,7 +20,7 @@
 
   * ``eigenmode/`` -- the model as Ansys drew it (``model_<n>.png``),
     each mode's electric field after the solve
-    (``field_<mode>_<n>.png``), ``passes_<n>.svg``, ``results_<n>.csv``,
+    (``<mode>_field_<n>.png``), ``passes_<n>.svg``, ``results_<n>.csv``,
     ``chi_MHz_<n>.csv``, ``participation_<n>.csv``;
   * ``capacitance/<study>/`` -- ``model_<n>.png``, ``passes_<n>.svg``,
     ``matrix_fF_<n>.csv``, ``result_<n>.json``;
@@ -574,8 +574,8 @@ def final_pictures(folder: Path) -> list[dict]:
             "the change between adaptive passes against the setup's limit, "
             "the mesh size, each mode's frequency",
         )
-        for path in sorted(eigenmode.glob(f"field_*_{n}.png")):
-            mode = path.stem[len("field_") : -len(f"_{n}")]
+        for path in sorted(eigenmode.glob(f"*_field_{n}.png")):
+            mode = path.stem[: -len(f"_field_{n}")]
             out.append(
                 {
                     "title": f"Electric field of {mode} (iteration {n})",

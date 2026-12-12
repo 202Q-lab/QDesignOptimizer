@@ -20,7 +20,7 @@ All notable changes to this project will be documented in this file.
   Each has the model as Ansys drew it (`model_<n>.png`; for a scattering study the
   driven-modal model), how the solve converged, pass by
   pass, as a small SVG (`passes_<n>.svg`, numbers in `.json`), and, for the eigenmode solve,
-  each mode's electric field (`field_<mode>_<n>.png`); the report shows the last iteration's.
+  each mode's electric field (`<mode>_field_<n>.png`); the report shows the last iteration's.
   Each folder also says which simulation it is (`study.yaml`, also for one not run, and why),
   shows it as about to be solved (`preview.png`), keeps its numbers beside its pictures
   (`results_<n>.csv`, `matrix_<n>.csv`, the scattering fit) and notes a file not saved

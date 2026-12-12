@@ -282,7 +282,7 @@ class DesignAnalysis:
             lists number them (from 1); ``<n>`` is the iteration:
 
             * ``eigenmode/``: ``model_<n>.png``, the model as rendered in Ansys;
-              ``field_<mode>_<n>.png``, each simulated mode's electric field;
+              ``<mode>_field_<n>.png``, each simulated mode's electric field;
               ``passes_<n>.svg`` (numbers in ``.json``), how the solve converged,
               pass by pass; ``results_<n>.csv``, ``chi_MHz_<n>.csv``,
               ``participation_<n>.csv``, ``surface_participation_<n>.csv``;
@@ -1518,7 +1518,7 @@ class DesignAnalysis:
         )
 
     def _field_paths(self, iteration: int) -> Dict[str, Optional[str]]:
-        """Each mode's field picture, ``eigenmode/field_<mode>_<iteration>.png``
+        """Each mode's field picture, ``eigenmode/<mode>_field_<iteration>.png``
         ({} when the modes are not known)."""
         try:
             modes = self._get_mode_idx_map()
@@ -1527,14 +1527,14 @@ class DesignAnalysis:
         return {
             mode: self.output_path(
                 EIGENMODE_FOLDER,
-                f"field_{study_outputs.file_name(mode)}_{iteration}.png",
+                f"{study_outputs.file_name(mode)}_field_{iteration}.png",
             )
             for mode in modes
         }
 
     def _save_field_pictures(self):
         """With an output folder: each simulated mode's electric field,
-        ``eigenmode/field_<mode>_<iteration>.png``."""
+        ``eigenmode/<mode>_field_<iteration>.png``."""
         if not self.output_folder:
             return
         paths = self._field_paths(self._output_iteration())

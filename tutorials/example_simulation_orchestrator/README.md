@@ -620,7 +620,7 @@ from 1), and `n` is the iteration:
     eigenmode/
         study.yaml, preview.png, notes.txt
         model_<n>.png
-        field_<mode>_<n>.png
+        <mode>_field_<n>.png
         passes_<n>.svg, passes_<n>.json
         results_<n>.csv, chi_MHz_<n>.csv, participation_<n>.csv
     capacitance/1/
@@ -658,7 +658,7 @@ from 1), and `n` is the iteration:
   scattering study the driven-modal model, ports and wire bonds), saved
   right after it is drawn and before it is solved. Ansys's image export
   fails now and then; then that picture is missing and the study goes on.
-- `field_<mode>_<n>.png`: each simulated mode's electric field, |E| on
+- `<mode>_field_<n>.png`: each simulated mode's electric field, |E| on
   the chip's surface, after the eigenmode solve. The report shows those
   of the last iteration next to the model.
 - `passes_<n>.svg`: how the solve converged, pass by pass: the change
