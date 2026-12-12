@@ -207,7 +207,7 @@ def test_a_card_shows_the_model_as_ansys_drew_it(tmp_path):
     # The model, 3 px (2 % of the long side) around it; the logo left out.
     assert cropped.shape[:2] == (26, 66)
 
-    shot = tmp_path / "ansys" / "hfss_3.png"
+    shot = tmp_path / "eigenmode" / "model_3.png"
     shot.parent.mkdir()
     plt.imsave(shot, picture)
     kappa, eigen, fine = _three_studies()

@@ -7,8 +7,7 @@
 * ``preview.png`` in each simulation's folder (below) -- the
   simulation as the solve was about to draw it, once, before its first
   iteration, with the design variables the study started with
-  (``qdo_preview``); its title and caption in ``preview.txt``. Studies
-  kept before had them in ``pictures/``;
+  (``qdo_preview``); its title and caption in ``preview.txt``;
 * ``study.log`` -- every log line written while the study ran;
 * one folder for each simulation of the MiniStudy, the capacitance and
   scattering studies numbered as its lists number them (from 1); ``<n>``
@@ -35,9 +34,6 @@
   (``final.gds``), and a close-up of each Josephson junction drawn from
   that file (``jj_<component>.png``).
 
-Studies kept before had every Ansys picture in ``ansys/`` and the S
-curves in ``scattering/<mode>_<n>.png``; reports still read them.
-
 Imports matplotlib only inside functions (the backends import nothing
 heavy at module scope).
 """
@@ -62,8 +58,6 @@ STUDY_LOG = "study.log"
 EIGENMODE = "eigenmode"
 CAPACITANCE = "capacitance"
 SCATTERING = "scattering"
-#: Where studies kept before every Ansys picture (see the module's doc).
-LEGACY_ANSYS = "ansys"
 LAYOUT = "layout"
 FINAL_GDS = "final.gds"
 #: In ``layout/`` when building the final layout for a report failed:
@@ -554,17 +548,6 @@ def _model_picture(folder: Path, path: Path, title: str) -> list[dict]:
     ]
 
 
-def _new_layout(folder: Path) -> bool:
-    """Whether a study keeps one folder for each simulation (``eigenmode/``,
-    ``capacitance/<k>/``, ``scattering/<k>/``); one kept before has its
-    Ansys pictures in ``ansys/`` and its S curves in ``scattering/``."""
-    return (
-        (folder / EIGENMODE).is_dir()
-        or (folder / CAPACITANCE).is_dir()
-        or bool(_numbered(folder / SCATTERING))
-    )
-
-
 def final_pictures(folder: Path) -> list[dict]:
     """The pictures a report shows of a completed study, the last
     iteration's of each simulation, in the MiniStudy's order: the
@@ -573,11 +556,8 @@ def final_pictures(folder: Path) -> list[dict]:
     scattering study (model, the S curve with its fit, convergence), then
     the junction close-ups from ``layout/final.gds``. ``[{"title", "path",
     "caption"}]``, only files that exist: one picture not saved hides no
-    other. A study kept before the simulations had folders of their own
-    (``ansys/``) shows the same."""
+    other."""
     folder = Path(folder)
-    if not _new_layout(folder):
-        return _legacy_pictures(folder) + _junction_pictures(folder)
     out: list[dict] = []
     eigenmode = folder / EIGENMODE
     n = _last_iteration(eigenmode)
@@ -666,78 +646,6 @@ def _junction_pictures(folder: Path) -> list[dict]:
                 "path": path,
                 "caption": captions.get(path.name, f"from {LAYOUT}/{FINAL_GDS}"),
             }
-        )
-    return out
-
-
-def _legacy_pictures(folder: Path) -> list[dict]:
-    """``final_pictures`` of a study kept with every Ansys picture in
-    ``ansys/`` (``hfss_<n>.png``, ``hfss_<n>_E_<mode>.png``,
-    ``q3d_<study>_<n>.png``, ``*_passes.svg``) and the S curves in
-    ``scattering/<mode>_<n>.png``."""
-    out: list[dict] = []
-    shots = folder / LEGACY_ANSYS
-    latest = _latest(shots, r"(hfss|q3d_\d+)_(\d+)")
-    fields: dict[int, list[tuple[str, Path]]] = {}
-    for path in shots.glob("hfss_*_E_*.png"):
-        match = re.fullmatch(r"hfss_(\d+)_E_(.+)", path.stem)
-        if match:
-            fields.setdefault(int(match.group(1)), []).append((match.group(2), path))
-    for kind in sorted(
-        latest, key=lambda k: (k != "hfss", int(k.split("_")[1]) if "_" in k else 0)
-    ):
-        iteration, path = latest[kind]
-        what = (
-            "HFSS eigenmode model"
-            if kind == "hfss"
-            else f"Q3D capacitance study {kind.split('_')[1]}"
-        )
-        out.append(
-            {
-                "title": f"{what} (iteration {iteration})",
-                "path": path,
-                "caption": "as rendered in Ansys in the last iteration, "
-                + _relative(folder, path),
-            }
-        )
-        out += _passes_picture(
-            folder,
-            path.with_name(f"{path.stem}_passes.svg"),
-            "Convergence of the "
-            + ("HFSS eigenmode solve" if kind == "hfss" else what)
-            + f" (iteration {iteration})",
-            "the change between adaptive passes against the setup's limit, "
-            "the mesh size" + (", each mode's frequency" if kind == "hfss" else ""),
-        )
-        if kind == "hfss":
-            for mode, field in sorted(fields.get(iteration, [])):
-                out.append(
-                    {
-                        "title": f"Electric field of {mode} (iteration {iteration})",
-                        "path": field,
-                        "caption": "the size of the electric field, |E|, on the "
-                        "chip's surface, as Ansys solved it in the last "
-                        f"iteration, {_relative(folder, field)}",
-                    }
-                )
-    scattering = _latest(folder / SCATTERING, r"(.+)_(\d+)")
-    for mode in sorted(scattering):
-        iteration, path = scattering[mode]
-        out.append(
-            {
-                "title": f"Scattering study, {mode} (iteration {iteration})",
-                "path": path,
-                "caption": "the simulated S curve and the resonator fitted to "
-                f"it, last iteration, {_relative(folder, path)} (numbers in "
-                f"{path.stem}.csv)",
-            }
-        )
-        out += _passes_picture(
-            folder,
-            shots / f"scattering_{mode}_{iteration}_passes.svg",
-            f"Convergence of the scattering study, {mode} (iteration {iteration})",
-            "the change of the S parameters between adaptive passes of the "
-            "driven-modal solve and the mesh size",
         )
     return out
 
@@ -878,9 +786,9 @@ def save_scattering(folder: Path, analysis) -> list[str]:
                 json.dumps(
                     {
                         "mode": str(mode),
-                        "about": "the fit drawn over the S curve, made again "
-                        "for the drawing as QDO makes it; the kappa the "
-                        f"iteration used is QDO's, in result_{n}.json",
+                        "about": "the fit drawn over the S curve: QDO's own "
+                        "fit, made again to draw it; kappa_used_Hz is the "
+                        f"kappa the iteration used (result_{n}.json)",
                         **numbers,
                         "kappa_used_Hz": used,
                     },
@@ -919,8 +827,10 @@ def eigenmode_beside_scattering(analysis) -> dict[str, float]:
 
 def fit_scattering(table) -> dict:
     """The resonator fit of a scattering study's S parameters (a table
-    indexed by frequency in GHz), as QDO's ScatteringParametersStudy
-    fits them: S21 as a notch with two ports, S11 in reflection with one.
+    indexed by frequency in GHz), made by QDO's own ``fit_resonance``,
+    the function its ScatteringParametersStudy takes the kappa from: S21
+    as a notch with two ports, S11 in reflection with one. QDO keeps only
+    the fit's numbers; this makes it again to draw the fitted curve.
 
     ``{"parameter", "fr_GHz", "Ql", "kappa_Hz", "r_squared", "model"}``
     -- kappa = fr / Ql, as QDO has it; ``model`` the fitted curve at the
@@ -929,43 +839,30 @@ def fit_scattering(table) -> dict:
     sweep, or one that does not describe the data (R² below QDO's
     ``MIN_FIT_R_SQUARED``)."""
     import numpy as np
-    from resonator_tools import circuit
 
-    from qdesignoptimizer.sim_scattering_parameters import MIN_FIT_R_SQUARED
+    from qdesignoptimizer.sim_scattering_parameters import fit_resonance
 
     name = "S21" if "S21" in table.columns else "S11"
     out: dict[str, Any] = {"parameter": name}
     frequency = np.asarray(table.index, dtype=float)
     data = np.asarray(table[name], dtype=complex)
-    port = circuit.notch_port() if name == "S21" else circuit.reflection_port()
     try:
-        port.add_data(frequency, data)
-        port.autofit()
-        fr = float(port.fitresults["fr"])
-        quality = float(port.fitresults["Ql"])
-        if not (np.isfinite(fr) and np.isfinite(quality) and quality > 0):
-            raise ValueError(f"unphysical fit: fr={fr:.6g} GHz, Ql={quality:.4g}")
-        if not frequency.min() <= fr <= frequency.max():
-            raise ValueError(
-                f"the fitted resonance, {fr:.6g} GHz, is outside the sweep"
-            )
-        residual = np.sum(np.abs(port.z_data - port.z_data_sim_norm) ** 2)
-        variation = np.sum(np.abs(port.z_data - np.mean(port.z_data)) ** 2)
-        r_squared = float(1 - residual / variation)
-        if not r_squared >= MIN_FIT_R_SQUARED:  # also rejects nan
-            raise ValueError(
-                f"the fit does not describe the data: R² = {r_squared:.3g}"
-            )
-        model = np.asarray(port.z_data_sim, dtype=complex)
+        fit = fit_resonance(
+            frequency,
+            data,
+            notch=name == "S21",
+            sweep=(frequency.min(), frequency.max()),
+        )
     # A sweep without a resonance makes the fit raise several kinds of error
     except Exception as exc:  # noqa: BLE001
         out["error"] = str(exc) or type(exc).__name__
         return out
+    fr, quality, model = float(fit["fr"]), float(fit["Ql"]), fit["model"]
     out.update(
         fr_GHz=fr,
         Ql=quality,
         kappa_Hz=fr * 1e9 / quality,
-        r_squared=r_squared,
+        r_squared=fit["r_squared"],
         model=model if model.shape == data.shape else None,
     )
     return out

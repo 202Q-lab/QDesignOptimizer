@@ -23,6 +23,53 @@ equally wide resonance. A fit to a band without a resonance gives 0 or less.
 """
 
 
+def fit_resonance(frequency, data, notch: bool, sweep: tuple) -> dict:
+    """The resonator fit QDO takes a kappa from, kappa = fr / Ql (fr in GHz).
+
+    The one fit of simulated S parameters: QDO's scattering study and the
+    orchestrator's drawing of it both call this, so they cannot differ.
+
+    Args:
+        frequency: The frequencies, in GHz.
+        data: The complex S parameter at each frequency.
+        notch (bool): True for S21 with two ports (a notch), False for S11
+            with one port (in reflection).
+        sweep (tuple): The lowest and highest frequency (GHz) a resonance
+            found is taken from.
+
+    Returns:
+        dict: resonator_tools' fit results, ``r_squared`` (how much of the
+        data's variation the fit explains, after the line delay and
+        background are removed) and ``model``, the fitted curve at
+        ``frequency``.
+
+    Raises:
+        Exception: Why the fit is not taken: the fit failed (a sweep without
+            a resonance makes resonator_tools raise several kinds of error),
+            it is unphysical, the resonance is outside ``sweep``, or R² is
+            below ``MIN_FIT_R_SQUARED``.
+    """
+    port = circuit.notch_port() if notch else circuit.reflection_port()
+    port.add_data(np.asarray(frequency, dtype=float), np.asarray(data, dtype=complex))
+    port.autofit()
+    fit_result = dict(port.fitresults)
+    fr, Ql = fit_result["fr"], fit_result["Ql"]
+    if not (np.isfinite(fr) and np.isfinite(Ql) and Ql > 0):
+        raise ValueError(f"the fit is unphysical: fr={fr} GHz, Ql={Ql}")
+    if not sweep[0] <= fr <= sweep[1]:
+        raise ValueError(f"the fitted resonance, {fr} GHz, is outside the sweep")
+    residual = np.sum(np.abs(port.z_data - port.z_data_sim_norm) ** 2)
+    variation = np.sum(np.abs(port.z_data - np.mean(port.z_data)) ** 2)
+    r_squared = float(1 - residual / variation)
+    if not r_squared >= MIN_FIT_R_SQUARED:  # also rejects nan
+        raise ValueError(f"the fit does not describe the data: R^2={r_squared:.3g}")
+    return {
+        **fit_result,
+        "r_squared": r_squared,
+        "model": np.asarray(port.z_data_sim, dtype=complex),
+    }
+
+
 class ScatteringParametersStudy:
     """Driven-modal scattering parameter study, used to extract the kappa of a resonator.
 
@@ -268,49 +315,27 @@ class ScatteringParametersStudy:
             r_freq (float): Expected resonance frequency in GHz.
 
         Returns:
-            dict | None: Fit results from resonator_tools, where kappa = fr / Ql with fr in GHz.
-            None if the fit failed or does not describe a resonance within the sweep.
+            dict | None: Fit results from resonator_tools, where kappa = fr / Ql with fr in GHz,
+            and ``r_squared`` (see ``fit_resonance``). None if the fit failed or does not
+            describe a resonance within the sweep.
         """
-        if len(ports) == 1:
-            Sij = "S11"
-            port = circuit.reflection_port()
-        elif len(ports) == 2:
-            Sij = "S21"
-            port = circuit.notch_port()
-        else:
+        if len(ports) not in (1, 2):
             raise ValueError(
                 "Invalid number of ports. Only 1 or 2 ports are supported."
             )
-
-        frequency = self.Sij[-1].index.to_numpy()
-        data = self.Sij[-1][Sij].to_numpy()
-
-        port.add_data(frequency, data)
+        Sij = "S11" if len(ports) == 1 else "S21"
         try:
-            port.autofit()
+            fit = fit_resonance(
+                self.Sij[-1].index.to_numpy(),
+                self.Sij[-1][Sij].to_numpy(),
+                notch=len(ports) == 2,
+                sweep=(r_freq - self.bandwidth / 2, r_freq + self.bandwidth / 2),
+            )
         # A sweep without a resonance can make the fit raise several exception types
         except Exception as e:  # pylint: disable=broad-exception-caught
-            log.warning("Resonator fit failed: %s", e)
+            log.warning("Resonator fit rejected: %s", e)
             return None
-        fit_result = port.fitresults
-
-        fr, Ql = fit_result["fr"], fit_result["Ql"]
-        if not (np.isfinite(fr) and np.isfinite(Ql) and Ql > 0):
-            log.warning("Resonator fit is unphysical: fr=%s GHz, Ql=%s", fr, Ql)
-            return None
-
-        if np.abs(fr - r_freq) > self.bandwidth / 2:
-            log.warning("Fitted resonance at %s GHz is outside the sweep", fr)
-            return None
-
-        # Compare the fit with the data after the line delay and background are removed
-        residual = np.sum(np.abs(port.z_data - port.z_data_sim_norm) ** 2)
-        variation = np.sum(np.abs(port.z_data - np.mean(port.z_data)) ** 2)
-        r_squared = 1 - residual / variation
-        if not r_squared >= MIN_FIT_R_SQUARED:  # also rejects nan
-            log.warning("Resonator fit does not describe the data: R^2=%.3g", r_squared)
-            return None
-
+        fit_result = {k: v for k, v in fit.items() if k != "model"}
         log.info("Scattering analysis %s", fit_result)
         return fit_result
 

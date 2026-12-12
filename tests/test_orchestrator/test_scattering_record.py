@@ -65,6 +65,22 @@ def test_the_fit_finds_the_resonance_as_qdo_does():
     assert fit["model"].shape == frequency.shape
 
 
+def test_the_drawn_fit_is_the_one_qdo_takes_its_kappa_from():
+    """The same function, so the same numbers: QDO's scattering study and
+    the orchestrator's picture cannot disagree on the kappa."""
+    from qdesignoptimizer.sim_scattering_parameters import ScatteringParametersStudy
+
+    frequency = np.linspace(5.85, 6.15, 6001)
+    table = _table(frequency, _notch(frequency))
+    study = ScatteringParametersStudy.__new__(ScatteringParametersStudy)
+    study.Sij = [table]
+    study.bandwidth = 0.3
+    qdo = study.fit_resonator(["a", "b"], 6.0)
+    drawn = qdo_record.fit_scattering(table)
+    assert drawn["fr_GHz"] == qdo["fr"] and drawn["Ql"] == qdo["Ql"]
+    assert drawn["r_squared"] == qdo["r_squared"]
+
+
 def test_one_port_is_fitted_in_reflection():
     frequency = np.linspace(5.85, 6.15, 6001)
     s11 = (1 - 2 * (QL / QC) / (1 + 2j * QL * (frequency / FR_GHZ - 1))) * 0.9

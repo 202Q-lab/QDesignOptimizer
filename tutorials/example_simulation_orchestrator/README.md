@@ -696,10 +696,6 @@ already there, not over them. `iterations.json` gives each iteration's
 `n` as `output_iteration`, and `convergence.json` as
 `output_iterations`.
 
-Studies that ran before these folders kept the Ansys pictures in
-`ansys/`, the S curves in `scattering/<mode>_<n>.png` and the previews in
-`pictures/`; reports still show them.
-
 QDO's `DesignAnalysis` saves these folders when given one,
 `output_folder=...`. The orchestrator gives it the study's folder, so a
 project's `solve` needs no change.

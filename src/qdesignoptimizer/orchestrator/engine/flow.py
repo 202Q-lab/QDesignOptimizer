@@ -621,16 +621,10 @@ def _node(key: str, run: dict) -> dict[str, Any]:
 def _model_picture(run: dict) -> str | None:
     """The model as Ansys drew it in the study's last iteration: its
     first ``model_<n>.png`` (the eigenmode's before the capacitance
-    studies'), or in a study kept before, its first under ``ansys/``."""
+    studies')."""
     for picture in run.get("pictures") or []:
         picture_path = Path(picture.get("path") or "")
         if picture_path.stem.startswith("model_"):
-            return str(picture_path)
-        if "_E_" in picture_path.stem or picture_path.stem.endswith("_passes"):
-            continue  # a mode's field or the solve's convergence, not the model
-        if picture_path.parent.name == "ansys" or picture_path.name.startswith(
-            ("hfss_", "q3d_")
-        ):
             return str(picture_path)
     return None
 

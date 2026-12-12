@@ -195,21 +195,26 @@ def test_the_report_shows_each_simulations_last_pictures_in_order(tmp_path):
 
 
 def test_the_report_shows_the_last_iterations_pictures(tmp_path):
-    """A study kept with every Ansys picture in ``ansys/``."""
-    shots = tmp_path / qdo_record.LEGACY_ANSYS
-    shots.mkdir()
-    for name in ("hfss_1", "hfss_2", "hfss_10", "q3d_1_2", "q3d_1_1", "q3d_2_2"):
-        (shots / f"{name}.png").write_bytes(PNG)
+    for name in (
+        "eigenmode/model_1",
+        "eigenmode/model_2",
+        "eigenmode/model_10",
+        "capacitance/1/model_2",
+        "capacitance/1/model_1",
+        "capacitance/2/model_2",
+    ):
+        (tmp_path / f"{name}.png").parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / f"{name}.png").write_bytes(PNG)
     layout = tmp_path / qdo_record.LAYOUT
     layout.mkdir()
     (layout / "jj_Q1.png").write_bytes(PNG)
     (layout / "captions.txt").write_text("jj_Q1.png: Q1, drawn from final.gds\n")
     pictures = qdo_record.final_pictures(tmp_path)
-    assert [Path(p["path"]).name for p in pictures] == [
-        "hfss_10.png",
-        "q3d_1_2.png",
-        "q3d_2_2.png",
-        "jj_Q1.png",
+    assert [Path(p["path"]).relative_to(tmp_path).as_posix() for p in pictures] == [
+        "eigenmode/model_10.png",
+        "capacitance/1/model_2.png",
+        "capacitance/2/model_2.png",
+        "layout/jj_Q1.png",
     ]
     assert pictures[0]["title"] == "HFSS eigenmode model (iteration 10)"
     assert pictures[-1]["caption"] == "Q1, drawn from final.gds"
@@ -318,8 +323,8 @@ def _run(folder: Path, pictures: list[dict]) -> dict:
 
 def test_the_written_report_carries_its_pictures(tmp_path):
     run_folder = tmp_path / "completed" / "x-1_2026-11-20T10-00-00"
-    (run_folder / "ansys").mkdir(parents=True)
-    shot = run_folder / "ansys" / "hfss_2.png"
+    (run_folder / "eigenmode").mkdir(parents=True)
+    shot = run_folder / "eigenmode" / "model_2.png"
     shot.write_bytes(PNG)
     run = _run(
         run_folder,
@@ -330,10 +335,10 @@ def test_the_written_report_carries_its_pictures(tmp_path):
     )
     project = SimpleNamespace(out=tmp_path / "out")
     folder = rp.write(project, [run], None)
-    copied = folder / "pictures" / run_folder.name / "hfss_2.png"
+    copied = folder / "pictures" / run_folder.name / "model_2.png"
     assert copied.read_bytes() == PNG
     text = (folder / "report.md").read_text("utf-8")
-    assert f"![HFSS](pictures/{run_folder.name}/hfss_2.png)" in text
+    assert f"![HFSS](pictures/{run_folder.name}/model_2.png)" in text
     assert "*last*" in text and "gone" not in text
     # The GUI shows the pictures itself, below the text.
     assert "### Pictures" not in rp.full([run], pictures=False)
@@ -464,21 +469,21 @@ def test_a_field_picture_that_fails_does_not_fail_the_simulation(tmp_path):
 
 
 def test_the_report_shows_each_modes_field_after_the_model(tmp_path):
-    shots = tmp_path / qdo_record.LEGACY_ANSYS
+    shots = tmp_path / "eigenmode"
     shots.mkdir()
     for name in (
-        "hfss_1",
-        "hfss_2",
-        "hfss_1_E_qubit_1",
-        "hfss_2_E_resonator_1",
-        "hfss_2_E_qubit_1",
+        "model_1",
+        "model_2",
+        "field_qubit_1_1",
+        "field_resonator_1_2",
+        "field_qubit_1_2",
     ):
         (shots / f"{name}.png").write_bytes(PNG)
     pictures = qdo_record.final_pictures(tmp_path)
     assert [Path(p["path"]).name for p in pictures] == [
-        "hfss_2.png",
-        "hfss_2_E_qubit_1.png",
-        "hfss_2_E_resonator_1.png",
+        "model_2.png",
+        "field_qubit_1_2.png",
+        "field_resonator_1_2.png",
     ]
     assert pictures[1]["title"] == "Electric field of qubit_1 (iteration 2)"
 
@@ -486,13 +491,6 @@ def test_the_report_shows_each_modes_field_after_the_model(tmp_path):
 def test_a_study_card_shows_the_model_not_a_field():
     from qdesignoptimizer.orchestrator.engine import flow
 
-    run = {
-        "pictures": [
-            {"path": "ansys/hfss_1_E_qubit_1.png"},
-            {"path": "ansys/hfss_1.png"},
-        ]
-    }
-    assert Path(flow._model_picture(run)) == Path("ansys/hfss_1.png")
     run = {
         "pictures": [
             {"path": "eigenmode/passes_1.svg"},

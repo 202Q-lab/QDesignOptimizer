@@ -155,31 +155,3 @@ def test_a_convergence_that_cannot_be_read_does_not_fail_the_simulation(tmp_path
     assert save_passes(lambda: eigenmode_passes(_Setup(table=False), {}), path) is None
     assert not list(tmp_path.iterdir())
     assert save_passes(lambda: 1 / 0, None) is None
-
-
-def test_the_report_shows_each_solves_convergence_after_its_model(tmp_path):
-    """A study kept with every Ansys picture in ``ansys/``; the folder of
-    each simulation is in test_report_pictures."""
-    ansys = tmp_path / "ansys"
-    ansys.mkdir()
-    for name in ("hfss_1.png", "hfss_2.png", "q3d_1_2.png", "hfss_2_E_qubit_1.png"):
-        (ansys / name).write_bytes(b"png")
-    for name in (
-        "hfss_1_passes.svg",
-        "hfss_2_passes.svg",
-        "q3d_1_2_passes.svg",
-        "scattering_resonator_1_2_passes.svg",
-    ):
-        (ansys / name).write_text("<svg/>", "utf-8")
-    (tmp_path / "scattering").mkdir()
-    (tmp_path / "scattering" / "resonator_1_2.png").write_bytes(b"png")
-    shown = [p["path"].name for p in qdo_record.final_pictures(tmp_path)]
-    assert shown == [
-        "hfss_2.png",
-        "hfss_2_passes.svg",
-        "hfss_2_E_qubit_1.png",
-        "q3d_1_2.png",
-        "q3d_1_2_passes.svg",
-        "resonator_1_2.png",
-        "scattering_resonator_1_2_passes.svg",
-    ]
