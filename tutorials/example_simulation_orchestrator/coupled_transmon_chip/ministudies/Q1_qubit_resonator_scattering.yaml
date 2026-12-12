@@ -3,7 +3,7 @@
 # through the feedline (main_kappa_scattering_analysis.ipynb). The sweep
 # is centred on the eigenmode frequency and starts from the eigenmode's
 # mesh; a resonator fit to S21 gives kappa = fr / Ql, which replaces the
-# eigenmode's. The study keeps scattering/resonator_1_<n>.png -- the S
+# eigenmode's. The study keeps scattering/1/S_resonator_1_<n>.png -- the S
 # curve with the fit over it -- and the report shows the last one.
 #
 # The scattering study renders what the eigenmode solve renders: the same

@@ -313,7 +313,7 @@ refused before anything runs. That is why
 both takes the linewidth from its capacitance study, as QDO does.
 `Q1.qubit_resonator_scattering` adds a driven-modal sweep of S21 after
 the eigenmode solve and takes the linewidth from a resonator fit to it;
-the study keeps the curve with the fit over it in `scattering/`, and the
+the study keeps the curve with the fit over it in `scattering/1/`, and the
 full report shows it beside the eigenmode's linewidth. The eigenmode's
 own numbers stay in the results as `resonator_1_eigenmode_kappa` and
 `resonator_1_eigenmode_freq`, next to the fit's `resonator_1_kappa`.
@@ -612,32 +612,84 @@ PDFs are printed by Edge, Chrome or Chromium; without one there are none.
 `QDO_PDF_BROWSER` names the browser to use (`none`: no PDFs).
 
 A study keeps what the pictures are made of in its folder under
-`out/completed/`:
+`out/completed/`, one folder for each simulation of its MiniStudy. The
+capacitance and scattering studies are numbered as the MiniStudy lists
+them (`capacitance_matrix_studies`, `scattering_parameters_studies`,
+from 1), and `n` is the iteration:
 
-- `ansys/hfss_<n>.png` and `ansys/q3d_<study>_<n>.png`: the model as
-  Ansys drew it in each iteration `n`, saved right after it is drawn and
-  before it is solved. Ansys's image export fails now and then; then
-  that picture is missing and the study goes on.
-- `ansys/hfss_<n>_E_<mode>.png`: each simulated mode's electric field,
-  |E| on the chip's surface, after the eigenmode solve of iteration `n`.
-  The report shows those of the last iteration next to the model.
-- `ansys/hfss_<n>_passes.svg`, `ansys/q3d_<study>_<n>_passes.svg` and
-  `ansys/scattering_<mode>_<n>_passes.svg`: how each solve converged,
-  pass by pass: the change between adaptive passes against the setup's
-  limit (`delta_f`, `percent_error`; for a scattering study the change
-  of the S parameters, not in percent), the mesh size and, for an
-  eigenmode solve, each mode's frequency. The title says whether the
-  solve converged or ran out of passes. The numbers are in the `.json`
-  beside it. A small SVG; the report shows the last iteration's after
-  each model and S curve.
+    eigenmode/
+        study.yaml, preview.png, notes.txt
+        model_<n>.png
+        field_<mode>_<n>.png
+        passes_<n>.svg, passes_<n>.json
+        results_<n>.csv, chi_<n>.csv, participation_<n>.csv
+    capacitance/1/
+        study.yaml, preview.png, notes.txt
+        model_<n>.png
+        passes_<n>.svg, passes_<n>.json
+        matrix_<n>.csv, result_<n>.json
+    capacitance/2/ ...
+    scattering/1/
+        study.yaml, preview.png, notes.txt
+        model_<n>.png
+        S_<mode>_<n>.png, S_<mode>_<n>.csv, S_<mode>_<n>_fit.json
+        passes_<n>.svg, passes_<n>.json
+    scattering/2/ ...
+    layout/
+        final.gds, jj_<component>.png
+
+- `study.yaml`: which simulation the folder is: its kind, its number in
+  the MiniStudy, its class and its settings (components, ports, passes,
+  limits). A simulation the MiniStudy lists but does not run (a
+  scattering study without the eigenmode solve, the eigenmode solve
+  with `run_capacitance_studies_only`) still gets its folder, with
+  `runs: false` and `why_not`.
+- `preview.png`: the simulation as the solve was about to draw it, its
+  components and the bridges its solver puts in; the caption in
+  `preview.txt`.
+- `notes.txt`: a line for each file of an iteration that was not saved,
+  so a missing picture is not taken for one never meant to be there;
+  `study.log` says why.
+- `model_<n>.png`: the model as Ansys drew it in iteration `n` (for a
+  scattering study the driven-modal model, ports and wire bonds), saved
+  right after it is drawn and before it is solved. Ansys's image export
+  fails now and then; then that picture is missing and the study goes on.
+- `field_<mode>_<n>.png`: each simulated mode's electric field, |E| on
+  the chip's surface, after the eigenmode solve. The report shows those
+  of the last iteration next to the model.
+- `passes_<n>.svg`: how the solve converged, pass by pass: the change
+  between adaptive passes against the setup's limit (`delta_f`,
+  `percent_error`; for a scattering study the change of the S
+  parameters, not in percent), the mesh size and, for an eigenmode
+  solve, each mode's frequency. The title says whether the solve
+  converged or ran out of passes. The numbers are in `passes_<n>.json`.
+  A small SVG; the report shows the last iteration's after each model
+  and S curve.
+- `results_<n>.csv`: each mode's frequency, quality factor and kappa
+  from the eigenmode solve, by name; `chi_<n>.csv` and
+  `participation_<n>.csv` from the EPR analysis, and with surface
+  properties `surface_participation_<n>.csv`.
+- `matrix_<n>.csv`: the capacitance matrix (fF), and `result_<n>.json`
+  what the study worked out from it (a kappa, a T1 limit).
+- `S_<mode>_<n>.png`, `.csv` and `_fit.json`: the S curve with the
+  resonator fitted to it, its numbers, and the fit's (frequency, Ql,
+  kappa, R²).
 - `layout/final.gds` and `layout/jj_<component>.png`: the final layout
   and the junction close-ups, made when the study ends. Where that
   failed they are made when the study is first reported on, from the
   design variables of its last iteration. The Ansys pictures can't be
   made after the fact.
 
-QDO's `DesignAnalysis` saves the Ansys pictures when given a folder,
-`ansys_pictures=...`. The orchestrator gives it the study's folder, so a
+`n` never repeats within a study: when a project builds a new
+`DesignAnalysis` for the same study (after Ansys dropped), its files are
+numbered past those already there, not over them.
+
+Studies that ran before these folders kept the Ansys pictures in
+`ansys/`, the S curves in `scattering/<mode>_<n>.png` and the previews in
+`pictures/`; reports still show them.
+
+QDO's `DesignAnalysis` saves these folders when given one,
+`output_folder=...`. The orchestrator gives it the study's folder, so a
 project's `solve` needs no change.
 
 ### Working next to an agent

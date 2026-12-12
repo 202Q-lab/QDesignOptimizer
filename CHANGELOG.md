@@ -15,11 +15,16 @@ All notable changes to this project will be documented in this file.
   Each study keeps the design code and package versions it ran with, and a value found
   before the design code changed is marked so. A study with a scattering parameters study
   keeps its S curve with the resonator fit over it, and its report shows the last one.
-  An eigenmode study also keeps a picture of each mode's electric field after each solve
-  (`ansys/hfss_<n>_E_<mode>.png`), and its report shows the last iteration's.
-  Each eigenmode, Q3D and scattering solve keeps how it converged, pass by pass, as a small
-  SVG (`ansys/hfss_<n>_passes.svg`, `ansys/q3d_<study>_<n>_passes.svg`,
-  `ansys/scattering_<mode>_<n>_passes.svg`, numbers in `.json`).
+  A study keeps one folder for each simulation of its MiniStudy: `eigenmode/`,
+  `capacitance/<k>/` and `scattering/<k>/`, `k` the study's place in the MiniStudy's list.
+  Each has the model as Ansys drew it (`model_<n>.png`; for a scattering study the
+  driven-modal model), how the solve converged, pass by
+  pass, as a small SVG (`passes_<n>.svg`, numbers in `.json`), and, for the eigenmode solve,
+  each mode's electric field (`field_<mode>_<n>.png`); the report shows the last iteration's.
+  Each folder also says which simulation it is (`study.yaml`, also for one not run, and why),
+  shows it as about to be solved (`preview.png`), keeps its numbers beside its pictures
+  (`results_<n>.csv`, `matrix_<n>.csv`, the scattering fit) and notes a file not saved
+  (`notes.txt`); a second `DesignAnalysis` of the same study numbers its files past the first's.
   The study check refuses a capacitance study that grounds a conductor it names (a pin on it
   missing from `open_pins`), and the `mode_identity` check fails a study in which a junction
   participates more in another mode than its own.
@@ -32,7 +37,8 @@ All notable changes to this project will be documented in this file.
 - `qdesignoptimizer.estimation.initial_design`: first guesses of resonator lengths and junction
   inductances from the target frequencies; `estimation.junction`: a transmon's or SQUID's
   frequency from its junction's Ej, Lj or normal resistance.
-- `DesignAnalysis(ansys_pictures=...)` saves a picture of the model at every render in Ansys.
+- `DesignAnalysis(output_folder=...)` saves a picture of the model at every render in Ansys, each
+  mode's field and how each solve converged, in one folder for each simulation.
 - Scattering parameter studies, which extract the kappa of a resonator by fitting a driven-modal
   simulation (`ScatteringParametersStudy`, set through `MiniStudy.scattering_parameters_studies`).
   `MiniStudy` raises an error if they are combined with `surface_properties`, or if their

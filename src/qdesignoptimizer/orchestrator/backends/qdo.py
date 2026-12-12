@@ -1146,7 +1146,7 @@ class QDOBackend(SwitchableStore):
         return self._design_cache[1]
 
     def preview(
-        self, folder: Path, campaign: str | None = None
+        self, folder: Path, campaign: str | None = None, scattering: bool = False
     ) -> list[dict[str, Any]]:
         """The pre-figures: pictures of what a study simulates, one per
         solver run (the HFSS eigenmode model, then each chained
@@ -1158,6 +1158,9 @@ class QDOBackend(SwitchableStore):
         what its own ``design_variables.json`` sets on top -- when the
         project's ``design()`` takes them; else as the design stands.
 
+        ``scattering``: also one of each scattering study, for the
+        study's record (the GUI shows the solver runs it edits).
+
         Raises:
             ValueError: If the project cannot build its design, or the
                 study's design variables do not read.
@@ -1168,7 +1171,9 @@ class QDOBackend(SwitchableStore):
         study = self._study_in(Path(folder))
         hook = getattr(self.project, "bridge_settings", None)
         out = []
-        for picture in qdo_preview.pictures(design, study, bonds=hook):
+        for picture in qdo_preview.pictures(
+            design, study, bonds=hook, scattering=scattering
+        ):
             note = qdo_preview.unbridged_note(design, picture["components"])
             picture["caption"] = "; ".join(
                 n
@@ -2316,17 +2321,23 @@ class QDOBackend(SwitchableStore):
                 _passes(study),
             )
             kept = self._keep_pictures(folder)
-            with qdo_record.ansys_pictures(folder / qdo_record.ANSYS):
+            with qdo_record.output_folder(folder):
                 analysis = self.project.solve(
                     study, targets, folder, settings, variables, params
                 )
             kept += self._keep_convergence(folder, analysis, targets, params)
             kept += self._keep_layout(folder, getattr(analysis, "design", None))
             kept += self._keep_scattering(folder, analysis)
+            # Everything in the simulations' folders (study_outputs).
             kept += [
                 str(p)
-                for pattern in ("*.png", "*_passes.svg")
-                for p in sorted((folder / qdo_record.ANSYS).glob(pattern))
+                for sub in (
+                    qdo_record.EIGENMODE,
+                    qdo_record.CAPACITANCE,
+                    qdo_record.SCATTERING,
+                )
+                for p in sorted((folder / sub).rglob("*"))
+                if p.is_file() and str(p) not in kept
             ]
         results = getattr(analysis, "optimization_results", []) or []
         _write_iterations(folder, results, entries)
@@ -2413,12 +2424,14 @@ class QDOBackend(SwitchableStore):
         )
 
     def _keep_pictures(self, folder: Path) -> list[str]:
-        """The study's pictures (``preview``) into ``pictures/``, before
-        the solve; never fails the study."""
+        """The study's pictures (``preview``), each into its simulation's
+        folder as ``preview.png``, before the solve; never fails the study."""
         try:
             if self.built_design() is None:
                 return []
-            return qdo_record.save_pictures(folder, self.preview(folder))
+            return qdo_record.save_pictures(
+                folder, self.preview(folder, scattering=True)
+            )
         except Exception:  # noqa: BLE001 -- a picture is not the study
             log.warning("no study pictures for %s", folder.name, exc_info=True)
             return []
@@ -2435,8 +2448,8 @@ class QDOBackend(SwitchableStore):
             return []
 
     def _keep_scattering(self, folder: Path, analysis) -> list[str]:
-        """``scattering/``: each scattering study's S curve with the
-        resonator fitted to it; never fails the study."""
+        """``scattering/<study>/``: each scattering study's S curve with
+        the resonator fitted to it; never fails the study."""
         try:
             return qdo_record.save_scattering(folder, analysis)
         except Exception:  # noqa: BLE001 -- a plot is not the study

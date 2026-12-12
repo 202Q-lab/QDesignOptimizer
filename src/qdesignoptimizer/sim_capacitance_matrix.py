@@ -337,7 +337,8 @@ class CapacitanceMatrixStudy:
             design (QDesign): The Qiskit Metal design to simulate.
             picture (str, optional): A .png file: a picture of the model as rendered in
                 Q3D is saved there, and how the solve converged, pass by pass,
-                beside it (``<picture>_passes.svg``). None saves neither.
+                beside it (``model_<n>.png`` -> ``passes_<n>.svg``, see
+                ``passes_path``). None saves neither.
 
         Returns:
             pandas.DataFrame: The simulated capacitance matrix in femtofarads (fF).
@@ -369,12 +370,18 @@ class CapacitanceMatrixStudy:
             components=self.qiskit_component_names, open_terminations=self.open_pins
         )
         save_ansys_picture(lom_analysis.sim.renderer, picture)
+        stem = os.path.splitext(os.path.basename(str(picture)))[0]
         save_passes(
             lambda: capacitance_passes(
                 lom_analysis.sim.renderer.pinfo.setup, self.percent_error
             ),
             passes_path(picture),
-            f"Q3D capacitance solve ({os.path.basename(str(picture))[:-4]})",
+            f"Q3D capacitance solve, {type(self).__name__}"
+            + (
+                f", iteration {stem[len('model_'):]}"
+                if stem.startswith("model_")
+                else ""
+            ),
         )
         self.capacitance_matrix_fF = lom_analysis.sim.capacitance_matrix
         return self.capacitance_matrix_fF

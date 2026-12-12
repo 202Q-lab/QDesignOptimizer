@@ -81,9 +81,10 @@ def _frequencies():
 
 
 def test_the_plot_goes_beside_the_solves_picture():
-    assert Path(passes_path("C:/x/ansys/hfss_3.png")) == Path(
-        "C:/x/ansys/hfss_3_passes.svg"
+    assert Path(passes_path("C:/x/capacitance/2/model_3.png")) == Path(
+        "C:/x/capacitance/2/passes_3.svg"
     )
+    assert Path(passes_path("C:/x/q3d.png")) == Path("C:/x/q3d_passes.svg")
     assert passes_path(None) is None
 
 
@@ -157,6 +158,8 @@ def test_a_convergence_that_cannot_be_read_does_not_fail_the_simulation(tmp_path
 
 
 def test_the_report_shows_each_solves_convergence_after_its_model(tmp_path):
+    """A study kept with every Ansys picture in ``ansys/``; the folder of
+    each simulation is in test_report_pictures."""
     ansys = tmp_path / "ansys"
     ansys.mkdir()
     for name in ("hfss_1.png", "hfss_2.png", "q3d_1_2.png", "hfss_2_E_qubit_1.png"):

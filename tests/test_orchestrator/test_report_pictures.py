@@ -130,19 +130,73 @@ def test_a_failing_ansys_export_does_not_fail_the_simulation(tmp_path):
 def test_the_orchestrator_names_the_folder_while_a_study_runs(tmp_path):
     analysis = object.__new__(DesignAnalysis)
     analysis.optimization_results = [{}, {}]
-    with qdo_record.ansys_pictures(tmp_path / "ansys"):
-        assert DesignAnalysis.ansys_pictures_default == str(tmp_path / "ansys")
-        analysis.ansys_pictures = DesignAnalysis.ansys_pictures_default
-        path = analysis.ansys_picture_path(f"hfss_{analysis._iteration()}")
-    assert DesignAnalysis.ansys_pictures_default is None
-    assert Path(path) == tmp_path / "ansys" / "hfss_3.png"
-    assert (tmp_path / "ansys").is_dir()
-    analysis.ansys_pictures = None
-    assert analysis.ansys_picture_path("hfss_1") is None
+    with qdo_record.output_folder(tmp_path):
+        assert DesignAnalysis.output_folder_default == str(tmp_path)
+        analysis.output_folder = DesignAnalysis.output_folder_default
+        path = analysis.output_path(
+            "capacitance", "2", f"model_{analysis._iteration()}.png"
+        )
+    assert DesignAnalysis.output_folder_default is None
+    assert Path(path) == tmp_path / "capacitance" / "2" / "model_3.png"
+    assert (tmp_path / "capacitance" / "2").is_dir()
+    analysis.output_folder = None
+    assert analysis.output_path("eigenmode", "model_1.png") is None
+
+
+def test_the_report_shows_each_simulations_last_pictures_in_order(tmp_path):
+    """One folder for each simulation of the MiniStudy, the capacitance
+    and scattering studies numbered as its lists number them; the
+    report shows each one's last iteration, study 10 after study 2."""
+    files = [
+        "eigenmode/model_1.png",
+        "eigenmode/model_2.png",
+        "eigenmode/passes_1.svg",
+        "eigenmode/passes_2.svg",
+        "eigenmode/passes_2.json",
+        "eigenmode/field_qubit_1_1.png",
+        "eigenmode/field_qubit_1_2.png",
+        "eigenmode/field_resonator_1_2.png",
+        "capacitance/10/model_2.png",
+        "capacitance/2/model_1.png",
+        "capacitance/2/model_2.png",
+        "capacitance/2/passes_2.svg",
+        "scattering/1/model_1.png",
+        "scattering/1/model_2.png",
+        "scattering/1/S_resonator_1_2.png",
+        "scattering/1/S_resonator_1_2.csv",
+        "scattering/1/passes_2.svg",
+        "layout/jj_Q1.png",
+    ]
+    for name in files:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_bytes(PNG)
+    pictures = qdo_record.final_pictures(tmp_path)
+    assert [Path(p["path"]).relative_to(tmp_path).as_posix() for p in pictures] == [
+        "eigenmode/model_2.png",
+        "eigenmode/passes_2.svg",
+        "eigenmode/field_qubit_1_2.png",
+        "eigenmode/field_resonator_1_2.png",
+        "capacitance/2/model_2.png",
+        "capacitance/2/passes_2.svg",
+        "capacitance/10/model_2.png",
+        "scattering/1/model_2.png",
+        "scattering/1/S_resonator_1_2.png",
+        "scattering/1/passes_2.svg",
+        "layout/jj_Q1.png",
+    ]
+    titles = [p["title"] for p in pictures]
+    assert titles[0] == "HFSS eigenmode model (iteration 2)"
+    assert titles[2] == "Electric field of qubit_1 (iteration 2)"
+    assert titles[4] == "Q3D capacitance study 2 (iteration 2)"
+    assert titles[5] == "Convergence of the Q3D capacitance study 2 (iteration 2)"
+    assert titles[7] == "HFSS driven-modal model of scattering study 1 (iteration 2)"
+    assert titles[8] == "Scattering study 1, resonator_1 (iteration 2)"
+    assert pictures[4]["caption"].endswith("capacitance/2/model_2.png")
 
 
 def test_the_report_shows_the_last_iterations_pictures(tmp_path):
-    shots = tmp_path / qdo_record.ANSYS
+    """A study kept with every Ansys picture in ``ansys/``."""
+    shots = tmp_path / qdo_record.LEGACY_ANSYS
     shots.mkdir()
     for name in ("hfss_1", "hfss_2", "hfss_10", "q3d_1_2", "q3d_1_1", "q3d_2_2"):
         (shots / f"{name}.png").write_bytes(PNG)
@@ -301,8 +355,8 @@ def test_same_named_pictures_of_a_run_are_copied_apart(tmp_path):
         SimpleNamespace(out=tmp_path / "out"), [_run(run_folder, pictures)], None
     )
     copies = folder / "pictures" / run_folder.name
-    assert (copies / "1_model.png").read_bytes() == PNG
-    assert (copies / "2_model.png").read_bytes() == PNG + b"b"
+    assert (copies / "a_model.png").read_bytes() == PNG
+    assert (copies / "b_model.png").read_bytes() == PNG + b"b"
 
 
 def test_a_layout_marker_that_cannot_be_written_keeps_the_pictures(tmp_path):
@@ -312,8 +366,8 @@ def test_a_layout_marker_that_cannot_be_written_keeps_the_pictures(tmp_path):
     (tmp_path / "design_variables.json").write_text(json.dumps({"a": "1 um"}))
     results = {"optimization_results": [{"design_variables": {"a": "3 um"}}]}
     np.save(tmp_path / "chip_20260101-000000", np.array([results]), allow_pickle=True)
-    (tmp_path / qdo_record.ANSYS).mkdir()
-    (tmp_path / qdo_record.ANSYS / "hfss_1.png").write_bytes(PNG)
+    (tmp_path / qdo_record.EIGENMODE).mkdir()
+    (tmp_path / qdo_record.EIGENMODE / "model_1.png").write_bytes(PNG)
     (tmp_path / qdo_record.LAYOUT).write_text("a file, so no folder fits here")
 
     def design(variables):
@@ -321,7 +375,7 @@ def test_a_layout_marker_that_cannot_be_written_keeps_the_pictures(tmp_path):
 
     backend = SimpleNamespace(project=SimpleNamespace(design=design))
     pictures = QDOBackend.report_pictures(backend, tmp_path)
-    assert [Path(p["path"]).name for p in pictures] == ["hfss_1.png"]
+    assert [Path(p["path"]).name for p in pictures] == ["model_1.png"]
 
 
 def test_the_report_says_why_a_study_has_no_final_layout(tmp_path, monkeypatch):
@@ -410,7 +464,7 @@ def test_a_field_picture_that_fails_does_not_fail_the_simulation(tmp_path):
 
 
 def test_the_report_shows_each_modes_field_after_the_model(tmp_path):
-    shots = tmp_path / qdo_record.ANSYS
+    shots = tmp_path / qdo_record.LEGACY_ANSYS
     shots.mkdir()
     for name in (
         "hfss_1",
@@ -439,3 +493,11 @@ def test_a_study_card_shows_the_model_not_a_field():
         ]
     }
     assert Path(flow._model_picture(run)) == Path("ansys/hfss_1.png")
+    run = {
+        "pictures": [
+            {"path": "eigenmode/passes_1.svg"},
+            {"path": "eigenmode/field_qubit_1_1.png"},
+            {"path": "capacitance/1/model_1.png"},
+        ]
+    }
+    assert Path(flow._model_picture(run)) == Path("capacitance/1/model_1.png")

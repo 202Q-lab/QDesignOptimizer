@@ -82,9 +82,11 @@ def runs(ministudy) -> list[dict]:
     """The simulations a MiniStudy is, in the order QDO runs them.
 
     Returns:
-        One ``{"title", "solver", "components"}`` per run: ``solver``
-        is ``"hfss"`` for the eigenmode model of the MiniStudy's own
-        components, ``"q3d"`` for each chained capacitance study.
+        One ``{"title", "solver", "components", "folder"}`` per run:
+        ``solver`` is ``"hfss"`` for the eigenmode model of the
+        MiniStudy's own components, ``"q3d"`` for each chained capacitance
+        study; ``folder`` the run's folder in a study's record
+        (``eigenmode``, ``capacitance/<n>``).
     """
     out = []
     if runs_eigenmode(ministudy):
@@ -93,6 +95,7 @@ def runs(ministudy) -> list[dict]:
                 "title": "HFSS eigenmode",
                 "solver": "hfss",
                 "components": _names(ministudy),
+                "folder": "eigenmode",
             }
         )
     chained = getattr(ministudy, "capacitance_matrix_studies", None) or []
@@ -104,9 +107,31 @@ def runs(ministudy) -> list[dict]:
                 "solver": "q3d",
                 "components": _names(study),
                 "study": study,
+                "folder": f"capacitance/{n}",
             }
         )
     return out
+
+
+def scattering_runs(ministudy) -> list[dict]:
+    """The scattering studies of a MiniStudy, as ``runs`` has its other
+    simulations (``folder``: ``scattering/<n>``); none when it solves no
+    eigenmodes, which they need."""
+    if not runs_eigenmode(ministudy):
+        return []
+    chained = getattr(ministudy, "scattering_parameters_studies", None) or []
+    return [
+        {
+            "title": f"HFSS driven-modal"
+            + (f" {n}" if len(chained) > 1 else "")
+            + f": {getattr(study, 'component_of_interest', '')}",
+            "solver": "hfss",
+            "components": _names(study),
+            "study": study,
+            "folder": f"scattering/{n}",
+        }
+        for n, study in enumerate(chained, 1)
+    ]
 
 
 def custom_bridges(design, names: list[str], ministudy) -> list[tuple]:
@@ -173,10 +198,19 @@ def bond_settings(design, ministudy, solver: str = "", chained=None) -> tuple:
         solver: ``"hfss"`` or ``"q3d"``; empty means the MiniStudy's
             own solver (Q3D when it solves no eigenmodes).
         chained: The capacitance study a Q3D run is, whose
-            ``hfss_wire_bond_*`` QDO hands to the Q3D renderer.
+            ``hfss_wire_bond_*`` QDO hands to the Q3D renderer, or the
+            scattering study an HFSS run is, whose own it hands to its
+            driven-modal renderer.
     """
     if not solver:
         solver = "hfss" if runs_eigenmode(ministudy) else "q3d"
+    if solver == "hfss" and hasattr(chained, "hfss_wire_bond_size"):
+        return (
+            chained.hfss_wire_bond_size,
+            getattr(chained, "hfss_wire_bond_threshold", "300um"),
+            getattr(chained, "hfss_wire_bond_offset", "0um"),
+            "HFSS renderer, with the scattering study's settings",
+        )
     if solver == "q3d" and hasattr(chained, "hfss_wire_bond_size"):
         return (
             chained.hfss_wire_bond_size,
@@ -201,18 +235,21 @@ def bond_settings(design, ministudy, solver: str = "", chained=None) -> tuple:
     )
 
 
-def pictures(design, ministudy, bonds=None) -> list[dict[str, Any]]:
+def pictures(
+    design, ministudy, bonds=None, scattering: bool = False
+) -> list[dict[str, Any]]:
     """One picture per run of the study (``runs``), each of its own
     components with its own solver's bridges. Each is ``render``'s dict plus
-    its ``"title"``.
+    its ``"title"`` and ``"folder"``.
 
     Args:
         bonds: ``bonds(solver)`` -> ``(size, threshold, offset, label)``
             or None, for a project whose solve sets the bridges itself
             rather than taking them from the study (``render``).
+        scattering: Also one of each scattering study (``scattering_runs``).
     """
     out = []
-    for run in runs(ministudy):
+    for run in runs(ministudy) + (scattering_runs(ministudy) if scattering else []):
         picture = render(
             design,
             ministudy,
@@ -223,6 +260,7 @@ def pictures(design, ministudy, bonds=None) -> list[dict[str, Any]]:
             chained=run.get("study"),
         )
         picture["title"] = run["title"]
+        picture["folder"] = run["folder"]
         out.append(picture)
     return out
 

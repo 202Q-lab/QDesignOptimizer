@@ -1462,13 +1462,19 @@ def _copy_pictures(runs: list[dict], folder: Path) -> list[dict]:
 
 def copied_path(run: dict, picture: dict) -> Path:
     """Where ``write`` puts a copy of a run's picture, relative to the
-    report's folder: ``pictures/<run folder>/<file>``, or
-    ``<n>_<file>`` when another of the run's pictures has the same file
-    name (``n``: its place in the run's pictures)."""
-    name = Path(picture["path"]).name
+    report's folder: ``pictures/<run folder>/<file>``. When another of
+    the run's pictures has the same file name (``eigenmode/model_1.png``
+    and ``capacitance/1/model_1.png``), the file is named by its path in
+    the run's folder (``capacitance_1_model_1.png``), or failing that
+    ``<n>_<file>`` (``n``: its place in the run's pictures)."""
+    source = Path(picture["path"])
+    name = source.name
     pictures = run.get("pictures") or []
     if sum(Path(p["path"]).name == name for p in pictures) > 1:
-        name = f"{pictures.index(picture) + 1}_{name}"
+        try:
+            name = "_".join(source.relative_to(run["folder"]).parts)
+        except (KeyError, TypeError, ValueError):
+            name = f"{pictures.index(picture) + 1}_{name}"
     return Path("pictures") / Path(run["folder"]).name / name
 
 

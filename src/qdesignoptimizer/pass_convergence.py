@@ -31,10 +31,13 @@ FREQUENCY_REPORT = "qdo_freq_vs_pass"
 
 def passes_path(picture: str | None) -> str | None:
     """Where the convergence plot of the solve pictured in ``picture``
-    goes: ``hfss_3.png`` -> ``hfss_3_passes.svg``. None for None."""
+    goes, in its folder: ``model_3.png`` -> ``passes_3.svg``, any other
+    ``x.png`` -> ``x_passes.svg``. None for None."""
     if not picture:
         return None
     path = Path(picture)
+    if path.stem.startswith("model_"):
+        return str(path.with_name(f"passes_{path.stem[len('model_'):]}.svg"))
     return str(path.with_name(f"{path.stem}_passes.svg"))
 
 

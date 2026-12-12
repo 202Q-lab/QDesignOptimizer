@@ -3,6 +3,7 @@ the study and shown in its report."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -87,13 +88,24 @@ def test_each_iteration_keeps_its_curve_and_the_report_shows_the_last(tmp_path):
     written = qdo_record.save_scattering(tmp_path, analysis)
     names = sorted(Path(p).name for p in written)
     assert names == [
-        "resonator_1_1.csv",
-        "resonator_1_1.png",
-        "resonator_1_2.csv",
-        "resonator_1_2.png",
+        "S_resonator_1_1.csv",
+        "S_resonator_1_1.png",
+        "S_resonator_1_1_fit.json",
+        "S_resonator_1_2.csv",
+        "S_resonator_1_2.png",
+        "S_resonator_1_2_fit.json",
     ]
+    fit = json.loads(
+        (tmp_path / "scattering" / "1" / "S_resonator_1_2_fit.json").read_text("utf-8")
+    )
+    assert fit["mode"] == "resonator_1" and fit["fr_GHz"] == pytest.approx(6, abs=0.01)
+    assert "model" not in fit
+    # In the folder of the MiniStudy's first scattering study.
+    assert all(Path(p).parent == tmp_path / "scattering" / "1" for p in written)
     csv = (
-        (tmp_path / "scattering" / "resonator_1_2.csv").read_text("utf-8").splitlines()
+        (tmp_path / "scattering" / "1" / "S_resonator_1_2.csv")
+        .read_text("utf-8")
+        .splitlines()
     )
     assert csv[0].split(",") == [
         "freq_GHz",
@@ -103,8 +115,8 @@ def test_each_iteration_keeps_its_curve_and_the_report_shows_the_last(tmp_path):
     ]
     assert len(csv) == 1 + frequency.size
     pictures = qdo_record.final_pictures(tmp_path)
-    assert [Path(p["path"]).name for p in pictures] == ["resonator_1_2.png"]
-    assert pictures[0]["title"] == "Scattering study, resonator_1 (iteration 2)"
+    assert [Path(p["path"]).name for p in pictures] == ["S_resonator_1_2.png"]
+    assert pictures[0]["title"] == "Scattering study 1, resonator_1 (iteration 2)"
 
 
 def test_an_unfitted_curve_is_still_drawn(tmp_path):
@@ -112,9 +124,21 @@ def test_an_unfitted_curve_is_still_drawn(tmp_path):
     flat = 0.9 * np.exp(-2j * np.pi * frequency * 0.4)
     written = qdo_record.save_scattering(tmp_path, _analysis(_table(frequency, flat)))
     assert sorted(Path(p).name for p in written) == [
-        "resonator_1_1.csv",
-        "resonator_1_1.png",
+        "S_resonator_1_1.csv",
+        "S_resonator_1_1.png",
+        "S_resonator_1_1_fit.json",
     ]
+
+
+def test_the_curves_carry_the_number_of_their_iterations_other_files(tmp_path):
+    """A DesignAnalysis built anew for the same study (after Ansys
+    dropped) numbers its files past the ones already there; its S curve
+    goes with them, not over the first analysis's."""
+    frequency = np.linspace(5.85, 6.15, 501)
+    analysis = _analysis(_table(frequency, _notch(frequency)))
+    analysis.optimization_results[0]["output_iteration"] = 4
+    written = qdo_record.save_scattering(tmp_path, analysis)
+    assert "S_resonator_1_4.png" in [Path(p).name for p in written]
 
 
 def test_a_study_without_scattering_keeps_nothing(tmp_path):

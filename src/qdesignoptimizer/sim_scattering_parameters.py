@@ -11,6 +11,7 @@ from resonator_tools import circuit
 
 from qdesignoptimizer.logger import log
 from qdesignoptimizer.pass_convergence import save_passes, scattering_passes
+from qdesignoptimizer.sim_capacitance_matrix import save_ansys_picture
 from qdesignoptimizer.utils.names_parameters import Mode
 from qdesignoptimizer.utils.utils import draw_air_bridges, sort_ground_cutouts
 
@@ -145,6 +146,7 @@ class ScatteringParametersStudy:
         hfss_design_name: str = "Scattering_Study",
         center_frequency: float = 5,
         passes_plot: Optional[str] = None,
+        picture: Optional[str] = None,
     ):
         """Simulate scattering parameters using HFSS.
 
@@ -160,6 +162,8 @@ class ScatteringParametersStudy:
             passes_plot (str, optional): A .svg file: how the driven-modal solve converged,
                 pass by pass, is saved there (and the numbers in a .json beside it). None
                 saves none.
+            picture (str, optional): A .png file: a picture of the model as rendered in
+                HFSS, ports and wire bonds included, saved before the solve. None saves none.
 
         Returns:
             tuple: Frequencies in Hz, list of S-parameter arrays, and a DataFrame of the
@@ -225,6 +229,7 @@ class ScatteringParametersStudy:
                 MaxLength=self.max_mesh_length,
                 RefineInside=True,
             )
+        save_ansys_picture(scattering_analysis_renderer, picture)
         start_freq = center_frequency - self.bandwidth / 2
         stop_freq = center_frequency + self.bandwidth / 2
         scattering_analysis_renderer.pinfo.get_setup(name=setup.name)
