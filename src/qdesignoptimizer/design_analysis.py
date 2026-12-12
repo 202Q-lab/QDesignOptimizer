@@ -953,6 +953,13 @@ class DesignAnalysis:
             eigenmode_setup=self.setup,
             hfss_design_name=self.mini_study.design_name + "_scattering",
             center_frequency=eig_freq,
+            passes_plot=passes_path(
+                self.ansys_picture_path(
+                    "scattering_"
+                    + "".join(c if c.isalnum() else "_" for c in str(mode))
+                    + f"_{self._iteration()}"
+                )
+            ),
         )
         fit_result = scattering_study.fit_resonator(
             scattering_study.port_list, eig_freq

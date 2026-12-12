@@ -17,8 +17,9 @@ All notable changes to this project will be documented in this file.
   keeps its S curve with the resonator fit over it, and its report shows the last one.
   An eigenmode study also keeps a picture of each mode's electric field after each solve
   (`ansys/hfss_<n>_E_<mode>.png`), and its report shows the last iteration's.
-  Each eigenmode and Q3D solve keeps how it converged, pass by pass, as a small SVG
-  (`ansys/hfss_<n>_passes.svg`, `ansys/q3d_<study>_<n>_passes.svg`, numbers in `.json`).
+  Each eigenmode, Q3D and scattering solve keeps how it converged, pass by pass, as a small
+  SVG (`ansys/hfss_<n>_passes.svg`, `ansys/q3d_<study>_<n>_passes.svg`,
+  `ansys/scattering_<mode>_<n>_passes.svg`, numbers in `.json`).
   The study check refuses a capacitance study that grounds a conductor it names (a pin on it
   missing from `open_pins`), and the `mode_identity` check fails a study in which a junction
   participates more in another mode than its own.

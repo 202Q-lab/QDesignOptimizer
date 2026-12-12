@@ -11,7 +11,8 @@
   (``hfss_<n>.png``, ``q3d_<study>_<n>.png``), and each eigenmode's
   electric field after the solve (``hfss_<n>_E_<mode>.png``), and how
   each solve converged, pass by pass (``hfss_<n>_passes.svg``,
-  ``q3d_<study>_<n>_passes.svg``, the numbers in ``.json`` beside);
+  ``q3d_<study>_<n>_passes.svg``, ``scattering_<mode>_<n>_passes.svg``,
+  the numbers in ``.json`` beside);
 * ``layout/`` -- the design as it ran last, as it would be made
   (``final.gds``), and a close-up of each Josephson junction drawn from
   that file (``jj_<component>.png``);
@@ -466,7 +467,9 @@ def final_pictures(folder: Path) -> list[dict]:
         if passes.is_file():
             out.append(
                 {
-                    "title": f"Convergence of the {what} (iteration {iteration})",
+                    "title": "Convergence of the "
+                    + ("HFSS eigenmode solve" if kind == "hfss" else what)
+                    + f" (iteration {iteration})",
                     "path": passes,
                     "caption": "the change between adaptive passes against "
                     "the setup's limit, the mesh size"
@@ -504,6 +507,18 @@ def final_pictures(folder: Path) -> list[dict]:
                 f"{path.stem}.csv)",
             }
         )
+        passes = folder / ANSYS / f"scattering_{mode}_{iteration}_passes.svg"
+        if passes.is_file():
+            out.append(
+                {
+                    "title": f"Convergence of the scattering study, {mode} "
+                    f"(iteration {iteration})",
+                    "path": passes,
+                    "caption": "the change of the S parameters between "
+                    "adaptive passes of the driven-modal solve and the mesh "
+                    f"size, pass by pass, {ANSYS}/{passes.name}",
+                }
+            )
     layout = folder / LAYOUT
     captions: dict[str, str] = {}
     if (layout / "captions.txt").exists():

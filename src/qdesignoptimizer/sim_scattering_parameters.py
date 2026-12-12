@@ -10,6 +10,7 @@ from qiskit_metal.designs.design_base import QDesign
 from resonator_tools import circuit
 
 from qdesignoptimizer.logger import log
+from qdesignoptimizer.pass_convergence import save_passes, scattering_passes
 from qdesignoptimizer.utils.names_parameters import Mode
 from qdesignoptimizer.utils.utils import draw_air_bridges, sort_ground_cutouts
 
@@ -143,6 +144,7 @@ class ScatteringParametersStudy:
         eigenmode_setup: Optional[HfssSetup] = None,
         hfss_design_name: str = "Scattering_Study",
         center_frequency: float = 5,
+        passes_plot: Optional[str] = None,
     ):
         """Simulate scattering parameters using HFSS.
 
@@ -155,6 +157,9 @@ class ScatteringParametersStudy:
                 an entirely new mesh is generated.
             hfss_design_name (str): Name of the HFSS design. Defaults to "Scattering_Study".
             center_frequency (float): Center frequency for the simulation in GHz. Defaults to 5 GHz.
+            passes_plot (str, optional): A .svg file: how the driven-modal solve converged,
+                pass by pass, is saved there (and the numbers in a .json beside it). None
+                saves none.
 
         Returns:
             tuple: Frequencies in Hz, list of S-parameter arrays, and a DataFrame of the
@@ -236,6 +241,13 @@ class ScatteringParametersStudy:
 
         Sij = ["S11"] if len(self.port_list) == 1 else ["S11", "S21", "S12", "S22"]
         scattering_analysis_renderer.analyze_sweep("Sweep", setup.name)
+        save_passes(
+            lambda: scattering_passes(
+                scattering_analysis_renderer.pinfo.get_setup(name=setup.name), 0.001
+            ),
+            passes_plot,
+            f"HFSS driven-modal solve ({hfss_design_name})",
+        )
         self.Sij = scattering_analysis_renderer.get_params(Sij)
         return self.Sij
 

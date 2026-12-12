@@ -12,6 +12,7 @@ from qdesignoptimizer.pass_convergence import (
     eigenmode_passes,
     passes_path,
     save_passes,
+    scattering_passes,
 )
 
 
@@ -114,6 +115,15 @@ def test_an_eigenmode_solve_keeps_its_passes_as_a_small_svg(tmp_path):
     assert not setup._reporter.reports
 
 
+def test_frequencies_exported_in_hz_are_kept_in_ghz(tmp_path):
+    # AEDT 2022 R2 exported the report in Hz.
+    setup = _Setup(_frequencies() * 1e9)
+    path = str(tmp_path / "hfss_1_passes.svg")
+    save_passes(lambda: eigenmode_passes(setup, {"qubit_1": 0}), path)
+    data = json.loads(Path(path).with_suffix(".json").read_text("utf-8"))
+    assert data["frequencies_GHz"]["qubit_1"] == [4.2, 4.5, 4.55, 4.56]
+
+
 def test_without_frequencies_per_pass_the_table_is_still_plotted(tmp_path):
     setup = _Setup(frequencies=None)  # the export fails
     path = str(tmp_path / "hfss_1_passes.svg")
@@ -130,6 +140,15 @@ def test_a_capacitance_solve_keeps_its_passes(tmp_path):
     assert data["solver"] == "Q3D capacitance" and data["limit_percent"] == 0.5
 
 
+def test_a_scattering_solve_keeps_its_passes_without_percent(tmp_path):
+    path = str(tmp_path / "scattering_resonator_1_1_passes.svg")
+    assert save_passes(lambda: scattering_passes(_Setup(), 0.001), path) == path
+    data = json.loads(Path(path).with_suffix(".json").read_text("utf-8"))
+    assert data["solver"] == "HFSS driven modal" and data["unit"] == ""
+    svg = Path(path).read_text("utf-8")
+    assert "limit, 0.001" in svg and "limit, 0.001 %" not in svg
+
+
 def test_a_convergence_that_cannot_be_read_does_not_fail_the_simulation(tmp_path):
     path = str(tmp_path / "hfss_1_passes.svg")
     assert save_passes(lambda: eigenmode_passes(_Setup(table=False), {}), path) is None
@@ -142,8 +161,15 @@ def test_the_report_shows_each_solves_convergence_after_its_model(tmp_path):
     ansys.mkdir()
     for name in ("hfss_1.png", "hfss_2.png", "q3d_1_2.png", "hfss_2_E_qubit_1.png"):
         (ansys / name).write_bytes(b"png")
-    for name in ("hfss_1_passes.svg", "hfss_2_passes.svg", "q3d_1_2_passes.svg"):
+    for name in (
+        "hfss_1_passes.svg",
+        "hfss_2_passes.svg",
+        "q3d_1_2_passes.svg",
+        "scattering_resonator_1_2_passes.svg",
+    ):
         (ansys / name).write_text("<svg/>", "utf-8")
+    (tmp_path / "scattering").mkdir()
+    (tmp_path / "scattering" / "resonator_1_2.png").write_bytes(b"png")
     shown = [p["path"].name for p in qdo_record.final_pictures(tmp_path)]
     assert shown == [
         "hfss_2.png",
@@ -151,4 +177,6 @@ def test_the_report_shows_each_solves_convergence_after_its_model(tmp_path):
         "hfss_2_E_qubit_1.png",
         "q3d_1_2.png",
         "q3d_1_2_passes.svg",
+        "resonator_1_2.png",
+        "scattering_resonator_1_2_passes.svg",
     ]

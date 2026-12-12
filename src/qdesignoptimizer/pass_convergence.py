@@ -7,7 +7,8 @@ solve, next to the Ansys picture of the model:
 
 * ``<picture>_passes.svg`` -- the change between passes (log scale) with
   the limit, the mesh size, and for an eigenmode solve each mode's
-  frequency, pass by pass;
+  frequency, pass by pass. A driven-modal (scattering) solve converges
+  on the change of its S parameters, ``max_delta_s``, not in percent;
 * ``<picture>_passes.json`` -- the same numbers.
 
 Nothing here raises: a missing plot must not fail the simulation.
@@ -91,8 +92,21 @@ def _frequencies(setup, modes: Mapping[str, int]) -> dict:
     out = {}
     for mode, index in sorted(modes.items(), key=lambda item: item[1]):
         if 0 <= int(index) < len(columns):
-            out[str(mode)] = [_number(v) for v in table[columns[int(index)]]]
+            out[str(mode)] = [_ghz(_number(v)) for v in table[columns[int(index)]]]
     return out
+
+
+def _ghz(value: float | None) -> float | None:
+    """A frequency in GHz, whatever unit the export used: AEDT writes Hz
+    or GHz depending on the report's units, and a qubit or resonator is
+    between 0.1 and 100 GHz."""
+    if value is None:
+        return None
+    if abs(value) > 1e5:  # Hz
+        return value / 1e9
+    if abs(value) > 1e3:  # MHz
+        return value / 1e3
+    return value
 
 
 def eigenmode_passes(setup, modes: Mapping[str, int], limit=None) -> dict:
@@ -116,6 +130,18 @@ def capacitance_passes(setup, limit=None) -> dict:
     return data
 
 
+def scattering_passes(setup, limit=None) -> dict:
+    """A driven-modal solve's convergence table: the change of the S
+    parameters between passes (``max_delta_s``, a magnitude, not %)."""
+    data = {
+        "solver": "HFSS driven modal",
+        "limit_percent": _number(limit),
+        "unit": "",
+    }
+    data.update(_table(setup))
+    return data
+
+
 def plot_passes(data: dict, path: str, title: str = "") -> str:
     """The convergence as a small SVG (text kept as text): the change
     between passes against the limit and the mesh size, and above it each
@@ -124,10 +150,11 @@ def plot_passes(data: dict, path: str, title: str = "") -> str:
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    from matplotlib.ticker import FuncFormatter, NullFormatter
+    from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
 
     frequencies = {m: v for m, v in (data.get("frequencies_GHz") or {}).items() if v}
     passes = data["passes"]
+    unit = " %" if data.get("unit", "%") == "%" else ""
     with plt.rc_context({"svg.fonttype": "none", "svg.hashsalt": "qdo"}):
         rows = 2 if frequencies else 1
         fig, axes = plt.subplots(
@@ -157,11 +184,32 @@ def plot_passes(data: dict, path: str, title: str = "") -> str:
                 color="#eb6834",
                 ls="--",
                 lw=1,
-                label=f"limit, {data['limit_percent']:g} %",
+                label=f"limit, {data['limit_percent']:g}{unit}",
             )
-        bottom.set_ylabel("change (%)")
+        bottom.set_ylabel(
+            "change (%)" if unit else data.get("delta_label") or "change", fontsize=8
+        )
+        # 1, 2, 5 in each decade over a narrow range, so it has labels too.
+        spread = [d for _, d in shown if d > 0] + [data.get("limit_percent") or 0]
+        spread = [v for v in spread if v > 0]
+        narrow = not spread or max(spread) / min(spread) < 100
+        bottom.yaxis.set_major_locator(
+            LogLocator(base=10, subs=(1.0, 2.0, 5.0) if narrow else (1.0,))
+        )
         bottom.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
         bottom.yaxis.set_minor_formatter(NullFormatter())
+        last = shown[-1][1] if shown else None
+        limit = data.get("limit_percent")
+        verdict = ""
+        if last is not None and limit:
+            verdict = (
+                f"converged: {last:.3g}{unit} within the {limit:g}{unit} limit"
+                if last <= limit
+                else f"not converged: {last:.3g}{unit} after pass {shown[-1][0]}, "
+                f"limit {limit:g}{unit}"
+            )
+            low = min([limit] + [d for _, d in shown if d > 0])
+            bottom.set_ylim(bottom=low / 1.6)
         bottom.set_xlabel("adaptive pass")
         handles = bottom.get_legend_handles_labels()[0]
         elements = [(p, e) for p, e in zip(passes, data["elements"]) if e is not None]
@@ -173,8 +221,25 @@ def plot_passes(data: dict, path: str, title: str = "") -> str:
                 "s:",
                 ms=2.5,
                 color="0.55",
-                label=f"mesh, {data.get('elements_label') or 'elements'} (right)",
+                label="mesh, "
+                + (data.get("elements_label") or "elements").lstrip("# ").lower()
+                + " (right)",
             )
+            # Log too: the mesh grows by a share each pass (20-30 %).
+            mesh.set_yscale("log")
+            sizes = [e for _, e in elements if e > 0]
+            mesh.yaxis.set_major_locator(
+                LogLocator(
+                    base=10,
+                    subs=(
+                        (1.0, 2.0, 5.0)
+                        if sizes and max(sizes) / min(sizes) < 100
+                        else (1.0,)
+                    ),
+                )
+            )
+            mesh.yaxis.set_major_formatter(FuncFormatter(lambda v, _: _count(v)))
+            mesh.yaxis.set_minor_formatter(NullFormatter())
             mesh.set_ylabel("mesh size", color="0.45")
             mesh.tick_params(axis="y", colors="0.45", labelsize=7)
         if handles:
@@ -190,12 +255,20 @@ def plot_passes(data: dict, path: str, title: str = "") -> str:
             axis.grid(color="#eeeeee", lw=0.6)
             axis.tick_params(labelsize=7)
             axis.xaxis.get_major_locator().set_params(integer=True)
-        if title:
-            fig.suptitle(title, fontsize=9)
+        if title or verdict:
+            fig.suptitle("\n".join(s for s in (title, verdict) if s), fontsize=9)
         fig.tight_layout()
         fig.savefig(path, format="svg", metadata={"Date": None})
         plt.close(fig)
     return path
+
+
+def _count(value: float) -> str:
+    """A mesh size short: 2000 -> 2k, 1500000 -> 1.5M."""
+    for size, suffix in ((1e6, "M"), (1e3, "k")):
+        if value >= size:
+            return f"{value / size:g}{suffix}"
+    return f"{value:g}"
 
 
 def save_passes(read, path: str | None, title: str = "") -> str | None:
