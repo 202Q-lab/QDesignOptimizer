@@ -18,8 +18,16 @@ from qdesignoptimizer.design_analysis import DesignAnalysis
 from qdesignoptimizer.orchestrator.backends import qdo_preview, qdo_record
 
 
+class _Surface:
+    """A setting that is an object of its own."""
+
+    def __init__(self):
+        self.interfaces = {"MA": {"thickness": "2nm"}}
+        self.sheet_thickness = "200nm"
+
+
 class _Study:
-    """A chained study: settings, a callable, and a result still None."""
+    """A chained study: settings, a callable, an object, and results."""
 
     def __init__(self):
         self.qiskit_component_names = ["resonator_1", "tee"]
@@ -27,8 +35,10 @@ class _Study:
         self.nbr_passes = 8
         self.percent_error = 0.5
         self.render_qiskit_metal = print
-        self.kappa = None
+        self.kappa = 1.1e6  # a result of an earlier iteration
+        self.capacitance_matrix_fF = [[1.0]]
         self._private = 1
+        self.surface_properties = _Surface()
         self.thing = object()
 
 
@@ -40,8 +50,18 @@ def test_a_folder_says_which_simulation_it_is(tmp_path):
     assert data["simulation"] == "capacitance" and data["number"] == 2
     assert data["class"].endswith("_Study")
     assert data["runs"] is True and "why_not" not in data
-    # Plain settings only: no callable, no result still None, no object.
-    assert data["settings"] == {
+    # Every setting, an object as its class and settings; no function it
+    # was handed and no result of a solve.
+    settings = data["settings"]
+    assert settings["surface_properties"] == {
+        "class": f"{__name__}._Surface",
+        "interfaces": {"MA": {"thickness": "2nm"}},
+        "sheet_thickness": "200nm",
+    }
+    assert settings["thing"].startswith("<object object")
+    assert {
+        k: v for k, v in settings.items() if k not in ("surface_properties", "thing")
+    } == {
         "nbr_passes": 8,
         "open_pins": [["resonator_1", "end"]],
         "percent_error": 0.5,
@@ -76,7 +96,9 @@ def test_the_numbers_of_a_capacitance_study(tmp_path):
     path = str(tmp_path / "result_1.json")
     assert study_outputs.write_json(path, {"kappa": 1.2e6}) == path
     assert json.loads(Path(path).read_text()) == {"kappa": 1.2e6}
-    assert study_outputs.write_json(str(tmp_path / "x.json"), {}) is None
+    # A study that works out nothing more says so: {}.
+    assert study_outputs.write_json(str(tmp_path / "x.json"), {})
+    assert json.loads((tmp_path / "x.json").read_text()) == {}
     table = pd.DataFrame({"a": [1.0]}, index=["a"])
     assert study_outputs.write_table(str(tmp_path / "m.csv"), table)
     assert study_outputs.write_table(str(tmp_path / "n.csv"), None) is None
@@ -140,14 +162,94 @@ def test_the_eigenmode_numbers_go_beside_its_pictures(tmp_path):
     folder = tmp_path / "eigenmode"
     results = pd.read_csv(folder / "results_1.csv", index_col=0)
     assert list(results["mode"]) == ["qubit_1", "resonator_1"]
-    for name in ("chi_1.csv", "participation_1.csv", "surface_participation_1.csv"):
+    for name in ("chi_MHz_1.csv", "participation_1.csv", "surface_participation_1.csv"):
         assert (folder / name).is_file()
+    # The modes by name, not by eigenmode number.
+    chi = pd.read_csv(folder / "chi_MHz_1.csv", index_col=0)
+    assert list(chi.index) == ["qubit_1", "resonator_1"]
+    assert list(chi.columns) == ["qubit_1", "resonator_1"]
+    surface = pd.read_csv(folder / "surface_participation_1.csv", index_col=0)
+    assert list(surface.columns) == ["qubit_1", "resonator_1"]
     notes = (folder / "notes.txt").read_text().splitlines()
     assert notes[:2] == [
         "iteration 1: model_1.png was not saved; study.log says why",
         "iteration 1: passes_1.svg was not saved; study.log says why",
     ]
     assert any("field_qubit_1_1.png" in line for line in notes)
+    assert notes[-1] == "iteration 1: done"
+
+
+def test_an_eigenmode_solve_without_epr_says_so(tmp_path):
+    analysis = _analysis(tmp_path)
+    analysis.eig_result = pd.DataFrame({"Freq. (GHz)": [6.0]})
+    analysis._get_mode_idx_map = lambda: {"resonator_1": 0}
+    analysis.cross_kerrs = None
+    analysis.surface_p_ratio = None
+    analysis._save_eigenmode_tables()
+    notes = (tmp_path / "eigenmode" / "notes.txt").read_text()
+    assert "no EPR analysis" in notes and "chi_MHz_1.csv" in notes
+
+
+def test_a_second_call_for_the_same_iteration_keeps_the_first_ones_files(tmp_path):
+    """A project that calls optimize_target again after a failure: the
+    iteration has not moved on, its files must not be written over."""
+    analysis = _analysis(tmp_path)
+    assert analysis._output_iteration() == 1
+    Path(analysis.output_path("eigenmode", "model_1.png")).write_bytes(b"png")
+    # What optimize_target does at its start.
+    analysis._output_numbers.pop(len(analysis.optimization_results), None)
+    assert analysis._output_iteration() == 2
+
+
+def test_a_scattering_study_keeps_the_kappa_qdo_used(tmp_path):
+    analysis = _analysis(tmp_path)
+    study = SimpleNamespace(bandwidth=0.3, counts=2001)
+    fit = {"fr": 6.0, "Ql": 6000.0, "Qc": 7000.0, "message": "ok"}
+    analysis._save_scattering_result(1, "resonator_1", study, 6.01, fit)
+    data = json.loads((tmp_path / "scattering" / "1" / "result_1.json").read_text())
+    assert data["kappa_Hz"] == 1e6 and data["center_frequency_GHz"] == 6.01
+    assert data["fit"] == {"fr": 6.0, "Ql": 6000.0, "Qc": 7000.0}
+    analysis._save_scattering_result(2, "resonator_2", study, 6.5, None)
+    data = json.loads((tmp_path / "scattering" / "2" / "result_1.json").read_text())
+    assert data["kappa_Hz"] is None and "earlier simulations" in data["why_no_kappa"]
+    assert (tmp_path / "scattering" / "2" / "notes.txt").read_text() == (
+        "iteration 1: done\n"
+    )
+
+
+def test_mode_names_stay_apart_in_file_names():
+    assert study_outputs.file_name("qubit-1") != study_outputs.file_name("qubit_1")
+    assert study_outputs.file_name("a b:c/d") == "a_b_c_d"
+
+
+def test_the_report_shows_what_there_is_of_the_last_iteration(tmp_path):
+    """Ansys's picture export failed for the last model: its convergence
+    and fields are still shown, and nothing of an earlier iteration."""
+    for name in (
+        "eigenmode/model_1.png",
+        "eigenmode/passes_1.svg",
+        "eigenmode/passes_2.svg",
+        "eigenmode/field_qubit_1_2.png",
+        "capacitance/1/passes_2.svg",
+    ):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_bytes(b"x")
+    shown = [
+        Path(p["path"]).relative_to(tmp_path).as_posix()
+        for p in qdo_record.final_pictures(tmp_path)
+    ]
+    assert shown == [
+        "eigenmode/passes_2.svg",
+        "eigenmode/field_qubit_1_2.png",
+        "capacitance/1/passes_2.svg",
+    ]
+
+
+def test_an_old_study_without_ansys_pictures_still_shows_its_curves(tmp_path):
+    (tmp_path / "scattering").mkdir()
+    (tmp_path / "scattering" / "resonator_1_2.png").write_bytes(b"png")
+    shown = [Path(p["path"]).name for p in qdo_record.final_pictures(tmp_path)]
+    assert shown == ["resonator_1_2.png"]
 
 
 PNG = base64.b64encode(b"\x89PNG").decode()
@@ -172,7 +274,8 @@ def test_each_preview_goes_into_its_simulations_folder(tmp_path):
         "capacitance/2/preview.png",
         "pictures/3_other.png",
     ]
-    assert (tmp_path / "capacitance" / "2" / "preview.txt").read_text() == "Q3D: d\n"
+    text = (tmp_path / "capacitance" / "2" / "preview.txt").read_text()
+    assert text.startswith("Q3D: d\n") and "before the solve" in text
 
 
 def test_a_scattering_study_is_drawn_with_its_own_wire_bonds():

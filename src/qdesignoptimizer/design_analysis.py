@@ -284,13 +284,18 @@ class DesignAnalysis:
             * ``eigenmode/``: ``model_<n>.png``, the model as rendered in Ansys;
               ``field_<mode>_<n>.png``, each simulated mode's electric field;
               ``passes_<n>.svg`` (numbers in ``.json``), how the solve converged,
-              pass by pass;
-            * ``capacitance/<study>/``: ``model_<n>.png`` and ``passes_<n>.svg``
-              of each of ``capacitance_matrix_studies``;
-            * ``scattering/<study>/``: ``model_<n>.png`` and ``passes_<n>.svg``
-              of each of ``scattering_parameters_studies``.
+              pass by pass; ``results_<n>.csv``, ``chi_MHz_<n>.csv``,
+              ``participation_<n>.csv``, ``surface_participation_<n>.csv``;
+            * ``capacitance/<study>/``: ``model_<n>.png``, ``passes_<n>.svg``,
+              ``matrix_fF_<n>.csv`` and ``result_<n>.json`` of each of
+              ``capacitance_matrix_studies``;
+            * ``scattering/<study>/``: ``model_<n>.png``, ``passes_<n>.svg`` and
+              ``result_<n>.json`` (QDO's fit) of each of
+              ``scattering_parameters_studies``;
+            * in each: ``study.yaml`` (which simulation, its settings) and
+              ``notes.txt`` (each iteration started and done; files not saved).
 
-            None (the default) saves none, unless ``DesignAnalysis.output_folder_default``
+            See ``qdesignoptimizer.study_outputs``. None (the default) saves none, unless ``DesignAnalysis.output_folder_default``
             names a folder.
         is_part_of_partitioned_optimization (bool): Whether the optimization is a partition of part of
         a larger system. True: will disable automatic checks for which modes are required.
@@ -305,6 +310,8 @@ class DesignAnalysis:
 
     #: The number each iteration's output files carry (see ``_output_iteration``).
     _output_numbers: Optional[Dict[int, int]] = None
+    #: Whether each simulation's ``study.yaml`` is written (``_describe_outputs``).
+    _described: bool = False
 
     _identified_modes: Optional[Dict[Mode, int]] = None
     """Eigenmode index of each mode in the latest eigenmode simulation, if it could be identified."""
@@ -973,12 +980,10 @@ class DesignAnalysis:
             )
         )
         iteration = self._output_iteration()
-        passes = self.output_path(
-            SCATTERING_FOLDER, str(number), f"passes_{iteration}.svg"
-        )
-        picture = self.output_path(
-            SCATTERING_FOLDER, str(number), f"model_{iteration}.png"
-        )
+        folder = (SCATTERING_FOLDER, str(number))
+        passes = self.output_path(*folder, f"passes_{iteration}.svg")
+        picture = self.output_path(*folder, f"model_{iteration}.png")
+        self._note(folder, f"iteration {iteration}: started")
         Sij = scattering_study.simulate_scattering_parameters(
             design=self.design,
             eigenmode_setup=self.setup,
@@ -986,10 +991,17 @@ class DesignAnalysis:
             center_frequency=eig_freq,
             passes_plot=passes,
             picture=picture,
+            passes_title=f"HFSS driven-modal solve, scattering study {number} "
+            f"({mode}), iteration {iteration}",
         )
-        study_outputs.note_missing([picture, passes], iteration)
+        study_outputs.note_missing(
+            [picture, passes, passes and passes[: -len(".svg")] + ".json"], iteration
+        )
         fit_result = scattering_study.fit_resonator(
             scattering_study.port_list, eig_freq
+        )
+        self._save_scattering_result(
+            number, mode, scattering_study, eig_freq, fit_result
         )
         previous_kappa = self.system_optimized_params[param(mode, KAPPA)]
         if fit_result is None:
@@ -1082,10 +1094,16 @@ class DesignAnalysis:
             and not self.mini_study.run_capacitance_studies_only
         )
         if self.output_folder:
-            self._describe_outputs(simulate_eigenmodes)
+            # A new number for each call, also a second call for the same
+            # iteration after the first failed: its files stay.
+            (self._output_numbers or {}).pop(len(self.optimization_results), None)
             iteration_result["output_iteration"] = self._output_iteration()
+            self._describe_outputs(simulate_eigenmodes)
         if simulate_eigenmodes:
             # Eigenmode analysis for frequencies
+            self._note(
+                (EIGENMODE_FOLDER,), f"iteration {self._output_iteration()}: started"
+            )
             self.eig_result = self.run_eigenmodes()
             iteration_result["eig_results"] = deepcopy(self.eig_result)
             log.info("Eigenmode simulation results\n%s", self.eig_result.to_string())
@@ -1116,6 +1134,10 @@ class DesignAnalysis:
             ):
                 capacitance_study.set_render_qiskit_metal(self.render_qiskit_metal)
                 log.info("Simulating capacitance matrix study.")
+                self._note(
+                    (CAPACITANCE_FOLDER, str(number)),
+                    f"iteration {self._output_iteration()}: started",
+                )
                 picture = self.output_path(
                     CAPACITANCE_FOLDER,
                     str(number),
@@ -1146,6 +1168,14 @@ class DesignAnalysis:
             log.warning(
                 "Scattering studies are skipped, since they need the eigenmode simulation."
             )
+            for number in range(
+                1, len(self.mini_study.scattering_parameters_studies) + 1
+            ):
+                self._note(
+                    (SCATTERING_FOLDER, str(number)),
+                    f"iteration {self._output_iteration()}: skipped, it needs the "
+                    "eigenmode solve",
+                )
         elif self.mini_study.scattering_parameters_studies:
             for number, scattering_study in enumerate(
                 self.mini_study.scattering_parameters_studies, 1
@@ -1300,9 +1330,19 @@ class DesignAnalysis:
             )
         return self._output_numbers[done]
 
+    def _note(self, folder: tuple, line: str):
+        """With an output folder: ``line`` in the ``notes.txt`` of the
+        simulation's ``folder`` (``("capacitance", "2")``)."""
+        if self.output_folder:
+            study_outputs.note(os.path.join(self.output_folder, *folder), line)
+
     def _describe_outputs(self, simulate_eigenmodes: bool):
         """``study.yaml`` in the folder of each simulation the MiniStudy
-        lists, also of one it does not run, saying why (see ``study_outputs``)."""
+        lists, also of one it does not run, saying why (see
+        ``study_outputs``): once, with the settings the study began with."""
+        if self._described:
+            return
+        self._described = True
         study = self.mini_study
         if study.modes:
             study_outputs.write_study(
@@ -1335,10 +1375,11 @@ class DesignAnalysis:
 
     def _save_eigenmode_tables(self):
         """With an output folder: the eigenmode solve's numbers beside its
-        pictures, ``eigenmode/results_<n>.csv`` (each mode's frequency,
-        quality factor and kappa, by name), the EPR's ``chi_<n>.csv`` and
-        ``participation_<n>.csv``, and ``surface_participation_<n>.csv``;
-        a note for each of the solve's pictures that was not saved."""
+        pictures, the modes by name: ``eigenmode/results_<n>.csv`` (each
+        mode's frequency, quality factor and kappa), the EPR's
+        ``chi_MHz_<n>.csv`` and ``participation_<n>.csv``, and
+        ``surface_participation_<n>.csv``; a note for each file not saved
+        or not made, then that the iteration is done."""
         if not self.output_folder:
             return
         iteration = self._output_iteration()
@@ -1347,55 +1388,122 @@ class DesignAnalysis:
             return self.output_path(EIGENMODE_FOLDER, f"{name}_{iteration}.csv")
 
         try:
-            results = self.eig_result.copy()
             names = {
                 index: str(mode) for mode, index in self._get_mode_idx_map().items()
             }
+        except Exception:  # noqa: BLE001 -- the tables by eigenmode number
+            names = {}
+
+        def named(table, index=True, columns=True):
+            """``table`` with its eigenmode numbers as the modes' names."""
+            try:
+                table = table.copy()
+                if index:
+                    table.index = [names.get(i, i) for i in table.index]
+                if columns:
+                    table.columns = [names.get(c, c) for c in table.columns]
+            except Exception:  # noqa: BLE001 -- as it is
+                pass
+            return table
+
+        expected = [
+            self.output_path(EIGENMODE_FOLDER, f"model_{iteration}.png"),
+            self.output_path(EIGENMODE_FOLDER, f"passes_{iteration}.svg"),
+            self.output_path(EIGENMODE_FOLDER, f"passes_{iteration}.json"),
+            path("results"),
+            *self._field_paths(iteration).values(),
+        ]
+        try:
+            results = self.eig_result.copy()
             results.insert(0, "mode", [names.get(i, "") for i in range(len(results))])
         except Exception:  # noqa: BLE001 -- the table without the names
             results = self.eig_result
         study_outputs.write_table(path("results"), results)
         if isinstance(self.cross_kerrs, tuple) and len(self.cross_kerrs) == 2:
-            study_outputs.write_table(path("chi"), self.cross_kerrs[0])
-            study_outputs.write_table(path("participation"), self.cross_kerrs[1])
+            study_outputs.write_table(path("chi_MHz"), named(self.cross_kerrs[0]))
+            study_outputs.write_table(
+                path("participation"), named(self.cross_kerrs[1], columns=False)
+            )
+            expected += [path("chi_MHz"), path("participation")]
+        else:
+            self._note(
+                (EIGENMODE_FOLDER,),
+                f"iteration {iteration}: no EPR analysis (no junction of jj_setup "
+                f"in it), so no chi_MHz_{iteration}.csv or "
+                f"participation_{iteration}.csv",
+            )
         if self.surface_p_ratio:
             try:
                 study_outputs.write_table(
-                    path("surface_participation"), pd.DataFrame(self.surface_p_ratio).T
+                    path("surface_participation"),
+                    named(pd.DataFrame(self.surface_p_ratio).T, index=False),
                 )
             except Exception as error:  # noqa: BLE001 -- not the simulation
                 log.warning("No surface participation table saved: %s", error)
-        study_outputs.note_missing(
-            [
-                self.output_path(EIGENMODE_FOLDER, f"model_{iteration}.png"),
-                self.output_path(EIGENMODE_FOLDER, f"passes_{iteration}.svg"),
-                *self._field_paths(iteration).values(),
-            ],
-            iteration,
-        )
+            expected.append(path("surface_participation"))
+        study_outputs.note_missing(expected, iteration)
+        self._note((EIGENMODE_FOLDER,), f"iteration {iteration}: done")
 
     def _save_capacitance_outputs(self, number: int, matrix, study):
         """With an output folder: capacitance study ``number``'s matrix
-        (``matrix_<n>.csv``, fF) and what it worked out from it
-        (``result_<n>.json``); a note for a picture not saved."""
+        (``matrix_fF_<n>.csv``) and what it worked out from it
+        (``result_<n>.json``, ``{}`` for none); a note for each file not
+        saved, then that the iteration is done."""
         if not self.output_folder:
             return
         iteration = self._output_iteration()
         folder = (CAPACITANCE_FOLDER, str(number))
-        study_outputs.write_table(
-            self.output_path(*folder, f"matrix_{iteration}.csv"), matrix
-        )
-        study_outputs.write_json(
-            self.output_path(*folder, f"result_{iteration}.json"),
-            study_outputs.capacitance_result(study),
-        )
-        study_outputs.note_missing(
-            [
-                self.output_path(*folder, f"model_{iteration}.png"),
-                self.output_path(*folder, f"passes_{iteration}.svg"),
-            ],
-            iteration,
-        )
+        files = [
+            study_outputs.write_table(
+                self.output_path(*folder, f"matrix_fF_{iteration}.csv"), matrix
+            )
+            or self.output_path(*folder, f"matrix_fF_{iteration}.csv"),
+            study_outputs.write_json(
+                self.output_path(*folder, f"result_{iteration}.json"),
+                study_outputs.capacitance_result(study),
+            )
+            or self.output_path(*folder, f"result_{iteration}.json"),
+            self.output_path(*folder, f"model_{iteration}.png"),
+            self.output_path(*folder, f"passes_{iteration}.svg"),
+            self.output_path(*folder, f"passes_{iteration}.json"),
+        ]
+        study_outputs.note_missing(files, iteration)
+        self._note(folder, f"iteration {iteration}: done")
+
+    def _save_scattering_result(self, number, mode, study, center_ghz, fit):
+        """With an output folder: scattering study ``number``'s
+        ``result_<n>.json``: its sweep, and QDO's fit of it -- the kappa the
+        iteration takes from it, or why none (the S curve the orchestrator
+        draws re-fits it, to draw the fitted curve); then that the
+        iteration is done."""
+        if not self.output_folder:
+            return
+        iteration = self._output_iteration()
+        folder = (SCATTERING_FOLDER, str(number))
+        data = {
+            "mode": str(mode),
+            "center_frequency_GHz": center_ghz,
+            "bandwidth_GHz": getattr(study, "bandwidth", None),
+            "points": getattr(study, "counts", None),
+        }
+        if fit is None:
+            data["fit"] = None
+            data["kappa_Hz"] = None
+            data["why_no_kappa"] = (
+                "no resonance fitted (see study.log); the iteration keeps the "
+                "kappa of its earlier simulations"
+            )
+        else:
+            data["fit"] = {
+                k: v
+                for k, v in fit.items()
+                if isinstance(v, (int, float)) and not isinstance(v, bool)
+            }
+            data["kappa_Hz"] = fit["fr"] * 1e9 / fit["Ql"]
+        path = self.output_path(*folder, f"result_{iteration}.json")
+        study_outputs.write_json(path, data)
+        study_outputs.note_missing([path], iteration)
+        self._note(folder, f"iteration {iteration}: done")
 
     def _save_passes(self):
         """With an output folder: how the eigenmode solve converged, pass
@@ -1419,8 +1527,7 @@ class DesignAnalysis:
         return {
             mode: self.output_path(
                 EIGENMODE_FOLDER,
-                f"field_{''.join(c if c.isalnum() else '_' for c in str(mode))}"
-                f"_{iteration}.png",
+                f"field_{study_outputs.file_name(mode)}_{iteration}.png",
             )
             for mode in modes
         }

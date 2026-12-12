@@ -6,23 +6,33 @@ numbered as the MiniStudy lists them (from 1); ``<n>`` is the iteration:
 
 * ``eigenmode/`` -- ``model_<n>.png``, ``field_<mode>_<n>.png``,
   ``passes_<n>.svg`` (and ``.json``), ``results_<n>.csv`` (each mode's
-  frequency, quality factor and kappa), and with junctions ``chi_<n>.csv``
-  and ``participation_<n>.csv`` (EPR), with surface properties
-  ``surface_participation_<n>.csv``;
+  frequency, quality factor and kappa), and with junctions
+  ``chi_MHz_<n>.csv`` and ``participation_<n>.csv`` (EPR), with surface
+  properties ``surface_participation_<n>.csv``, the modes by name;
 * ``capacitance/<k>/`` -- ``model_<n>.png``, ``passes_<n>.svg``,
-  ``matrix_<n>.csv`` (the capacitance matrix, fF) and ``result_<n>.json``
-  (what the study worked out from it: a kappa, a T1 limit);
-* ``scattering/<k>/`` -- ``model_<n>.png`` and ``passes_<n>.svg`` (the S
-  curve with its fit is kept by the orchestrator, ``S_<mode>_<n>.png``).
+  ``matrix_fF_<n>.csv`` (the capacitance matrix) and ``result_<n>.json``
+  (what the study worked out from it: a kappa, a T1 limit; ``{}`` for a
+  study that works out nothing more);
+* ``scattering/<k>/`` -- ``model_<n>.png``, ``passes_<n>.svg`` and
+  ``result_<n>.json`` (the sweep, and QDO's fit: the kappa it used); the
+  orchestrator adds the S curve with a fit drawn over it,
+  ``S_<mode>_<n>.png``.
+
+``<n>`` is the iteration: the number of the DesignAnalysis's iteration,
+or past every file already there when another DesignAnalysis wrote into
+the folder before (see ``DesignAnalysis._output_iteration``); the
+iteration's results carry it as ``output_iteration``.
 
 Each folder also has
 
 * ``study.yaml`` -- which simulation it is: its kind, its place in the
-  MiniStudy, its class and its settings, and ``runs: false`` with
+  MiniStudy, its class and its settings as the study began (an object
+  among them as its class and its own settings), and ``runs: false`` with
   ``why_not`` for one the MiniStudy lists but does not run;
-* ``notes.txt`` -- a line for each file of an iteration that was not
-  saved (Ansys's picture export fails now and then), so a missing file is
-  not mistaken for one never meant to be there; ``study.log`` says why.
+* ``notes.txt`` -- ``iteration <n>: started`` and ``... done`` for each
+  iteration (one started and not done was cut short), and a line for each
+  file of an iteration that was not saved (Ansys's picture export fails
+  now and then) or is not made, and why; ``study.log`` says more.
 
 Nothing here raises: a file not kept must not fail the simulation.
 """
@@ -45,41 +55,72 @@ NOTES_FILE = "notes.txt"
 
 #: What a capacitance study works out from its matrix, kept beside it.
 CAPACITANCE_RESULTS = ("kappa", "t1_limit_due_to_decay_into_charge_line")
+#: What a study holds after a solve: results, not settings.
+RESULTS = CAPACITANCE_RESULTS + (
+    "capacitance_matrix_fF",
+    "mode_capacitances_matrix_fF",
+    "Sij",
+)
 
 _NUMBERED = re.compile(r"_(\d+)$")
 
 
-def _plain(value: Any) -> Any:
-    """``value`` as YAML can write it, or ``_SKIP``: numbers, text, and
-    lists and dicts of them (tuples as lists)."""
+def _plain(value: Any, depth: int = 0) -> Any:
+    """``value`` as YAML writes it: numbers, text, lists and dicts of them
+    (tuples as lists); an enum as its value; an object as its class and
+    its own settings; anything else as its text."""
+    import enum
+
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
+    if isinstance(value, enum.Enum):
+        return _plain(value.value, depth)
     if type(value).__module__ == "numpy" and hasattr(value, "item"):
-        return value.item()
-    if isinstance(value, (list, tuple)):
-        items = [_plain(v) for v in value]
-        return _SKIP if any(v is _SKIP for v in items) else items
+        try:
+            return value.item()
+        except ValueError:  # an array
+            return [_plain(v, depth + 1) for v in value.tolist()]
+    if isinstance(value, (list, tuple, set)):
+        return [_plain(v, depth + 1) for v in value]
     if isinstance(value, dict):
-        items = {str(k): _plain(v) for k, v in value.items()}
-        return _SKIP if any(v is _SKIP for v in items.values()) else items
-    return _SKIP
+        return {str(k): _plain(v, depth + 1) for k, v in value.items()}
+    if hasattr(value, "__dict__") and depth < 4:
+        return {
+            "class": f"{type(value).__module__}.{type(value).__qualname__}",
+            **settings(value, depth + 1),
+        }
+    return str(value)
 
 
-_SKIP = object()
-
-
-def settings(obj: Any) -> dict:
-    """An object's settings: its public attributes that are plain values
-    (``_plain``), set ones only; what it computes later starts as None and
-    is left out."""
+def settings(obj: Any, depth: int = 0) -> dict:
+    """An object's settings: its public attributes (``_plain``), not the
+    functions it was handed (a render function), not what a solve fills in
+    (``RESULTS``) and not those still unset (None)."""
     out = {}
     for name, value in sorted(vars(obj).items()):
-        if name.startswith("_") or value is None or callable(value):
+        if name.startswith("_") or name in RESULTS or value is None or callable(value):
             continue
-        plain = _plain(value)
-        if plain is not _SKIP:
-            out[name] = plain
+        out[name] = _plain(value, depth)
     return out
+
+
+def file_name(name: Any) -> str:
+    """``name`` as a part of a file name: kept but for what no file name
+    may hold (spaces, ``<>:"/\\|?*``), each made ``_``; ``qubit-1`` and
+    ``qubit_1`` stay apart."""
+    return re.sub(r'[\s<>:"/\\|?*]', "_", str(name)) or "_"
+
+
+def note(folder: str | None, line: str) -> None:
+    """``line`` added to ``notes.txt`` in ``folder``."""
+    if not folder:
+        return
+    try:
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, NOTES_FILE), "a", encoding="utf-8") as out:
+            out.write(line.rstrip("\n") + "\n")
+    except OSError as error:
+        log.warning("No note written to %s: %s", folder, error)
 
 
 def write_study(
@@ -123,8 +164,8 @@ def write_table(path: str | None, table: Any) -> str | None:
 
 
 def write_json(path: str | None, data: dict) -> str | None:
-    """``data`` as JSON at ``path``; the path, or None."""
-    if not path or not data:
+    """``data`` as JSON at ``path`` (``{}`` too); the path, or None."""
+    if not path or data is None:
         return None
     try:
         with open(path, "w", encoding="utf-8") as out:
@@ -151,18 +192,12 @@ def note_missing(paths: Iterable[str | None], iteration: int) -> None:
     """A line in the ``notes.txt`` beside each of ``paths`` that does not
     exist: that file of iteration ``iteration`` was not saved."""
     for path in paths:
-        if not path or os.path.exists(path):
-            continue
-        try:
-            with open(
-                os.path.join(os.path.dirname(path), NOTES_FILE), "a", encoding="utf-8"
-            ) as out:
-                out.write(
-                    f"iteration {iteration}: {os.path.basename(path)} was not "
-                    "saved; study.log says why\n"
-                )
-        except OSError as error:
-            log.warning("No note of the missing %s: %s", path, error)
+        if path and not os.path.exists(path):
+            note(
+                os.path.dirname(path),
+                f"iteration {iteration}: {os.path.basename(path)} was not "
+                "saved; study.log says why",
+            )
 
 
 def highest_number(folder: str | None) -> int:

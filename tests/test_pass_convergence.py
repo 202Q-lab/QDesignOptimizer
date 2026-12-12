@@ -105,7 +105,7 @@ def test_an_eigenmode_solve_keeps_its_passes_as_a_small_svg(tmp_path):
     assert data["passes"] == [1, 2, 3, 4]
     assert data["delta_percent"] == [None, 4.1, 0.6, 0.08]
     assert data["elements"][-1] == 6900
-    assert data["limit_percent"] == 0.1
+    assert data["limit"] == 0.1
     assert data["frequencies_GHz"] == {
         "qubit_1": [4.2, 4.5, 4.55, 4.56],
         "resonator_1": [6.6, 6.9, 7.0, 7.01],
@@ -138,7 +138,7 @@ def test_a_capacitance_solve_keeps_its_passes(tmp_path):
     path = str(tmp_path / "q3d_1_2_passes.svg")
     assert save_passes(lambda: capacitance_passes(_Setup(), 0.5), path) == path
     data = json.loads(Path(path).with_suffix(".json").read_text("utf-8"))
-    assert data["solver"] == "Q3D capacitance" and data["limit_percent"] == 0.5
+    assert data["solver"] == "Q3D capacitance" and data["limit"] == 0.5
 
 
 def test_a_scattering_solve_keeps_its_passes_without_percent(tmp_path):

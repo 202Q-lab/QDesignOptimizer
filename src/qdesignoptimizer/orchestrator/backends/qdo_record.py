@@ -5,25 +5,31 @@
   analysis's ``optimization_results`` (``system_optimized_params`` and
   ``design_variables`` per iteration);
 * ``preview.png`` in each simulation's folder (below) -- the
-  simulation as the solve was about to draw it (``qdo_preview``), its
-  title and caption in ``preview.txt``; studies kept before had them in
-  ``pictures/``;
+  simulation as the solve was about to draw it, once, before its first
+  iteration, with the design variables the study started with
+  (``qdo_preview``); its title and caption in ``preview.txt``. Studies
+  kept before had them in ``pictures/``;
 * ``study.log`` -- every log line written while the study ran;
 * one folder for each simulation of the MiniStudy, the capacitance and
   scattering studies numbered as its lists number them (from 1); ``<n>``
   is the iteration, and how each solve converged, pass by pass, is
   ``passes_<n>.svg`` (the numbers in ``passes_<n>.json``); each also has
-  ``study.yaml`` (which simulation it is), ``notes.txt`` (files not
-  saved) and its numbers beside its pictures, see
+  ``study.yaml`` (which simulation it is), ``notes.txt`` (each
+  iteration started and done, files not saved or not made) and its
+  numbers beside its pictures -- what QDO writes, see
   ``qdesignoptimizer.study_outputs``:
 
   * ``eigenmode/`` -- the model as Ansys drew it (``model_<n>.png``),
     each mode's electric field after the solve
-    (``field_<mode>_<n>.png``), and ``passes_<n>.svg``;
-  * ``capacitance/<study>/`` -- ``model_<n>.png`` and ``passes_<n>.svg``;
-  * ``scattering/<study>/`` -- ``model_<n>.png``, the S curve with the
-    resonator fit over it (``S_<mode>_<n>.png``, the numbers in
-    ``S_<mode>_<n>.csv``) and ``passes_<n>.svg``;
+    (``field_<mode>_<n>.png``), ``passes_<n>.svg``, ``results_<n>.csv``,
+    ``chi_MHz_<n>.csv``, ``participation_<n>.csv``;
+  * ``capacitance/<study>/`` -- ``model_<n>.png``, ``passes_<n>.svg``,
+    ``matrix_fF_<n>.csv``, ``result_<n>.json``;
+  * ``scattering/<study>/`` -- ``model_<n>.png``, ``passes_<n>.svg``,
+    ``result_<n>.json`` (QDO's fit, the kappa used) and, written here,
+    the S curve with a fit drawn over it (``S_<mode>_<n>.png``, the
+    numbers in ``S_<mode>_<n>.csv``, the drawn fit's in
+    ``S_<mode>_<n>_fit.json``);
 
 * ``layout/`` -- the design as it ran last, as it would be made
   (``final.gds``), and a close-up of each Josephson junction drawn from
@@ -119,7 +125,15 @@ def convergence(analysis, targets: list, params: dict, parameter) -> dict:
                 "design_values": design,
             }
         )
-    return {"iterations": len(results), "targets": out}
+    return {
+        "iterations": len(results),
+        # The <n> each iteration's files in the simulations' folders carry.
+        "output_iterations": [
+            r.get("output_iteration", i) if isinstance(r, dict) else i
+            for i, r in enumerate(results, 1)
+        ],
+        "targets": out,
+    }
 
 
 def plot_convergence(data: dict, path: Path, title: str = "") -> Path:
@@ -214,7 +228,9 @@ def save_pictures(folder: Path, pictures: list[dict]) -> list[str]:
             path = target / PREVIEW_PNG
             path.write_bytes(base64.b64decode(picture["png"]))
             (target / PREVIEW_TXT).write_text(
-                f"{picture.get('title', '')}: {picture.get('caption', '')}\n",
+                f"{picture.get('title', '')}: {picture.get('caption', '')}\n"
+                "Drawn before the solve, with the design variables the study "
+                "started with.\n",
                 encoding="utf-8",
             )
             written.append(str(path))
@@ -509,48 +525,80 @@ def _passes_picture(folder: Path, path: Path, title: str, caption: str) -> list:
     ]
 
 
+def _last_iteration(folder: Path) -> int | None:
+    """The last iteration a simulation's folder has a picture of: the
+    highest ``<n>`` of its ``*_<n>.png`` and ``*_<n>.svg``; None for none.
+    Each picture shown of it is that iteration's, so a model, its
+    convergence and its fields never mix iterations."""
+    numbers = [
+        int(match.group(1))
+        for suffix in ("*.png", "*.svg")
+        for path in (folder.glob(suffix) if folder.is_dir() else [])
+        if (match := re.search(r"_(\d+)$", path.stem))
+    ]
+    return max(numbers) if numbers else None
+
+
+def _model_picture(folder: Path, path: Path, title: str) -> list[dict]:
+    """The model as Ansys drew it, ``path``, as a report picture, if it
+    exists."""
+    if not path.is_file():
+        return []
+    return [
+        {
+            "title": title,
+            "path": path,
+            "caption": "as rendered in Ansys in the last iteration, "
+            + _relative(folder, path),
+        }
+    ]
+
+
+def _new_layout(folder: Path) -> bool:
+    """Whether a study keeps one folder for each simulation (``eigenmode/``,
+    ``capacitance/<k>/``, ``scattering/<k>/``); one kept before has its
+    Ansys pictures in ``ansys/`` and its S curves in ``scattering/``."""
+    return (
+        (folder / EIGENMODE).is_dir()
+        or (folder / CAPACITANCE).is_dir()
+        or bool(_numbered(folder / SCATTERING))
+    )
+
+
 def final_pictures(folder: Path) -> list[dict]:
     """The pictures a report shows of a completed study, the last
     iteration's of each simulation, in the MiniStudy's order: the
     eigenmode solve (the model as Ansys drew it, how the solve converged,
     each mode's field), each capacitance study (model, convergence), each
-    scattering study (model, the S curve with its fit, convergence), then the
-    junction close-ups from ``layout/final.gds``. ``[{"title", "path",
-    "caption"}]``, only files that exist. A study kept before the
-    simulations had folders of their own (``ansys/``) shows the same."""
+    scattering study (model, the S curve with its fit, convergence), then
+    the junction close-ups from ``layout/final.gds``. ``[{"title", "path",
+    "caption"}]``, only files that exist: one picture not saved hides no
+    other. A study kept before the simulations had folders of their own
+    (``ansys/``) shows the same."""
     folder = Path(folder)
-    if (folder / LEGACY_ANSYS).is_dir():
+    if not _new_layout(folder):
         return _legacy_pictures(folder) + _junction_pictures(folder)
     out: list[dict] = []
     eigenmode = folder / EIGENMODE
-    model = _latest(eigenmode, r"(model)_(\d+)").get("model")
-    if model is not None:
-        iteration, path = model
-        out.append(
-            {
-                "title": f"HFSS eigenmode model (iteration {iteration})",
-                "path": path,
-                "caption": "as rendered in Ansys in the last iteration, "
-                + _relative(folder, path),
-            }
+    n = _last_iteration(eigenmode)
+    if n is not None:
+        out += _model_picture(
+            folder,
+            eigenmode / f"model_{n}.png",
+            f"HFSS eigenmode model (iteration {n})",
         )
-    passes = _latest(eigenmode, r"(passes)_(\d+)", ".svg")
-    if "passes" in passes:
-        iteration, path = passes["passes"]
         out += _passes_picture(
             folder,
-            path,
-            f"Convergence of the HFSS eigenmode solve (iteration {iteration})",
+            eigenmode / f"passes_{n}.svg",
+            f"Convergence of the HFSS eigenmode solve (iteration {n})",
             "the change between adaptive passes against the setup's limit, "
             "the mesh size, each mode's frequency",
         )
-    if model is not None:
-        iteration = model[0]
-        for path in sorted(eigenmode.glob(f"field_*_{iteration}.png")):
-            mode = path.stem[len("field_") : -len(f"_{iteration}")]
+        for path in sorted(eigenmode.glob(f"field_*_{n}.png")):
+            mode = path.stem[len("field_") : -len(f"_{n}")]
             out.append(
                 {
-                    "title": f"Electric field of {mode} (iteration {iteration})",
+                    "title": f"Electric field of {mode} (iteration {n})",
                     "path": path,
                     "caption": "the size of the electric field, |E|, on the "
                     "chip's surface, as Ansys solved it in the last "
@@ -558,59 +606,47 @@ def final_pictures(folder: Path) -> list[dict]:
                 }
             )
     for number, study in _numbered(folder / CAPACITANCE):
-        model = _latest(study, r"(model)_(\d+)").get("model")
-        if model is None:
+        n = _last_iteration(study)
+        if n is None:
             continue
-        iteration, path = model
         what = f"Q3D capacitance study {number}"
-        out.append(
-            {
-                "title": f"{what} (iteration {iteration})",
-                "path": path,
-                "caption": "as rendered in Ansys in the last iteration, "
-                + _relative(folder, path),
-            }
+        out += _model_picture(
+            folder, study / f"model_{n}.png", f"{what} (iteration {n})"
         )
         out += _passes_picture(
             folder,
-            study / f"passes_{iteration}.svg",
-            f"Convergence of the {what} (iteration {iteration})",
+            study / f"passes_{n}.svg",
+            f"Convergence of the {what} (iteration {n})",
             "the change between adaptive passes against the setup's limit, "
             "the mesh size",
         )
     for number, study in _numbered(folder / SCATTERING):
-        model = _latest(study, r"(model)_(\d+)").get("model")
-        if model is not None:
+        n = _last_iteration(study)
+        if n is None:
+            continue
+        out += _model_picture(
+            folder,
+            study / f"model_{n}.png",
+            f"HFSS driven-modal model of scattering study {number} (iteration {n})",
+        )
+        for path in sorted(study.glob(f"S_*_{n}.png")):
+            mode = path.stem[len("S_") : -len(f"_{n}")]
             out.append(
                 {
-                    "title": f"HFSS driven-modal model of scattering study "
-                    f"{number} (iteration {model[0]})",
-                    "path": model[1],
-                    "caption": "as rendered in Ansys in the last iteration, "
-                    + _relative(folder, model[1]),
-                }
-            )
-        curves = _latest(study, r"S_(.+)_(\d+)")
-        for mode in sorted(curves):
-            iteration, path = curves[mode]
-            out.append(
-                {
-                    "title": f"Scattering study {number}, {mode} "
-                    f"(iteration {iteration})",
+                    "title": f"Scattering study {number}, {mode} (iteration {n})",
                     "path": path,
                     "caption": "the simulated S curve and the resonator fitted "
                     f"to it, last iteration, {_relative(folder, path)} (numbers "
-                    f"in {path.stem}.csv)",
+                    f"in {path.stem}.csv; the kappa used in result_{n}.json)",
                 }
             )
-            out += _passes_picture(
-                folder,
-                study / f"passes_{iteration}.svg",
-                f"Convergence of scattering study {number}, {mode} "
-                f"(iteration {iteration})",
-                "the change of the S parameters between adaptive passes of "
-                "the driven-modal solve and the mesh size",
-            )
+        out += _passes_picture(
+            folder,
+            study / f"passes_{n}.svg",
+            f"Convergence of scattering study {number} (iteration {n})",
+            "the change of the S parameters between adaptive passes of "
+            "the driven-modal solve and the mesh size",
+        )
     return out + _junction_pictures(folder)
 
 
@@ -801,6 +837,8 @@ def save_scattering(folder: Path, analysis) -> list[str]:
     the resonator fitted to it, as QDO fits it (``fit_scattering``), and
     the fit's numbers in ``S_<mode>_<n>_fit.json``; the paths. ``<n>`` is
     the number the iteration's other files carry (``output_iteration``)."""
+    from qdesignoptimizer.study_outputs import file_name, note
+
     written: list[str] = []
     results = getattr(analysis, "optimization_results", None) or []
     for count, item in enumerate(results, 1):
@@ -813,11 +851,15 @@ def save_scattering(folder: Path, analysis) -> list[str]:
             # parameters indexed by frequency in GHz.
             table = sij[-1] if isinstance(sij, (tuple, list)) else sij
             if table is None or not len(table):
+                note(
+                    str(Path(folder) / SCATTERING / str(number)),
+                    f"iteration {n}: no S parameters to draw, so no "
+                    f"S_{file_name(mode)}_{n}.png",
+                )
                 continue
             target = Path(folder) / SCATTERING / str(number)
             target.mkdir(parents=True, exist_ok=True)
-            slug = re.sub(r"[^0-9A-Za-z]+", "_", str(mode)).strip("_") or "mode"
-            stem = target / f"S_{slug}_{n}"
+            stem = target / f"S_{file_name(mode)}_{n}"
             fit = fit_scattering(table)
             _write_scattering_csv(stem.with_suffix(".csv"), table, fit)
             plot_scattering(
@@ -828,9 +870,23 @@ def save_scattering(folder: Path, analysis) -> list[str]:
                 title=f"Scattering study of {mode}, iteration {n}",
             )
             numbers = {k: v for k, v in fit.items() if k != "model"}
+            # One (parameter, kappa) per scattering study, in its order.
+            pairs = item.get("scattering_parameters_kappa") or []
+            used = pairs[number - 1][1] if len(pairs) >= number else None
             fit_json = stem.with_name(f"{stem.name}_fit.json")
             fit_json.write_text(
-                json.dumps({"mode": str(mode), **numbers}, indent=2, default=float)
+                json.dumps(
+                    {
+                        "mode": str(mode),
+                        "about": "the fit drawn over the S curve, made again "
+                        "for the drawing as QDO makes it; the kappa the "
+                        f"iteration used is QDO's, in result_{n}.json",
+                        **numbers,
+                        "kappa_used_Hz": used,
+                    },
+                    indent=2,
+                    default=float,
+                )
                 + "\n",
                 encoding="utf-8",
             )

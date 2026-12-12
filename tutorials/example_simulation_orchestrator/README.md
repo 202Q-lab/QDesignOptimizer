@@ -622,16 +622,16 @@ from 1), and `n` is the iteration:
         model_<n>.png
         field_<mode>_<n>.png
         passes_<n>.svg, passes_<n>.json
-        results_<n>.csv, chi_<n>.csv, participation_<n>.csv
+        results_<n>.csv, chi_MHz_<n>.csv, participation_<n>.csv
     capacitance/1/
         study.yaml, preview.png, notes.txt
         model_<n>.png
         passes_<n>.svg, passes_<n>.json
-        matrix_<n>.csv, result_<n>.json
+        matrix_fF_<n>.csv, result_<n>.json
     capacitance/2/ ...
     scattering/1/
         study.yaml, preview.png, notes.txt
-        model_<n>.png
+        model_<n>.png, result_<n>.json
         S_<mode>_<n>.png, S_<mode>_<n>.csv, S_<mode>_<n>_fit.json
         passes_<n>.svg, passes_<n>.json
     scattering/2/ ...
@@ -639,17 +639,21 @@ from 1), and `n` is the iteration:
         final.gds, jj_<component>.png
 
 - `study.yaml`: which simulation the folder is: its kind, its number in
-  the MiniStudy, its class and its settings (components, ports, passes,
-  limits). A simulation the MiniStudy lists but does not run (a
+  the MiniStudy, its class and its settings as the study began
+  (components, ports, passes, limits; a setting that is an object, such
+  as `surface_properties`, as its class and its own settings). Results
+  are not settings: they are in the iteration's files. A simulation the MiniStudy lists but does not run (a
   scattering study without the eigenmode solve, the eigenmode solve
   with `run_capacitance_studies_only`) still gets its folder, with
   `runs: false` and `why_not`.
 - `preview.png`: the simulation as the solve was about to draw it, its
-  components and the bridges its solver puts in; the caption in
-  `preview.txt`.
-- `notes.txt`: a line for each file of an iteration that was not saved,
-  so a missing picture is not taken for one never meant to be there;
-  `study.log` says why.
+  components and the bridges its solver puts in, once, with the design
+  variables the study started with; the caption in `preview.txt`.
+- `notes.txt`: `iteration <n>: started` and `iteration <n>: done` for
+  each iteration (started and not done: it was cut short), and a line
+  for each file of an iteration that was not saved or is not made (no
+  EPR without junctions, a skipped scattering study), so a missing file
+  is not taken for one never meant to be there; `study.log` says more.
 - `model_<n>.png`: the model as Ansys drew it in iteration `n` (for a
   scattering study the driven-modal model, ports and wire bonds), saved
   right after it is drawn and before it is solved. Ansys's image export
@@ -666,14 +670,19 @@ from 1), and `n` is the iteration:
   A small SVG; the report shows the last iteration's after each model
   and S curve.
 - `results_<n>.csv`: each mode's frequency, quality factor and kappa
-  from the eigenmode solve, by name; `chi_<n>.csv` and
+  from the eigenmode solve, by name; `chi_MHz_<n>.csv` and
   `participation_<n>.csv` from the EPR analysis, and with surface
-  properties `surface_participation_<n>.csv`.
-- `matrix_<n>.csv`: the capacitance matrix (fF), and `result_<n>.json`
-  what the study worked out from it (a kappa, a T1 limit).
-- `S_<mode>_<n>.png`, `.csv` and `_fit.json`: the S curve with the
-  resonator fitted to it, its numbers, and the fit's (frequency, Ql,
-  kappa, R²).
+  properties `surface_participation_<n>.csv`, the modes by name.
+- `matrix_fF_<n>.csv`: the capacitance matrix, and `result_<n>.json`
+  what the study worked out from it (a kappa, a T1 limit; `{}` for a
+  plain capacitance study).
+- Scattering `result_<n>.json`: the sweep (its centre, the eigenmode
+  frequency of that iteration) and QDO's fit: the kappa the iteration
+  used, or why there is none.
+- `S_<mode>_<n>.png`, `.csv` and `_fit.json`: the S curve with a
+  resonator fit drawn over it, its numbers, and the drawn fit's. The
+  orchestrator fits again to draw the curve (QDO keeps only the
+  numbers); `kappa_used_Hz` is QDO's.
 - `layout/final.gds` and `layout/jj_<component>.png`: the final layout
   and the junction close-ups, made when the study ends. Where that
   failed they are made when the study is first reported on, from the
@@ -681,8 +690,11 @@ from 1), and `n` is the iteration:
   made after the fact.
 
 `n` never repeats within a study: when a project builds a new
-`DesignAnalysis` for the same study (after Ansys dropped), its files are
-numbered past those already there, not over them.
+`DesignAnalysis` for the same study (after Ansys dropped), or calls an
+iteration again after it failed, its files are numbered past those
+already there, not over them. `iterations.json` gives each iteration's
+`n` as `output_iteration`, and `convergence.json` as
+`output_iterations`.
 
 Studies that ran before these folders kept the Ansys pictures in
 `ansys/`, the S curves in `scattering/<mode>_<n>.png` and the previews in

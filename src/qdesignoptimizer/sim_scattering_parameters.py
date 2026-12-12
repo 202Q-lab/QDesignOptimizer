@@ -147,6 +147,7 @@ class ScatteringParametersStudy:
         center_frequency: float = 5,
         passes_plot: Optional[str] = None,
         picture: Optional[str] = None,
+        passes_title: str = "",
     ):
         """Simulate scattering parameters using HFSS.
 
@@ -164,6 +165,8 @@ class ScatteringParametersStudy:
                 saves none.
             picture (str, optional): A .png file: a picture of the model as rendered in
                 HFSS, ports and wire bonds included, saved before the solve. None saves none.
+            passes_title (str, optional): The title of the convergence plot; default the
+                HFSS design's name.
 
         Returns:
             tuple: Frequencies in Hz, list of S-parameter arrays, and a DataFrame of the
@@ -251,7 +254,7 @@ class ScatteringParametersStudy:
                 scattering_analysis_renderer.pinfo.get_setup(name=setup.name), 0.001
             ),
             passes_plot,
-            f"HFSS driven-modal solve ({hfss_design_name})",
+            passes_title or f"HFSS driven-modal solve ({hfss_design_name})",
         )
         self.Sij = scattering_analysis_renderer.get_params(Sij)
         return self.Sij

@@ -5,11 +5,13 @@ passes is below the setup's limit (``delta_f`` of an eigenmode setup,
 ``percent_error`` of a Q3D one) or the passes run out. Saved after each
 solve, next to the Ansys picture of the model:
 
-* ``<picture>_passes.svg`` -- the change between passes (log scale) with
-  the limit, the mesh size, and for an eigenmode solve each mode's
-  frequency, pass by pass. A driven-modal (scattering) solve converges
-  on the change of its S parameters, ``max_delta_s``, not in percent;
-* ``<picture>_passes.json`` -- the same numbers.
+* ``passes_<n>.svg`` beside ``model_<n>.png`` (``passes_path``) -- the
+  change between passes (log scale) with the limit, the mesh size, and
+  for an eigenmode solve each mode's frequency, pass by pass. A
+  driven-modal (scattering) solve converges on the change of its S
+  parameters, ``max_delta_s``, not in percent;
+* ``passes_<n>.json`` -- the same numbers; ``limit`` in ``unit`` (``%``,
+  or ``""`` for the S parameters' change).
 
 Nothing here raises: a missing plot must not fail the simulation.
 """
@@ -116,7 +118,7 @@ def eigenmode_passes(setup, modes: Mapping[str, int], limit=None) -> dict:
     """An eigenmode solve's convergence: the table, and each simulated
     mode's frequency per pass when HFSS gives it (``modes``: name ->
     eigenmode index counted from 0)."""
-    data = {"solver": "HFSS eigenmode", "limit_percent": _number(limit)}
+    data = {"solver": "HFSS eigenmode", "limit": _number(limit), "unit": "%"}
     data.update(_table(setup))
     try:
         data["frequencies_GHz"] = _frequencies(setup, modes)
@@ -128,7 +130,7 @@ def eigenmode_passes(setup, modes: Mapping[str, int], limit=None) -> dict:
 
 def capacitance_passes(setup, limit=None) -> dict:
     """A Q3D capacitance solve's convergence table."""
-    data = {"solver": "Q3D capacitance", "limit_percent": _number(limit)}
+    data = {"solver": "Q3D capacitance", "limit": _number(limit), "unit": "%"}
     data.update(_table(setup))
     return data
 
@@ -138,7 +140,7 @@ def scattering_passes(setup, limit=None) -> dict:
     parameters between passes (``max_delta_s``, a magnitude, not %)."""
     data = {
         "solver": "HFSS driven modal",
-        "limit_percent": _number(limit),
+        "limit": _number(limit),
         "unit": "",
     }
     data.update(_table(setup))
@@ -181,19 +183,19 @@ def plot_passes(data: dict, path: str, title: str = "") -> str:
                 color="#2a78d6",
                 label="change from the pass before",
             )
-        if data.get("limit_percent"):
+        if data.get("limit"):
             bottom.axhline(
-                data["limit_percent"],
+                data["limit"],
                 color="#eb6834",
                 ls="--",
                 lw=1,
-                label=f"limit, {data['limit_percent']:g}{unit}",
+                label=f"limit, {data['limit']:g}{unit}",
             )
         bottom.set_ylabel(
             "change (%)" if unit else data.get("delta_label") or "change", fontsize=8
         )
         # 1, 2, 5 in each decade over a narrow range, so it has labels too.
-        spread = [d for _, d in shown if d > 0] + [data.get("limit_percent") or 0]
+        spread = [d for _, d in shown if d > 0] + [data.get("limit") or 0]
         spread = [v for v in spread if v > 0]
         narrow = not spread or max(spread) / min(spread) < 100
         bottom.yaxis.set_major_locator(
@@ -202,7 +204,7 @@ def plot_passes(data: dict, path: str, title: str = "") -> str:
         bottom.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
         bottom.yaxis.set_minor_formatter(NullFormatter())
         last = shown[-1][1] if shown else None
-        limit = data.get("limit_percent")
+        limit = data.get("limit")
         verdict = ""
         if last is not None and limit:
             verdict = (

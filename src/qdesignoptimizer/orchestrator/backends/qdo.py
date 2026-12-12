@@ -3505,6 +3505,10 @@ def _write_iterations(folder: Path, results: list, entries) -> None:
             records.append(
                 {
                     "iteration": n,
+                    # The <n> of this iteration's files in eigenmode/,
+                    # capacitance/<k>/ and scattering/<k>/: n, unless an
+                    # earlier DesignAnalysis of the study wrote files there.
+                    "output_iteration": item.get("output_iteration", n),
                     "design_variables": dict(item.get("design_variables") or {}),
                     "parameters": parameters,
                     # The units the numbers are in: QDO's, by kind.
