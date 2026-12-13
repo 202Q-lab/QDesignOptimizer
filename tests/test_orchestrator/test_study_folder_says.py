@@ -170,3 +170,24 @@ def test_qiskit_metal_warnings_reach_study_log(tmp_path):
         )
     finally:
         metal.propagate = kept
+
+
+def test_a_field_label_is_written_at_the_top_middle(tmp_path):
+    """Clear of Ansys's colour legend (upper left) and logo (upper right)."""
+    from PIL import Image
+
+    from qdesignoptimizer.sim_capacitance_matrix import _label_picture
+
+    path = tmp_path / "field.png"
+    Image.new("RGB", (1600, 1000), (255,) * 3).save(path)
+    _label_picture(str(path), "resonator_1: |E| of eigenmode 2, 5.4507 GHz")
+    with Image.open(path) as image:
+        dark = [
+            (x, y)
+            for x in range(0, 1600, 2)
+            for y in range(0, 120, 2)
+            if min(image.getpixel((x, y))) < 128
+        ]
+    assert dark, "no label"
+    assert min(x for x, _ in dark) > 160 and max(x for x, _ in dark) < 1440
+    assert max(y for _, y in dark) < 60

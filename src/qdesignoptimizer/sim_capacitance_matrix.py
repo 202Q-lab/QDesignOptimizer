@@ -216,13 +216,22 @@ FIELD_QUANTITY = "Mag_E"
 
 
 def _label_picture(path: str, text: str):
-    """``text`` written in the picture's upper left corner."""
+    """``text`` written at the top of the picture, in the middle: Ansys's
+    colour legend is in the upper left corner, its logo in the right."""
     try:
-        from PIL import Image, ImageDraw
+        from PIL import Image, ImageDraw, ImageFont
 
         with Image.open(path) as opened:
             image = opened.convert("RGB")
-        ImageDraw.Draw(image).text((12, 10), text, fill=(0, 0, 0))
+        size = max(12, image.height // 40)
+        try:
+            font = ImageFont.load_default(size=size)
+        except TypeError:  # Pillow before 10.1: one size
+            font = ImageFont.load_default()
+        draw = ImageDraw.Draw(image)
+        draw.text(
+            (image.width // 2, size // 2), text, fill=(0, 0, 0), font=font, anchor="ma"
+        )
         image.save(path)
     except Exception as error:  # pylint: disable=broad-exception-caught
         log.warning("No label written in %s: %s", path, error)
