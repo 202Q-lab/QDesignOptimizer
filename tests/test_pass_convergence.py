@@ -150,6 +150,32 @@ def test_a_scattering_solve_keeps_its_passes_without_percent(tmp_path):
     assert "limit, 0.001" in svg and "limit, 0.001 %" not in svg
 
 
+def test_the_plots_verdict_is_the_jsons_with_passes_in_a_row(tmp_path):
+    """A driven-modal solve asks for 5 passes in a row within the limit:
+    one is not converged, in the picture as in its numbers."""
+    from qdesignoptimizer.pass_convergence import plot_passes, verdict
+
+    data = {
+        "solver": "HFSS driven modal",
+        "unit": "",
+        "limit": 0.001,
+        "min_converged": 5,
+        "passes": [1, 2, 3, 4, 5, 6],
+        "delta": [None, 0.05, 0.02, 0.01, 0.005, 0.0008],
+        "elements": [1, 2, 3, 4, 5, 6],
+    }
+    path = str(tmp_path / "passes_1.svg")
+    plot_passes(data, path)
+    svg = Path(path).read_text("utf-8")
+    assert verdict(data)["converged"] is False
+    assert "not converged" in svg and "1 of 5 passes in a row" in svg
+    data["delta"] = [None, 0.0009, 0.0008, 0.0007, 0.0006, 0.0005]
+    plot_passes(data, path)
+    svg = Path(path).read_text("utf-8")
+    assert verdict(data)["converged"] is True
+    assert "not converged" not in svg and "5 passes in a row" in svg
+
+
 def test_a_convergence_that_cannot_be_read_does_not_fail_the_simulation(tmp_path):
     path = str(tmp_path / "hfss_1_passes.svg")
     assert save_passes(lambda: eigenmode_passes(_Setup(table=False), {}), path) is None

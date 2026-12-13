@@ -56,6 +56,10 @@ def _turn_view(modeler) -> Optional[str]:
     except Exception as error:  # pylint: disable=broad-exception-caught
         log.warning("Ansys picture not turned as in the GDS: %s", error)
         return None
+    if before == PICTURE_CS:
+        # Left working by a picture cut short: it is deleted below, and the
+        # global one is the one to put back.
+        before = "Global"
     try:
         # Turned from the global one, not from one left working.
         _set_working_cs(modeler, "Global")
@@ -260,8 +264,8 @@ def save_field_pictures(
             counted from 0 (in the order of frequency).
         path_of (Callable): A mode's name to the .png file for it; None saves
             none for it.
-        labels (Mapping, optional): Each mode's text written in its picture's
-            upper left corner; by default its name and eigenmode number.
+        labels (Mapping, optional): Each mode's text written at the top of its
+            picture, in the middle; by default its name and eigenmode number.
 
     Returns:
         The paths of the pictures saved.

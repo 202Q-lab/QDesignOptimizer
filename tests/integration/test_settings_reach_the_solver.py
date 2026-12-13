@@ -85,7 +85,6 @@ def mini_study_values(**changes) -> dict:
         "delta_f": 0.0123,
         "jj_setup": {**junction_setup(QUBIT_COMPONENT)},
         "design_name": "settings_eigenmode",
-        "project_name": "settings_project",
         "x_buffer_width_mm": 0.61,
         "y_buffer_width_mm": 0.62,
         "max_mesh_length_port": "4um",
@@ -368,7 +367,7 @@ class Chip:
             else []
         )
 
-    def run(self, mini_study, folder: Path):
+    def run(self, mini_study, folder: Path | None):
         design, gui = create_chip_base(
             self.n.CHIP_NAME, self.d.chip_type, open_gui=True
         )
@@ -386,7 +385,7 @@ class Chip:
             opt_targets=self.targets(bool(mini_study.capacitance_matrix_studies)),
             save_path=str(self.workdir / "out" / "run"),
             update_design_variables=False,
-            output_folder=str(folder),
+            output_folder=str(folder) if folder else None,
             meshing_map=[
                 MeshingMap(component_class=CoupledLineTee, mesh_names=tee_mesh_names)
             ],
@@ -954,3 +953,101 @@ def test_the_result_files_say_what_their_numbers_are(chip, tmp_path):
     setup = json.loads((folder / "eigenmode" / "solver_setup_1.json").read_text())
     assert setup["n_modes"] == len(mini.modes)
     assert setup["passes"] == mini.nbr_passes
+
+
+def _comparable(results: list) -> str:
+    """An analysis' iterations as text, without the output folder's own
+    numbering."""
+    import pandas as pd
+
+    def plain(value):
+        if isinstance(value, (pd.DataFrame, pd.Series)):
+            return value.to_json()
+        if isinstance(value, dict):
+            return {str(k): plain(v) for k, v in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [plain(v) for v in value]
+        return repr(value)
+
+    return json.dumps(
+        [
+            plain({k: v for k, v in r.items() if k != "output_iteration"})
+            for r in results
+        ],
+        sort_keys=True,
+    )
+
+
+def test_an_output_folder_changes_no_result(chip, tmp_path):
+    """Two iterations of every kind of study, with and without an output
+    folder: the same results and design variables -- the pictures, field
+    plots and records it adds change nothing QDO computes."""
+    runs = {}
+    for folder in (None, tmp_path / "study"):
+        chip.session.reset()
+        analysis = chip.run(full_mini_study(), folder)
+        analysis.optimize_target({}, {})
+        runs[folder is None] = (
+            _comparable(analysis.optimization_results),
+            dict(analysis.design.variables),
+        )
+    assert runs[True] == runs[False]
+    assert len(json.loads(runs[True][0])) == 2
+
+
+def test_a_later_kappa_study_of_the_same_mode_is_the_one_used(chip, tmp_path):
+    """Two capacitance studies work out one mode's kappa, and no
+    scattering study fits it: the later one's is kept, and the earlier
+    one's result says so."""
+    folder = tmp_path / "study"
+    first = build(ResonatorDecayIntoWaveguideStudy)
+    second = build(ResonatorDecayIntoWaveguideStudy)
+    mini = full_mini_study(
+        capacitance_matrix_studies=[first, second], scattering_parameters_studies=[]
+    )
+    analysis = chip.run(mini, folder)
+    one, two = (
+        json.loads((folder / "capacitance" / str(k) / "result_1.json").read_text())
+        for k in (1, 2)
+    )
+    assert one["replaced_by"] == "capacitance/2" and one["used"].startswith("no")
+    assert "replaced_by" not in two and two["used"].startswith("yes")
+    kept = analysis.optimization_results[-1]["system_optimized_params"]
+    assert kept[param(first.mode, KAPPA)] == pytest.approx(two["kappa_Hz"])
+
+
+def test_the_notes_a_reader_needs_are_written(chip, tmp_path, caplog):
+    """A capacitance study worked out far from the simulated frequency, a
+    scattering model pictured as the eigenmode's, and scattering skipped
+    without eigenmodes. (The faked sweep has no resonance to fit: the
+    coarse-sweep warning and the replaced kappa are tested in
+    tests/test_sim_scattering_parameters.py.)"""
+    folder = tmp_path / "study"
+    chip.run(full_mini_study(), folder)
+    results = [
+        json.loads(p.read_text())
+        for p in sorted((folder / "capacitance").glob("*/result_1.json"))
+    ]
+    far = [r for r in results if "simulated_mode_freq_GHz" in r]
+    assert far
+    for result in far:
+        off = result["mode_freq_GHz"] / result["simulated_mode_freq_GHz"] - 1
+        assert ("note" in result) == (abs(off) > 0.02), result
+    # The same picture: noted.
+    from qdesignoptimizer import study_outputs
+
+    (folder / "a.png").write_bytes(b"x")
+    (folder / "b.png").write_bytes(b"x")
+    (folder / "c.png").write_bytes(b"y")
+    assert study_outputs.same_file(str(folder / "a.png"), str(folder / "b.png"))
+    assert not study_outputs.same_file(str(folder / "a.png"), str(folder / "c.png"))
+    assert not study_outputs.same_file(str(folder / "a.png"), None)
+
+    # Without eigenmodes: each iteration says the scattering study was skipped.
+    skipped = tmp_path / "skipped"
+    chip.session.reset()
+    chip.run(full_mini_study(run_capacitance_studies_only=True), skipped)
+    assert (
+        "skipped, it needs the eigenmode solve"
+        in (skipped / "scattering" / "1" / "notes.txt").read_text()
+    )

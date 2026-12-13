@@ -233,6 +233,57 @@ class TestSimulate:
         # Any other metal in HFSS is lossy
         assert first["material"] == second["material"] == "pec"
 
+    def test_the_setup_ansys_is_given_and_the_one_kept(self, renderer, tmp_path):
+        """Ansys gets the driven-modal setup's eight settings and nothing
+        kept only to say what was solved; the convergence plot goes where
+        asked, with the passes in a row Ansys asks for."""
+        study = make_study()
+        study.simulate_scattering_parameters(
+            SimpleNamespace(variables={}),
+            eigenmode_setup=MagicMock(),
+            center_frequency=6.0,
+        )
+        (call,) = renderer.add_drivenmodal_setup.call_args_list
+        assert call.kwargs == {
+            "name": "Setup_QDO",
+            "max_delta_s": 0.001,
+            "min_passes": study.passes,
+            "max_passes": study.passes,
+            "freq_ghz": 6.0,
+            "min_converged": 5,
+            "pct_refinement": 20,
+            "basis_order": -1,
+        }
+        kept = study._solver_setup
+        assert kept["mesh_linked_to_eigenmode_setup"] is True
+        assert kept["stops_at_max_delta_s"] is False
+        sweep = renderer.add_sweep.call_args.kwargs
+        assert kept["sweep"] == {
+            "type": sweep["type"],
+            "start_ghz": sweep["start_ghz"],
+            "stop_ghz": sweep["stop_ghz"],
+            "count": sweep["count"],
+        }
+
+    def test_the_passes_plot_asks_for_min_converged(self, renderer, tmp_path):
+        study = make_study()
+        asked = []
+        with (
+            patch(
+                "qdesignoptimizer.sim_scattering_parameters.scattering_passes",
+                side_effect=lambda setup, limit, needed: asked.append((limit, needed))
+                or {},
+            ),
+            patch(
+                "qdesignoptimizer.sim_scattering_parameters.save_passes",
+                side_effect=lambda read, path, title: read(),
+            ),
+        ):
+            study.simulate_scattering_parameters(
+                SimpleNamespace(variables={}), passes_plot=str(tmp_path / "p.svg")
+            )
+        assert asked == [(0.001, 5)]
+
     def test_no_fine_mesh_by_default(self, renderer):
         make_study().simulate_scattering_parameters(SimpleNamespace(variables={}))
         renderer.modeler.mesh_length.assert_not_called()
@@ -574,3 +625,92 @@ class TestSwappedModes:
     )
     def test_junction_of_unknown_mode_is_not_checked(self, setup):
         assert self.update_epr([[0.09], [0.87]], setup) == []
+
+
+class TestFitResonance:
+    """The one fit QDO's study and the orchestrator's S curve share."""
+
+    def test_a_notch_fit_gives_kappa_r_squared_and_the_curve(self):
+        from qdesignoptimizer.sim_scattering_parameters import fit_resonance
+
+        freq = sweep()
+        data = notch(freq) * delay(freq) + noise(freq, 1)
+        fit = fit_resonance(freq, data, notch=True, sweep=(freq[0], freq[-1]))
+        assert fit["fr"] * 1e9 / fit["Ql"] == pytest.approx(SCATTERING_KAPPA, rel=0.02)
+        assert 0.99 < fit["r_squared"] <= 1
+        assert len(fit["model"]) == len(freq)
+
+    def test_a_resonance_outside_the_sweep_is_not_taken(self):
+        from qdesignoptimizer.sim_scattering_parameters import fit_resonance
+
+        freq = sweep()
+        with pytest.raises(ValueError, match="outside the sweep"):
+            fit_resonance(
+                freq, notch(freq), notch=True, sweep=(freq[0], RESONATOR_FREQ - 0.01)
+            )
+
+    def test_noise_without_a_resonance_is_not_taken(self):
+        from qdesignoptimizer.sim_scattering_parameters import fit_resonance
+
+        freq = sweep()
+        with pytest.raises(Exception):
+            fit_resonance(
+                freq, 1 + noise(freq, 2, 1e-2), notch=True, sweep=(freq[0], freq[-1])
+            )
+
+
+class TestScatteringResultSays:
+    """What scattering/<k>/result_<n>.json and the log say of a fit."""
+
+    def _analysis(self, tmp_path, study):
+        analysis = make_design_analysis(make_mini_study(study))
+        analysis.output_folder = str(tmp_path)
+        analysis._output_numbers = {}
+        analysis.optimization_results = []
+        return analysis
+
+    def _saved(self, tmp_path, counts, kappa_hz):
+        study = make_study(counts=counts)
+        analysis = self._analysis(tmp_path, study)
+        fr = RESONATOR_FREQ
+        analysis._save_scattering_result(
+            1, RESONATOR, study, fr, {"fr": fr, "Ql": fr * 1e9 / kappa_hz}
+        )
+        folder = tmp_path / "scattering" / "1"
+        return json.loads(next(folder.glob("result_*.json")).read_text()), folder
+
+    def test_a_coarse_sweep_is_warned_of(self, tmp_path):
+        # 0.1 GHz in 1001 points: 100 kHz steps, against a 200 kHz linewidth.
+        result, folder = self._saved(tmp_path, 1001, 200e3)
+        assert result["step_kHz"] == pytest.approx(100)
+        assert "more than a third" in result["warning"]
+        assert "more than a third" in (folder / "notes.txt").read_text()
+
+    def test_a_fine_sweep_is_not(self, tmp_path):
+        # 0.1 GHz in 10001 points: 10 kHz steps.
+        result, folder = self._saved(tmp_path, 10001, 200e3)
+        assert result["step_kHz"] == pytest.approx(10)
+        assert "warning" not in result
+
+    def test_the_kappa_a_fit_replaces_is_logged(self, caplog):
+        import logging
+
+        study = make_study()
+        analysis = make_design_analysis(make_mini_study(study))
+        analysis.system_optimized_params[param(RESONATOR, KAPPA)] = 1.0e6
+        freq = sweep()
+        with (
+            patch.object(
+                ScatteringParametersStudy,
+                "simulate_scattering_parameters",
+                lambda self, **_: setattr(
+                    self, "Sij", s_parameters(freq, notch(freq) * delay(freq))
+                )
+                or self.Sij,
+            ),
+            caplog.at_level(logging.INFO),
+        ):
+            analysis.optimize_target({}, {})
+        assert (
+            "Kappa of resonator" in caplog.text and "replaces 1e+06 Hz" in caplog.text
+        )

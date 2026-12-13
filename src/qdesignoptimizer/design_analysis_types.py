@@ -317,7 +317,6 @@ class MiniStudy:
         jj_setup (dict): Junction setup configuration for energy participation analysis.
             Example: ``{'Lj_variable': 'Lj', 'rect': 'JJ_rect_Lj_Q1', 'line': 'JJ_Lj_Q1'}``
         design_name (str): Name of the design.
-        project_name (str): Name of the HFSS/simulation project (default: dummy_project).
         x_buffer_width_mm (float): x buffer width in driven modal simulation.
         y_buffer_width_mm (float): y buffer width in driven modal simulation.
         max_mesh_length_port (str): Maximum mesh element size at ports (with unit).
@@ -390,7 +389,6 @@ class MiniStudy:
         delta_f: float = 0.1,
         jj_setup: Optional[dict] = None,
         design_name: str = "mini_study",
-        project_name: str = "dummy_project",
         x_buffer_width_mm=0.5,
         y_buffer_width_mm=0.5,
         max_mesh_length_port="3um",
@@ -417,7 +415,6 @@ class MiniStudy:
         self.delta_f = delta_f
         self.jj_setup: dict = jj_setup or {}
         self.design_name = design_name
-        self.project_name = project_name
         self.x_buffer_width_mm = x_buffer_width_mm
         self.y_buffer_width_mm = y_buffer_width_mm
         self.max_mesh_length_port = max_mesh_length_port

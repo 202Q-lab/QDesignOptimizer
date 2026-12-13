@@ -316,7 +316,10 @@ class DesignAnalysis:
               ``notes.txt`` (each iteration started and done; files not saved).
 
             See ``qdesignoptimizer.study_outputs``. None (the default) saves none, unless ``DesignAnalysis.output_folder_default``
-            names a folder.
+            names a folder. Give each MiniStudy a folder of its own: two DesignAnalyses given
+            the same folder write into the same subfolders (numbered in turn, ``study.yaml``
+            of the first). Only with ``output_folder_default`` (as the orchestrator runs a
+            study) does a different MiniStudy get a ``ministudy_<k>/`` of its own.
         is_part_of_partitioned_optimization (bool): Whether the optimization is a partition of part of
         a larger system. True: will disable automatic checks for which modes are required.
 
@@ -1740,7 +1743,26 @@ class DesignAnalysis:
                     )
                     break
             else:
-                out["used"] = "yes: the iteration's kappa of this mode"
+                # A later capacitance study of the same mode's kappa
+                # overwrites this one (_update_optimized_params_capacitance_simulation).
+                studies = list(self.mini_study.capacitance_matrix_studies or [])
+                later = [
+                    number
+                    for number, other in enumerate(studies, 1)
+                    if number
+                    > next((k for k, s in enumerate(studies, 1) if s is study), 0)
+                    and getattr(other, "mode", None) == mode
+                    and getattr(other, "get_decay_parameter_type", None)
+                    and other.get_decay_parameter_type() == KAPPA
+                ]
+                if later:
+                    out["replaced_by"] = f"capacitance/{later[-1]}"
+                    out["used"] = (
+                        f"no: capacitance/{later[-1]} works out this mode's "
+                        "kappa after this one, and its kappa is the one kept"
+                    )
+                else:
+                    out["used"] = "yes: the iteration's kappa of this mode"
         return out
 
     def _save_scattering_result(self, number, mode, study, center_ghz, fit):

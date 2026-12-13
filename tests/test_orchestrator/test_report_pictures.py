@@ -142,6 +142,21 @@ def test_an_ansys_picture_is_turned_as_the_gds_and_ansys_put_back(tmp_path):
         assert modeler.systems == ["Global"] and modeler.working == "Global"
 
 
+def test_a_picture_cs_left_working_by_a_crash_is_not_put_back(tmp_path):
+    """The working coordinate system is the picture's own (a picture cut
+    short): it is deleted, and the global one is working after."""
+    from qdesignoptimizer.sim_capacitance_matrix import PICTURE_CS
+
+    renderer = _Renderer()
+    modeler = renderer.modeler._modeler
+    modeler.GetCoordinateSystems()
+    modeler.systems.append(PICTURE_CS)
+    modeler.working = PICTURE_CS
+    save_ansys_picture(renderer, str(tmp_path / "x.png"))
+    assert modeler.cs_at_export == PICTURE_CS
+    assert modeler.systems == ["Global"] and modeler.working == "Global"
+
+
 def test_the_axis_marker_of_the_turned_coordinate_system_is_blanked(tmp_path):
     """White over the marker in the lower left corner, the rest of the
     picture as it was -- and nothing blanked when the model reaches into

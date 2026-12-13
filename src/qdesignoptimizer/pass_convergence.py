@@ -230,13 +230,26 @@ def plot_passes(data: dict, path: str, title: str = "") -> str:
         bottom.yaxis.set_minor_formatter(NullFormatter())
         last = shown[-1][1] if shown else None
         limit = data.get("limit")
-        verdict = ""
+        said = ""
+        judged = verdict(data)
         if last is not None and limit:
-            verdict = (
+            needed = max(1, int(data.get("min_converged") or 1))
+            in_a_row = 0
+            for _, d in reversed(shown):
+                if d > limit:
+                    break
+                in_a_row += 1
+            said = (
                 f"converged: {last:.3g}{unit} within the {limit:g}{unit} limit"
-                if last <= limit
+                + (f", {needed} passes in a row" if needed > 1 else "")
+                if judged["converged"]
                 else f"not converged: {last:.3g}{unit} after pass {shown[-1][0]}, "
                 f"limit {limit:g}{unit}"
+                + (
+                    f" ({in_a_row} of {needed} passes in a row within it)"
+                    if needed > 1 and in_a_row
+                    else ""
+                )
             )
             low = min([limit] + [d for _, d in shown if d > 0])
             bottom.set_ylim(bottom=low / 1.6)
@@ -285,8 +298,8 @@ def plot_passes(data: dict, path: str, title: str = "") -> str:
             axis.grid(color="#eeeeee", lw=0.6)
             axis.tick_params(labelsize=7)
             axis.xaxis.get_major_locator().set_params(integer=True)
-        if title or verdict:
-            fig.suptitle("\n".join(s for s in (title, verdict) if s), fontsize=9)
+        if title or said:
+            fig.suptitle("\n".join(s for s in (title, said) if s), fontsize=9)
         fig.tight_layout()
         fig.savefig(path, format="svg", metadata={"Date": None})
         plt.close(fig)

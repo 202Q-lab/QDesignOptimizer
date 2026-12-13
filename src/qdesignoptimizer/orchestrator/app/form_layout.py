@@ -327,7 +327,6 @@ FILE_FIELD_HELP = {
     "(a mode's target frequency).",
     "mode": "The mode this capacitance study belongs to.",
     "impedance_ohm": "The line's impedance.",
-    "project_name": "The name of the project in Ansys.",
     "x_buffer_width_mm": "The empty margin (mm) around the drawn components "
     "in x: the simulated box ends there.",
     "y_buffer_width_mm": "The empty margin (mm) around the drawn components "
