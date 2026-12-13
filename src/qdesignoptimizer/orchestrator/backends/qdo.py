@@ -252,7 +252,10 @@ class QDOProject(Protocol):
     #   are found; a data file the design reads (a layout, a table) is not:
     #   name it here. A copy is kept for every version studies ran with;
     # ``design(variables)``: the qiskit-metal design built with them (the
-    #   store's when None), to check names and draw studies;
+    #   store's when None), to check names and draw studies. Taking
+    #   ``**render_kwargs`` too, it is built with a capacitance study's
+    #   ``render_qiskit_metal_kwargs`` for that study's picture, as the
+    #   solve renders it (they may turn the airbridges off, say);
     # ``design_files() -> [path]``: what ``design`` is built from: a change
     #   builds it again;
     # ``template_values() -> {name: value}``: values every template can be
@@ -1171,17 +1174,32 @@ class QDOBackend(SwitchableStore):
         design, where = self._design_for(folder, campaign)
         study = self._study_in(Path(folder))
         hook = getattr(self.project, "bridge_settings", None)
+        built: dict[str, tuple] = {}
+        drawn: dict[str, tuple] = {}
+
+        def design_of(run):
+            kwargs = getattr(run.get("study"), "render_qiskit_metal_kwargs", None)
+            if not kwargs:
+                drawn[run["folder"]] = (design, where)
+            else:
+                key = repr(sorted(dict(kwargs).items()))
+                if key not in built:
+                    built[key] = self._design_for(folder, campaign, dict(kwargs))
+                drawn[run["folder"]] = built[key]
+            return drawn[run["folder"]][0]
+
         out = []
         for picture in qdo_preview.pictures(
-            design, study, bonds=hook, scattering=scattering
+            design, study, bonds=hook, scattering=scattering, design_of=design_of
         ):
-            note = qdo_preview.unbridged_note(design, picture["components"])
+            used, said = drawn.get(picture.get("folder"), (design, where))
+            note = qdo_preview.unbridged_note(used, picture["components"])
             picture["caption"] = "; ".join(
                 n
                 for n in (
                     picture["caption"],
                     note,
-                    where,
+                    said,
                 )
                 if n
             )
@@ -1309,8 +1327,13 @@ class QDOBackend(SwitchableStore):
             picture["caption"] = f"{picture['caption']}; {where} (not saved yet)"
         return [close, whole]
 
-    def _design_for(self, folder: Path, campaign: str | None = None):
+    def _design_for(
+        self, folder: Path, campaign: str | None = None, render_kwargs=None
+    ):
         """The chip a study would build now, and a line saying so.
+
+        ``render_kwargs``: a capacitance study's ``render_qiskit_metal_kwargs``,
+        to build it with when the project's ``design()`` takes them.
 
         Raises:
             ValueError: If the project cannot build its design, or the
@@ -1321,18 +1344,33 @@ class QDOBackend(SwitchableStore):
             raise ValueError(
                 "this project has no design() hook, so there is no design to draw"
             )
-        if inspect.signature(build).parameters:
+        parameters = inspect.signature(build).parameters
+        takes_kwargs = any(
+            p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters.values()
+        )
+        if render_kwargs and not takes_kwargs:
+            design, where = self._design_for(folder, campaign)
+            return design, (
+                f"{where}; drawn without its render_qiskit_metal_kwargs "
+                f"{render_kwargs}: the project's design() does not take them"
+            )
+        if parameters:
             problems: list[str] = []
             own = self._partial(Path(folder) / VARIABLES, problems, True)
             if problems:
                 raise ValueError("; ".join(problems))
             variables = {**self.store_values(campaign or None), **own}
-            design = build(variables)
+            design = build(variables, **(render_kwargs or {}))
             where = (
                 "geometry with the design variables it would fetch now ("
                 + (f"campaign {campaign}'s" if campaign else "the project's")
                 + (f", and its own {sorted(own)}" if own else "")
                 + ")"
+                + (
+                    f", rendered with its render_qiskit_metal_kwargs {render_kwargs}"
+                    if render_kwargs
+                    else ""
+                )
             )
         else:
             design = self.built_design()

@@ -151,8 +151,10 @@ class CoupledTransmonProject:
             Path(__file__),
         ]
 
-    def design(self, variables=None):
-        """The chip, built with ``variables`` (the store when None).
+    def design(self, variables=None, **render_kwargs):
+        """The chip, built with ``variables`` (the store when None) and
+        rendered with ``render_kwargs`` (a capacitance study's
+        ``render_qiskit_metal_kwargs``, for its picture).
 
         The orchestrator uses it to check the component names a study file
         gives and to draw a picture of each study before it runs.
@@ -173,7 +175,7 @@ class CoupledTransmonProject:
             n.CHIP_NAME, d.chip_type, open_gui=False, design_variables_file=None
         )
         add_design_variables_to_design(chip, dict(variables))
-        d.render_qiskit_metal_design(chip, _NoGui(chip))
+        d.render_qiskit_metal_design(chip, _NoGui(chip), **render_kwargs)
         return chip
 
     # -- solving -------------------------------------------------------------

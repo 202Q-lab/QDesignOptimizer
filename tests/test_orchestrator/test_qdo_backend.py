@@ -841,6 +841,60 @@ def test_pre_figures_build_the_chip_with_the_values_it_would_fetch(tiny, monkeyp
     assert "design_var_gap" in picture["caption"]
 
 
+def test_a_capacitance_picture_is_built_with_its_render_kwargs(tiny, monkeypatch):
+    """A capacitance study's ``render_qiskit_metal_kwargs`` change what
+    the project's render function builds before its solve (turning the
+    airbridges off, say): its picture is built with them when the
+    project's ``design()`` takes them, and says so when it does not."""
+    from types import SimpleNamespace
+
+    from qdesignoptimizer.orchestrator.backends import qdo_preview
+
+    qdo_project, project = tiny
+    original = qdo_project.design
+    built = []
+    chained = SimpleNamespace(render_qiskit_metal_kwargs={"no_bridges": True})
+    runs = [
+        {"folder": "eigenmode"},
+        {"folder": "capacitance/1", "study": chained},
+        {"folder": "capacitance/2", "study": chained},
+    ]
+
+    def pictures(design, study, design_of=None, **kwargs):
+        return [
+            {
+                "folder": r["folder"],
+                "caption": r["folder"],
+                "components": [],
+                "design": design_of(r),
+            }
+            for r in runs
+        ]
+
+    monkeypatch.setattr(qdo_preview, "pictures", pictures)
+    monkeypatch.setattr(qdo_preview, "unbridged_note", lambda *a: None)
+    folder = project.queue.folder(project.add("X.freq"))
+
+    def design(variables=None, **render_kwargs):
+        built.append(render_kwargs)
+        return original()
+
+    qdo_project.design = design
+    eigen, cap1, cap2 = project.backend.preview(folder)
+    # Built once with them, for both studies that have them.
+    assert built == [{}, {"no_bridges": True}]
+    assert cap1["design"] is cap2["design"] is not eigen["design"]
+    assert "render_qiskit_metal_kwargs {'no_bridges': True}" in cap1["caption"]
+    assert "render_qiskit_metal_kwargs" not in eigen["caption"]
+
+    def design(variables=None):
+        return original()
+
+    qdo_project.design = design
+    _, cap1, _ = project.backend.preview(folder)
+    assert "drawn without its render_qiskit_metal_kwargs" in cap1["caption"]
+
+
 def test_a_campaign_study_is_filled_in_from_its_campaign_s_store(tiny, monkeypatch):
     """A template's ``=v[...]`` reads the values the study will run
     with: its campaign's, not the project's."""

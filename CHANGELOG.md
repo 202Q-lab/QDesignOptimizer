@@ -17,12 +17,13 @@ All notable changes to this project will be documented in this file.
   keeps its S curve with the resonator fit over it, and its report shows the last one.
   A study keeps one folder for each simulation of its MiniStudy: `eigenmode/`,
   `capacitance/<k>/` and `scattering/<k>/`, `k` the study's place in the MiniStudy's list.
-  Each has the model as Ansys drew it (`model_<n>.png`; for a scattering study the
-  driven-modal model), how the solve converged, pass by
+  Each has the model as Ansys drew it (`model_<n>.png`, turned as in the GDS file: x to the
+  right, y up; for a scattering study the driven-modal model), how the solve converged, pass by
   pass, as a small SVG (`passes_<n>.svg`, numbers in `.json`), and, for the eigenmode solve,
   each mode's electric field (`<mode>_field_<n>.png`); the report shows the last iteration's.
   Each folder also says which simulation it is (`study.yaml`, also for one not run, and why),
-  shows it as about to be solved (`preview.png`), keeps its numbers beside its pictures
+  shows it as about to be solved (`preview.png`; a capacitance study's built with its
+  `render_qiskit_metal_kwargs` when the project's `design()` takes `**render_kwargs`), keeps its numbers beside its pictures
   (`results_<n>.csv`, `chi_MHz_<n>.csv`, `matrix_fF_<n>.csv`, `result_<n>.json`: QDO's
   scattering fit and the kappa it used; units in the names) and notes each iteration started,
   done or abandoned and a file

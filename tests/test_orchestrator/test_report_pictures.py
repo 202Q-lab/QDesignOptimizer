@@ -62,7 +62,36 @@ class _Modeler:
     def FitAll(self):  # noqa: N802 -- Ansys's name
         self.fitted += 1
 
+    # Coordinate systems: the picture is taken in one turned for it.
+    systems = None
+    working = "Global"
+    cs_at_export = None
+    turned_axes = None
+
+    def GetActiveCoordinateSystem(self):  # noqa: N802 -- Ansys's name
+        return self.working
+
+    def GetCoordinateSystems(self):  # noqa: N802 -- Ansys's name
+        if self.systems is None:
+            self.systems = ["Global"]
+        return list(self.systems)
+
+    def CreateRelativeCS(self, params, attributes):  # noqa: N802
+        self.GetCoordinateSystems()
+        self.systems.append(attributes[attributes.index("Name:=") + 1])
+        self.turned_axes = [
+            params[params.index(f"{a}:=") + 1]
+            for a in ("XAxisXvec", "XAxisYvec", "YAxisXvec", "YAxisYvec")
+        ]
+
+    def SetWCS(self, params):  # noqa: N802 -- Ansys's name
+        self.working = params[params.index("Working Coordinate System:=") + 1]
+
+    def Delete(self, params):  # noqa: N802 -- Ansys's name
+        self.systems.remove(params[params.index("Selections:=") + 1])
+
     def ExportModelImageToFile(self, path, width, height, params):  # noqa: N802
+        self.cs_at_export = self.working
         self.sizes.append((width, height))
         self.selections.append(params[params.index("Selections:=") + 1])
         self.ground_at_export.append(self.colours.get("ground_main_plane"))
@@ -91,6 +120,40 @@ def test_an_ansys_picture_shows_the_drawn_metal_and_the_ground(tmp_path):
     # plane with its gaps, not the substrate or the box around the chip.
     assert modeler.selections == ["cross_Q1,connector_Q1,ground_main_plane"]
     assert save_ansys_picture(renderer, None) is None
+
+
+def test_an_ansys_picture_is_turned_as_the_gds_and_ansys_put_back(tmp_path):
+    """Ansys's view from above shows x pointing down; the picture is
+    taken in a coordinate system whose x is the global -y and y the
+    global x, so the chip shows as in its GDS file. Afterwards Ansys has
+    only the coordinate systems it had, the same one working, also when
+    the export fails."""
+    from qdesignoptimizer.sim_capacitance_matrix import PICTURE_CS
+
+    for fail in (False, True):
+        renderer = _Renderer(fail=fail)
+        modeler = renderer.modeler._modeler
+        modeler.GetCoordinateSystems()
+        modeler.systems.append(PICTURE_CS)  # left by a crashed run
+        modeler.working = "Global"
+        save_ansys_picture(renderer, str(tmp_path / "x.png"))
+        assert modeler.cs_at_export == PICTURE_CS
+        assert modeler.turned_axes == ["0mm", "-1mm", "1mm", "0mm"]
+        assert modeler.systems == ["Global"] and modeler.working == "Global"
+
+
+def test_the_axis_marker_of_the_turned_coordinate_system_is_blanked(tmp_path):
+    import matplotlib.image as mpimg
+    import numpy as np
+
+    from qdesignoptimizer.sim_capacitance_matrix import _blank_axis_marker
+
+    path = tmp_path / "x.png"
+    mpimg.imsave(path, np.zeros((100, 200, 3)))
+    _blank_axis_marker(str(path))
+    image = mpimg.imread(path)
+    assert image[95, 5, :3].tolist() == [1.0, 1.0, 1.0]  # the marker's corner
+    assert image[50, 100, :3].tolist() == [0.0, 0.0, 0.0]  # the chip
 
 
 def test_the_ground_plane_is_darker_in_the_picture_and_put_back(tmp_path):

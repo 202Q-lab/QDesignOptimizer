@@ -236,7 +236,7 @@ def bond_settings(design, ministudy, solver: str = "", chained=None) -> tuple:
 
 
 def pictures(
-    design, ministudy, bonds=None, scattering: bool = False
+    design, ministudy, bonds=None, scattering: bool = False, design_of=None
 ) -> list[dict[str, Any]]:
     """One picture per run of the study (``runs``), each of its own
     components with its own solver's bridges. Each is ``render``'s dict plus
@@ -249,11 +249,15 @@ def pictures(
             scattering study: QDO hands its own ``hfss_wire_bond_*`` to its
             driven-modal renderer whatever the project sets.
         scattering: Also one of each scattering study (``scattering_runs``).
+        design_of: ``design_of(run)`` -> the design a run is drawn from, in
+            place of ``design``: a capacitance study's
+            ``render_qiskit_metal_kwargs`` change what the project's render
+            function builds (as it does before that study's solve).
     """
     out = []
     for run in runs(ministudy) + (scattering_runs(ministudy) if scattering else []):
         picture = render(
-            design,
+            design_of(run) if design_of else design,
             ministudy,
             title=run["title"],
             names=run["components"],

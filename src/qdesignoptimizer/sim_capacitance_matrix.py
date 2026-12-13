@@ -33,12 +33,90 @@ ANSYS_PICTURE_SIZE = (1600, 1000)
 GROUND_PICTURE_COLOUR = (150, 150, 150)
 
 
+#: The coordinate system a picture is taken in, made for it and deleted
+#: after: the global one turned 90 degrees about z. Ansys's view from
+#: above follows the working coordinate system and shows its x pointing
+#: down; in this one the chip shows as in its GDS file, x to the right and
+#: y up.
+PICTURE_CS = "qdo_picture_view"
+
+#: The corner of a picture where Ansys draws its axis marker (left, bottom;
+#: fractions of the width and height). It labels the turned coordinate
+#: system, so it is blanked: the caption says how the chip is turned.
+AXIS_MARKER_CORNER = (0.12, 0.84)
+
+
+def _turn_view(modeler) -> Optional[str]:
+    """Make ``PICTURE_CS`` the working coordinate system; the one before,
+    to put back (``_turn_back``), or None when Ansys would not (then the
+    picture is taken as Ansys shows it, x pointing down)."""
+    try:
+        before = str(modeler.GetActiveCoordinateSystem())
+        if PICTURE_CS in [str(c) for c in modeler.GetCoordinateSystems()]:
+            modeler.Delete(["NAME:Selections", "Selections:=", PICTURE_CS])
+        modeler.CreateRelativeCS(
+            [
+                "NAME:RelativeCSParameters",
+                "Mode:=",
+                "Axis/Position",
+                *("OriginX:=", "0mm", "OriginY:=", "0mm", "OriginZ:=", "0mm"),
+                # Its x is the global -y and its y the global x.
+                *("XAxisXvec:=", "0mm", "XAxisYvec:=", "-1mm", "XAxisZvec:=", "0mm"),
+                *("YAxisXvec:=", "1mm", "YAxisYvec:=", "0mm", "YAxisZvec:=", "0mm"),
+            ],
+            ["NAME:Attributes", "Name:=", PICTURE_CS],
+        )
+        _set_working_cs(modeler, PICTURE_CS)
+        return before
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        log.warning("Ansys picture not turned as in the GDS: %s", error)
+        return None
+
+
+def _turn_back(modeler, before: str):
+    """The working coordinate system ``before`` again; ``PICTURE_CS``
+    deleted."""
+    try:
+        _set_working_cs(modeler, before)
+        modeler.Delete(["NAME:Selections", "Selections:=", PICTURE_CS])
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        log.warning("The picture's coordinate system was not removed: %s", error)
+
+
+def _set_working_cs(modeler, name: str):
+    modeler.SetWCS(
+        [
+            "NAME:SetWCS Parameter",
+            "Working Coordinate System:=",
+            name,
+            "RegionDepCSOk:=",
+            False,
+        ]
+    )
+
+
+def _blank_axis_marker(path: str):
+    """White over Ansys's axis marker in the picture's lower left corner."""
+    try:
+        import matplotlib.image as mpimg
+
+        image = mpimg.imread(path)
+        height, width = image.shape[:2]
+        right, top = AXIS_MARKER_CORNER
+        image[int(top * height) :, : int(right * width)] = 1.0
+        mpimg.imsave(path, image)
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        log.warning("Ansys's axis marker left in %s: %s", path, error)
+
+
 def save_ansys_picture(
     renderer, path: Optional[str], with_chips: bool = False
 ) -> Optional[str]:
-    """Save a picture of the model as an Ansys renderer drew it, from above:
-    the drawn metal and the ground plane (in grey, its gaps showing), the
-    substrate and the box around the chip left out.
+    """Save a picture of the model as an Ansys renderer drew it, from above
+    and turned as the chip's GDS file shows it (x to the right, y up; in a
+    coordinate system turned for it, ``PICTURE_CS``): the drawn metal and
+    the ground plane (in grey, its gaps showing), the substrate and the box
+    around the chip left out.
 
     Never raises: Ansys's image export fails now and then (a COM error), and a
     missing picture must not fail the simulation.
@@ -56,10 +134,6 @@ def save_ansys_picture(
         return None
     try:
         modeler = renderer.modeler._modeler  # pylint: disable=protected-access
-        try:
-            modeler.FitAll()
-        except Exception:  # pylint: disable=broad-exception-caught
-            pass  # the view as it is, then
         width, height = ANSYS_PICTURE_SIZE
         # Ansys draws, and frames the picture on, only the objects selected:
         # the components and the ground plane with its gaps, not the
@@ -73,7 +147,12 @@ def save_ansys_picture(
         before = {name: _colour_of(modeler, name) for name in grounds}
         for name in grounds:
             _set_colour(modeler, name, GROUND_PICTURE_COLOUR)
+        turned = _turn_view(modeler)
         try:
+            try:
+                modeler.FitAll()
+            except Exception:  # pylint: disable=broad-exception-caught
+                pass  # the view as it is, then
             modeler.ExportModelImageToFile(
                 str(path),
                 width,
@@ -91,13 +170,17 @@ def save_ansys_picture(
                     "Selections:=",
                     selections,
                     "Orientation:=",
-                    "top",  # the chip seen from above
+                    "top",  # the chip seen from above, in the working CS
                 ],
             )
         finally:
             for name, colour in before.items():
                 if colour is not None:
                     _set_colour(modeler, name, colour)
+            if turned is not None:
+                _turn_back(modeler, turned)
+        if turned is not None and os.path.exists(path):
+            _blank_axis_marker(str(path))
     except Exception as error:  # pylint: disable=broad-exception-caught
         log.warning("No Ansys picture saved to %s: %s", path, error)
         return None

@@ -102,8 +102,10 @@ class TunableCouplerProject:
             Path(__file__),
         ]
 
-    def design(self, variables=None):
-        """The chip, built with ``variables`` (the store when None)."""
+    def design(self, variables=None, **render_kwargs):
+        """The chip, built with ``variables`` (the store when None) and
+        rendered with ``render_kwargs`` (a capacitance study's
+        ``render_qiskit_metal_kwargs``, for its picture)."""
         import design as d
         import names as n
 
@@ -120,7 +122,7 @@ class TunableCouplerProject:
             n.CHIP_NAME, d.chip_type, open_gui=False, design_variables_file=None
         )
         add_design_variables_to_design(chip, dict(variables))
-        d.render_qiskit_metal_design(chip, _NoGui(chip))
+        d.render_qiskit_metal_design(chip, _NoGui(chip), **render_kwargs)
         return chip
 
     # -- solving -------------------------------------------------------------
