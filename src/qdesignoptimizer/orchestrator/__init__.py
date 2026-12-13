@@ -35,8 +35,3 @@ Run::
     python -m qdesignoptimizer.orchestrator <orchestrator.py> run --yes
     python -m qdesignoptimizer.orchestrator.app <orchestrator.py>
 """
-
-from .engine import older_names as _older_names
-
-# Adapters and study files from before the rename name the older package.
-_older_names.install()

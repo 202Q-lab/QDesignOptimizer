@@ -19,12 +19,12 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 from pathlib import Path
 
 import flask
 from dash import Dash
 
-from ..engine import older_names
 from ..engine.project import Project
 from ..engine.workspace import user_home
 from . import layout, study_fields, theme
@@ -138,13 +138,13 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument("--port", type=int, default=8051)
     args = parser.parse_args(argv)
-    debug = older_names.env("DEBUG") not in ("", "0", "false")
+    debug = os.environ.get("QDO_ORCHESTRATOR_DEBUG", "") not in ("", "0", "false")
     if not debug:
         # The page polls every 2 s; one request line per poll buries
         # anything worth reading in the console.
         logging.getLogger("werkzeug").setLevel(logging.WARNING)
     remember = user_home() / CONNECTED_FILE
-    refs = list(dict.fromkeys(map(older_names.adapter_now, read_connected(remember))))
+    refs = list(dict.fromkeys(read_connected(remember)))
     for given in args.project:
         given = str(Path(given).resolve()) if Path(given).exists() else given
         if given not in refs:

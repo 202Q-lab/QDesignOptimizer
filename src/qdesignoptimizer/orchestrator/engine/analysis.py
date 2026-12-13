@@ -37,7 +37,6 @@ from numbers import Real
 from pathlib import Path
 from typing import Any, TypeGuard
 
-from . import older_names
 from . import units as u
 
 #: The file of a study's records, one per iteration (written by the
@@ -87,7 +86,7 @@ def load(function: str):
     Raises:
         AnalysisError: When the module or the function is not there.
     """
-    module_name, _, name = older_names.current(function).partition(":")
+    module_name, _, name = str(function).partition(":")
     try:
         module = importlib.import_module(module_name)
     except Exception as exc:  # noqa: BLE001 -- any import failure
@@ -110,7 +109,7 @@ def available(modules) -> list[dict[str, Any]]:
     variable), ``parameter`` (a parameter target) or ``mapping``. A module
     that cannot be imported has none."""
     out = []
-    for module_name in dict.fromkeys(older_names.current(m) for m in modules):
+    for module_name in dict.fromkeys(modules):
         try:
             module = importlib.import_module(module_name)
         except Exception:  # noqa: BLE001 -- said when a study names it

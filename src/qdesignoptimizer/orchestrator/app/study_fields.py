@@ -15,7 +15,6 @@ import yaml
 from dash import ALL, MATCH, Dash, Input, Output, State, dcc, html
 from dash.exceptions import PreventUpdate
 
-from ..engine import older_names
 from ..engine.job import numbers
 from .forms import unread, unreadable
 
@@ -103,7 +102,7 @@ def _spec_of(function: str, choices: dict, args: dict) -> dict:
     given although it does not say it takes it."""
     offered: list[dict[str, Any]] = choices.get("analyses") or []
     found: dict[str, Any] = next(
-        (a for a in offered if a["function"] == older_names.current(function)),
+        (a for a in offered if a["function"] == function),
         {"function": function, "name": function, "about": "", "args": []},
     )
     known = {a["name"] for a in found["args"]}

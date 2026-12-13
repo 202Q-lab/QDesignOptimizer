@@ -81,7 +81,6 @@ from typing import Any
 import yaml
 
 from . import kept_code as kc
-from . import older_names
 from . import state as st
 from .code_change import (
     CONTINUE,
@@ -100,7 +99,7 @@ from .worker import WorkerError
 from .workspace import Workspace, open_workspace, user_home
 
 #: Who a command line is, in the GUI: an agent sets QDO_ORCHESTRATOR_AGENT.
-_AGENT = older_names.env("AGENT", "the command line")
+_AGENT = os.environ.get("QDO_ORCHESTRATOR_AGENT") or "the command line"
 
 
 def main(argv: list[str] | None = None) -> int:

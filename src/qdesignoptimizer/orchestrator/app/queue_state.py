@@ -32,7 +32,6 @@ import yaml
 
 from ..engine import campaign as cp
 from ..engine import kept_code as kc
-from ..engine import older_names
 from ..engine import state as st
 from ..engine.backend import outside, values_for
 from ..engine.campaign import problems_of as campaign_problems
@@ -1814,7 +1813,7 @@ class Bridge:
         missing = [
             arg["name"]
             for one in _analysis_choices(project)["analyses"]
-            if one["function"] == older_names.current(analysis.get("function") or "")
+            if one["function"] == (analysis.get("function") or "")
             for arg in one["args"]
             if arg["required"] and arg["name"] not in (analysis.get("args") or {})
         ]

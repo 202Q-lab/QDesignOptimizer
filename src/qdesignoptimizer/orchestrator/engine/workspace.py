@@ -35,14 +35,12 @@ import os
 from pathlib import Path
 from typing import Iterable
 
-from . import older_names
 from . import state as st
 from .project import Project, open_project
 from .queue import QueueError, check_id, keep_listed, started_key
 
 ADAPTER = "orchestrator.py"
-#: The adapter's name, then its name before the rename.
-_ADAPTERS = (ADAPTER, older_names.OLD_ADAPTER)
+_ADAPTERS = (ADAPTER,)
 #: In a set of projects' state folder: ``{name: its out/ folder}``, so a
 #: later set sharing some of them can take over its order.
 PROJECTS_FILE = "projects.json"
@@ -51,12 +49,12 @@ _SKIP = {"out", ".git", "__pycache__", ".ipynb_checkpoints", "node_modules"}
 
 def user_home() -> Path:
     """The user's ``qdo_orchestrator`` folder (machine lock, shared state)."""
-    given = older_names.env("HOME")
+    given = os.environ.get("QDO_ORCHESTRATOR_HOME")
     if given:
         return Path(given)
     if os.name == "nt" and os.environ.get("LOCALAPPDATA"):
-        return older_names.home_in(Path(os.environ["LOCALAPPDATA"]))
-    return older_names.home_in(Path.home() / ".local" / "state")
+        return Path(os.environ["LOCALAPPDATA"]) / "qdo_orchestrator"
+    return Path.home() / ".local" / "state" / "qdo_orchestrator"
 
 
 def find_adapters(path: str | Path) -> list[str]:
