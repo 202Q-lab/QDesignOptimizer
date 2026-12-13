@@ -5,11 +5,6 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-### Breaking Changes
-
-- `MiniStudy` no longer takes `project_name`: nothing used it (the Ansys project is the one the
-  renderer opens). Remove it from calls and MiniStudy templates.
-
 ### Added
 - `qdesignoptimizer.orchestrator`: a queue of QDO studies run one at a time. A study is a
   folder of editable YAML files made from a project's MiniStudy and opt-target templates; one

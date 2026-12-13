@@ -85,6 +85,7 @@ def mini_study_values(**changes) -> dict:
         "delta_f": 0.0123,
         "jj_setup": {**junction_setup(QUBIT_COMPONENT)},
         "design_name": "settings_eigenmode",
+        "project_name": "settings_project",
         "x_buffer_width_mm": 0.61,
         "y_buffer_width_mm": 0.62,
         "max_mesh_length_port": "4um",

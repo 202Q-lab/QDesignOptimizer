@@ -327,6 +327,8 @@ FILE_FIELD_HELP = {
     "(a mode's target frequency).",
     "mode": "The mode this capacitance study belongs to.",
     "impedance_ohm": "The line's impedance.",
+    "project_name": "Kept for older MiniStudies; QDO does not use it (the "
+    "Ansys project is the one the renderer opens).",
     "x_buffer_width_mm": "The empty margin (mm) around the drawn components "
     "in x: the simulated box ends there.",
     "y_buffer_width_mm": "The empty margin (mm) around the drawn components "
