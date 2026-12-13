@@ -1,5 +1,6 @@
 """Tests for the scattering parameter studies. All Ansys calls are stubbed."""
 
+import json
 import warnings
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -325,6 +326,73 @@ class TestWorkflow:
             (param(RESONATOR, KAPPA), kappa)
         ]
         assert result["scattering_parameters_Sij"][0][0] == RESONATOR
+
+    def test_a_retried_iteration_gets_files_of_its_own(self, study, tmp_path):
+        """Ansys dropped in the eigenmode solve; the project calls the same
+        iteration again: its files are numbered past the first attempt's."""
+        analysis = make_design_analysis(make_mini_study(study))
+        analysis.output_folder = str(tmp_path)
+        analysis.run_eigenmodes = MagicMock(side_effect=RuntimeError("Ansys dropped"))
+        with pytest.raises(RuntimeError):
+            analysis.optimize_target({}, {})
+        analysis.run_eigenmodes = MagicMock(side_effect=eigenmode_results)
+        analysis.optimize_target({}, {})
+        assert analysis.optimization_results[-1]["output_iteration"] == 2
+        notes = (tmp_path / "eigenmode" / "notes.txt").read_text().splitlines()
+        assert notes[0] == "iteration 1: started"
+        assert "iteration 2: started" in notes and "iteration 2: done" in notes
+        assert (tmp_path / "scattering" / "1" / "result_2.json").is_file()
+
+    def test_each_scattering_study_keeps_its_own_folder_and_kappa(
+        self, study, tmp_path
+    ):
+        from qdesignoptimizer.orchestrator.backends import qdo_record
+
+        other = make_study(component_of_interest=QUBIT)
+
+        def simulate(center_frequency, **_):
+            freq = sweep(center_frequency)
+            other.Sij = s_parameters(freq, notch(freq, fr=QUBIT_FREQ))
+            return other.Sij
+
+        other.simulate_scattering_parameters = MagicMock(side_effect=simulate)
+        mini_study = make_mini_study(study)
+        mini_study.scattering_parameters_studies = [study, other]
+        analysis = make_design_analysis(mini_study)
+        analysis.output_folder = str(tmp_path)
+        analysis.optimize_target({}, {})
+        used = dict(analysis.optimization_results[-1]["scattering_parameters_kappa"])
+        qdo_record.save_scattering(tmp_path, analysis)
+        for number, mode in ((1, RESONATOR), (2, QUBIT)):
+            folder = tmp_path / "scattering" / str(number)
+            result = json.loads((folder / "result_1.json").read_text())
+            drawn = json.loads((folder / f"S_{mode}_1_fit.json").read_text())
+            assert result["mode"] == mode
+            assert result["kappa_Hz"] == pytest.approx(used[param(mode, KAPPA)])
+            assert drawn["kappa_used_Hz"] == used[param(mode, KAPPA)]
+            assert drawn["fr_GHz"] == result["fit"]["fr"]
+
+    def test_a_mode_name_with_a_dot_keeps_each_iterations_curve(self, tmp_path):
+        from qdesignoptimizer.orchestrator.backends import qdo_record
+
+        freq = sweep()
+        table = pd.DataFrame({"S21": notch(freq)}, index=freq)
+        analysis = SimpleNamespace(
+            optimization_results=[
+                {"scattering_parameters_Sij": [("res.1", (freq, [], table))]},
+                {"scattering_parameters_Sij": [("res.1", (freq, [], table))]},
+            ]
+        )
+        qdo_record.save_scattering(tmp_path, analysis)
+        names = sorted(p.name for p in (tmp_path / "scattering" / "1").iterdir())
+        assert names == [
+            "S_res_1_1.csv",
+            "S_res_1_1.png",
+            "S_res_1_1_fit.json",
+            "S_res_1_2.csv",
+            "S_res_1_2.png",
+            "S_res_1_2_fit.json",
+        ]
 
     @pytest.mark.parametrize("modes", [(QUBIT, RESONATOR), (RESONATOR, QUBIT)])
     def test_failed_fit_falls_back_to_eigenmode_kappa(self, study, modes):

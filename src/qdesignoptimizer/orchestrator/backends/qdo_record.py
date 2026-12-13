@@ -21,7 +21,8 @@
   * ``eigenmode/`` -- the model as Ansys drew it (``model_<n>.png``),
     each mode's electric field after the solve
     (``<mode>_field_<n>.png``), ``passes_<n>.svg``, ``results_<n>.csv``,
-    ``chi_MHz_<n>.csv``, ``participation_<n>.csv``;
+    ``chi_MHz_<n>.csv``, ``participation_<n>.csv``,
+    ``surface_participation_<n>.csv``;
   * ``capacitance/<study>/`` -- ``model_<n>.png``, ``passes_<n>.svg``,
     ``matrix_fF_<n>.csv``, ``result_<n>.json``;
   * ``scattering/<study>/`` -- ``model_<n>.png``, ``passes_<n>.svg``,
@@ -272,20 +273,26 @@ def study_log(folder: Path) -> Iterator[Path]:
 
 
 @contextlib.contextmanager
-def output_folder(folder: Path) -> Iterator[Path]:
+def output_folder(folder: Path) -> Iterator[list]:
     """While inside, every DesignAnalysis not given an output folder of
     its own keeps what each solve leaves besides its results in
     ``folder``: ``eigenmode/``, ``capacitance/<study>/``,
-    ``scattering/<study>/`` (see the module's doc)."""
+    ``scattering/<study>/`` (see the module's doc). Yields the list of
+    the DesignAnalyses made inside, in order: a project may build a new
+    one after Ansys dropped, and each one's iterations are kept."""
     from qdesignoptimizer.design_analysis import DesignAnalysis
 
     folder = Path(folder)
     before = DesignAnalysis.output_folder_default
+    made_before = DesignAnalysis.made_with_output_folder
+    made: list = []
     DesignAnalysis.output_folder_default = str(folder)
+    DesignAnalysis.made_with_output_folder = made
     try:
-        yield folder
+        yield made
     finally:
         DesignAnalysis.output_folder_default = before
+        DesignAnalysis.made_with_output_folder = made_before
 
 
 def save_layout(folder: Path, design) -> list[str]:
@@ -769,9 +776,9 @@ def save_scattering(folder: Path, analysis) -> list[str]:
             target.mkdir(parents=True, exist_ok=True)
             stem = target / f"S_{file_name(mode)}_{n}"
             fit = fit_scattering(table)
-            _write_scattering_csv(stem.with_suffix(".csv"), table, fit)
+            _write_scattering_csv(stem.with_name(stem.name + ".csv"), table, fit)
             plot_scattering(
-                stem.with_suffix(".png"),
+                stem.with_name(stem.name + ".png"),
                 table,
                 fit,
                 _eigenmode_of(item.get("eig_results"), mode),
@@ -799,8 +806,8 @@ def save_scattering(folder: Path, analysis) -> list[str]:
                 encoding="utf-8",
             )
             written += [
-                str(stem.with_suffix(".png")),
-                str(stem.with_suffix(".csv")),
+                str(stem.with_name(stem.name + ".png")),
+                str(stem.with_name(stem.name + ".csv")),
                 str(fit_json),
             ]
     return written

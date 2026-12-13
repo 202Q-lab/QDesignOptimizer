@@ -645,7 +645,10 @@ from 1), and `n` is the iteration:
   the MiniStudy, its class and its settings as the study began
   (components, ports, passes, limits; a setting that is an object, such
   as `surface_properties`, as its class and its own settings). Results
-  are not settings: they are in the iteration's files. A simulation the MiniStudy lists but does not run (a
+  are not settings: they are in the iteration's files. It is written
+  once; when a later `DesignAnalysis` in the same folder runs the
+  simulation with other settings, `notes.txt` says from which iteration
+  and what differs. A simulation the MiniStudy lists but does not run (a
   scattering study without the eigenmode solve, the eigenmode solve
   with `run_capacitance_studies_only`) still gets its folder, with
   `runs: false` and `why_not`.
@@ -684,8 +687,10 @@ from 1), and `n` is the iteration:
   used, or why there is none.
 - `S_<mode>_<n>.png`, `.csv` and `_fit.json`: the S curve with a
   resonator fit drawn over it, its numbers, and the drawn fit's. The
-  orchestrator fits again to draw the curve (QDO keeps only the
-  numbers); `kappa_used_Hz` is QDO's.
+  fit is QDO's own (`fit_resonance`), made again to draw the curve, as
+  QDO keeps only the numbers; `kappa_used_Hz` is the kappa the iteration
+  used. Mode names in file names keep letters, digits, `-` and `_`;
+  anything else becomes `_`.
 - `layout/final.gds` and `layout/jj_<component>.png`: the final layout
   and the junction close-ups, made when the study ends. Where that
   failed they are made when the study is first reported on, from the

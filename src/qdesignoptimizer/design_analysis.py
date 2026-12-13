@@ -305,6 +305,10 @@ class DesignAnalysis:
     #: The output folder when a DesignAnalysis is not given one (see
     #: ``output_folder``); the simulation orchestrator sets it while a study runs.
     output_folder_default: Optional[str] = None
+    #: While a list (the orchestrator's, as a study runs), every
+    #: DesignAnalysis made with an output folder is added to it, so what is
+    #: kept of a study covers one a project built again after Ansys dropped.
+    made_with_output_folder: Optional[List["DesignAnalysis"]] = None
     #: This analysis's output folder (set in ``__init__``).
     output_folder: Optional[str] = None
 
@@ -330,6 +334,8 @@ class DesignAnalysis:
         output_folder: Optional[str] = None,
     ):
         self.output_folder = output_folder or DesignAnalysis.output_folder_default
+        if self.output_folder and DesignAnalysis.made_with_output_folder is not None:
+            DesignAnalysis.made_with_output_folder.append(self)
         self.design_analysis_version = qdesignoptimizer.__version__
         self.state = (
             state  # the system_optimized_params will be synced with the injected state
@@ -1339,11 +1345,13 @@ class DesignAnalysis:
     def _describe_outputs(self, simulate_eigenmodes: bool):
         """``study.yaml`` in the folder of each simulation the MiniStudy
         lists, also of one it does not run, saying why (see
-        ``study_outputs``): once, with the settings the study began with."""
+        ``study_outputs``): once, with the settings the study began with;
+        one kept by an earlier DesignAnalysis stays, its differences noted."""
         if self._described:
             return
         self._described = True
         study = self.mini_study
+        iteration = self._output_iteration()
         if study.modes:
             study_outputs.write_study(
                 os.path.join(self.output_folder, EIGENMODE_FOLDER),
@@ -1352,6 +1360,7 @@ class DesignAnalysis:
                 why_not=(
                     "" if simulate_eigenmodes else "run_capacitance_studies_only is set"
                 ),
+                iteration=iteration,
             )
         for number, chained in enumerate(study.capacitance_matrix_studies or [], 1):
             study_outputs.write_study(
@@ -1359,6 +1368,7 @@ class DesignAnalysis:
                 "capacitance",
                 chained,
                 number,
+                iteration=iteration,
             )
         for number, chained in enumerate(study.scattering_parameters_studies or [], 1):
             study_outputs.write_study(
@@ -1371,6 +1381,7 @@ class DesignAnalysis:
                     if simulate_eigenmodes
                     else "it needs the eigenmode solve, which this MiniStudy skips"
                 ),
+                iteration=iteration,
             )
 
     def _save_eigenmode_tables(self):
@@ -1548,11 +1559,16 @@ class DesignAnalysis:
     def output_path(self, *parts: str) -> Optional[str]:
         """Where the file ``parts`` (under the output folder, e.g.
         ``"eigenmode", "model_1.png"``) goes, its folder made; None without
-        an output folder."""
+        an output folder, or when the folder cannot be made (a file not kept
+        must not fail the simulation)."""
         if not self.output_folder:
             return None
         path = os.path.join(self.output_folder, *parts)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+        except OSError as error:
+            log.warning("No folder for %s: %s", path, error)
+            return None
         return path
 
     def screenshot(self, gui, run=None):

@@ -23,8 +23,11 @@ All notable changes to this project will be documented in this file.
   each mode's electric field (`<mode>_field_<n>.png`); the report shows the last iteration's.
   Each folder also says which simulation it is (`study.yaml`, also for one not run, and why),
   shows it as about to be solved (`preview.png`), keeps its numbers beside its pictures
-  (`results_<n>.csv`, `matrix_<n>.csv`, the scattering fit) and notes a file not saved
-  (`notes.txt`); a second `DesignAnalysis` of the same study numbers its files past the first's.
+  (`results_<n>.csv`, `chi_MHz_<n>.csv`, `matrix_fF_<n>.csv`, `result_<n>.json`: QDO's
+  scattering fit and the kappa it used) and notes each iteration started and done and a file
+  not saved (`notes.txt`); a retried iteration or a second `DesignAnalysis` of the same study
+  numbers its files past those already there. QDO's scattering fit is one function,
+  `fit_resonance`, which the orchestrator also calls to draw the fitted S curve.
   The study check refuses a capacitance study that grounds a conductor it names (a pin on it
   missing from `open_pins`), and the `mode_identity` check fails a study in which a junction
   participates more in another mode than its own.

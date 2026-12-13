@@ -2321,13 +2321,16 @@ class QDOBackend(SwitchableStore):
                 _passes(study),
             )
             kept = self._keep_pictures(folder)
-            with qdo_record.output_folder(folder):
+            with qdo_record.output_folder(folder) as made:
                 analysis = self.project.solve(
                     study, targets, folder, settings, variables, params
                 )
             kept += self._keep_convergence(folder, analysis, targets, params)
             kept += self._keep_layout(folder, getattr(analysis, "design", None))
-            kept += self._keep_scattering(folder, analysis)
+            # The S curves of every DesignAnalysis the study made, the one
+            # it returned last.
+            for each in [a for a in made if a is not analysis] + [analysis]:
+                kept += self._keep_scattering(folder, each)
             # Everything in the simulations' folders (study_outputs).
             kept += [
                 str(p)

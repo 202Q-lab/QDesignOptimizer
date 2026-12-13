@@ -190,17 +190,6 @@ def test_an_eigenmode_solve_without_epr_says_so(tmp_path):
     assert "no EPR analysis" in notes and "chi_MHz_1.csv" in notes
 
 
-def test_a_second_call_for_the_same_iteration_keeps_the_first_ones_files(tmp_path):
-    """A project that calls optimize_target again after a failure: the
-    iteration has not moved on, its files must not be written over."""
-    analysis = _analysis(tmp_path)
-    assert analysis._output_iteration() == 1
-    Path(analysis.output_path("eigenmode", "model_1.png")).write_bytes(b"png")
-    # What optimize_target does at its start.
-    analysis._output_numbers.pop(len(analysis.optimization_results), None)
-    assert analysis._output_iteration() == 2
-
-
 def test_a_scattering_study_keeps_the_kappa_qdo_used(tmp_path):
     analysis = _analysis(tmp_path)
     study = SimpleNamespace(bandwidth=0.3, counts=2001)
@@ -220,6 +209,66 @@ def test_a_scattering_study_keeps_the_kappa_qdo_used(tmp_path):
 def test_mode_names_stay_apart_in_file_names():
     assert study_outputs.file_name("qubit-1") != study_outputs.file_name("qubit_1")
     assert study_outputs.file_name("a b:c/d") == "a_b_c_d"
+    # No suffix taken from a name, nothing that breaks a report's link.
+    assert study_outputs.file_name("res.1") == "res_1"
+    assert study_outputs.file_name("q(1)#%[2]") == "q_1____2_"
+
+
+def test_an_iteration_cut_short_before_its_first_file_is_not_numbered_again(tmp_path):
+    analysis = _analysis(tmp_path)
+    study_outputs.note(str(tmp_path / "eigenmode"), "iteration 1: started")
+    assert study_outputs.highest_number(str(tmp_path)) == 1
+    assert analysis._output_iteration() == 2
+
+
+def test_study_yaml_stays_as_the_study_began(tmp_path):
+    folder = str(tmp_path / "capacitance" / "1")
+    study = _Study()
+    study_outputs.write_study(folder, "capacitance", study, 1, iteration=1)
+    study.nbr_passes = 10
+    study_outputs.write_study(folder, "capacitance", study, 1, iteration=4)
+    data = yaml.safe_load((tmp_path / "capacitance" / "1" / "study.yaml").read_text())
+    assert data["settings"]["nbr_passes"] == 8
+    assert (tmp_path / "capacitance" / "1" / "notes.txt").read_text() == (
+        "iteration 4: not as study.yaml says: nbr_passes: 8 -> 10\n"
+    )
+    # The same settings again: nothing to note.
+    study.nbr_passes = 8
+    study_outputs.write_study(folder, "capacitance", study, 1, iteration=5)
+    assert (
+        "iteration 5" not in (tmp_path / "capacitance" / "1" / "notes.txt").read_text()
+    )
+
+
+def test_a_setting_that_cannot_be_written_does_not_fail_the_study(tmp_path):
+    class _Broken:
+        __slots__ = ()  # no settings of its own: written as its text
+
+        def __str__(self):
+            raise RuntimeError("no text")
+
+    study = _Study()
+    loop: list = []
+    loop.append(loop)
+    study.loop = loop
+    study.broken = _Broken()
+    study_outputs.write_study(str(tmp_path), "capacitance", study, 1)
+    data = yaml.safe_load((tmp_path / "study.yaml").read_text())
+    assert data["settings"]["broken"] == "<_Broken>"
+    assert isinstance(data["settings"]["loop"], list)
+
+
+def test_a_folder_that_cannot_be_made_gives_no_path(tmp_path):
+    (tmp_path / "eigenmode").write_text("a file, not a folder")
+    analysis = _analysis(tmp_path)
+    assert analysis.output_path("eigenmode", "model_1.png") is None
+
+
+def test_the_orchestrator_keeps_every_analysis_a_study_makes(tmp_path):
+    with qdo_record.output_folder(tmp_path) as made:
+        assert DesignAnalysis.made_with_output_folder is made
+    assert DesignAnalysis.made_with_output_folder is None
+    assert made == []
 
 
 def test_the_report_shows_what_there_is_of_the_last_iteration(tmp_path):
@@ -243,3 +292,72 @@ def test_the_report_shows_what_there_is_of_the_last_iteration(tmp_path):
         "eigenmode/qubit_1_field_2.png",
         "capacitance/1/passes_2.svg",
     ]
+
+
+PNG = base64.b64encode(b"\x89PNG").decode()
+
+
+def test_each_preview_goes_into_its_simulations_folder(tmp_path):
+    written = qdo_record.save_pictures(
+        tmp_path,
+        [
+            {
+                "png": PNG,
+                "title": "HFSS eigenmode",
+                "caption": "c",
+                "folder": "eigenmode",
+            },
+            {"png": PNG, "title": "Q3D", "caption": "d", "folder": "capacitance/2"},
+            {"png": PNG, "title": "other", "caption": "e"},
+        ],
+    )
+    assert [Path(p).relative_to(tmp_path).as_posix() for p in written] == [
+        "eigenmode/preview.png",
+        "capacitance/2/preview.png",
+        "pictures/3_other.png",
+    ]
+    text = (tmp_path / "capacitance" / "2" / "preview.txt").read_text()
+    assert text.startswith("Q3D: d\n") and "before the solve" in text
+
+
+def test_a_scattering_study_is_drawn_with_its_own_wire_bonds():
+    scattering = SimpleNamespace(
+        qiskit_component_names=["resonator_1", "tee"],
+        component_of_interest="resonator_1",
+        hfss_wire_bond_size=4,
+        hfss_wire_bond_threshold="200um",
+        hfss_wire_bond_offset="0um",
+    )
+    ministudy = SimpleNamespace(
+        modes=["resonator_1"],
+        run_capacitance_studies_only=False,
+        qiskit_component_names=["resonator_1"],
+        capacitance_matrix_studies=[],
+        scattering_parameters_studies=[scattering],
+    )
+    (run,) = qdo_preview.scattering_runs(ministudy)
+    assert run["folder"] == "scattering/1" and run["solver"] == "hfss"
+    assert run["components"] == ["resonator_1", "tee"]
+    assert qdo_preview.bond_settings(None, ministudy, "hfss", scattering)[:3] == (
+        4,
+        "200um",
+        "0um",
+    )
+    assert [r["folder"] for r in qdo_preview.runs(ministudy)] == ["eigenmode"]
+    # A project's own bridges are the eigenmode's; the scattering study
+    # keeps its own, as QDO hands them to its renderer.
+    drawn = []
+    original = qdo_preview.render
+    qdo_preview.render = lambda *a, **k: drawn.append(k["bonds"]) or {}
+    try:
+        qdo_preview.pictures(
+            None,
+            ministudy,
+            bonds=lambda solver: (9, "1um", "0um", "own"),
+            scattering=True,
+        )
+    finally:
+        qdo_preview.render = original
+    assert drawn == [(9, "1um", "0um", "own"), None]
+    ministudy.run_capacitance_studies_only = True
+    assert qdo_preview.scattering_runs(ministudy) == []

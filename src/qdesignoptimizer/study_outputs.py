@@ -65,14 +65,30 @@ RESULTS = CAPACITANCE_RESULTS + (
 _NUMBERED = re.compile(r"_(\d+)$")
 
 
+#: How deep ``_plain`` follows lists, dicts and objects; deeper (or a
+#: container that holds itself) is written as text.
+MAX_DEPTH = 8
+
+
+def _text(value: Any) -> str:
+    """``str(value)``, or its type's name if that raises."""
+    try:
+        return str(value)
+    except Exception:  # noqa: BLE001 -- a broken __str__
+        return f"<{type(value).__name__}>"
+
+
 def _plain(value: Any, depth: int = 0) -> Any:
     """``value`` as YAML writes it: numbers, text, lists and dicts of them
     (tuples as lists); an enum as its value; an object as its class and
-    its own settings; anything else as its text."""
+    its own settings; anything else, or deeper than ``MAX_DEPTH``, as its
+    text."""
     import enum
 
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
+    if depth > MAX_DEPTH:
+        return _text(value)
     if isinstance(value, enum.Enum):
         return _plain(value.value, depth)
     if type(value).__module__ == "numpy" and hasattr(value, "item"):
@@ -89,7 +105,7 @@ def _plain(value: Any, depth: int = 0) -> Any:
             "class": f"{type(value).__module__}.{type(value).__qualname__}",
             **settings(value, depth + 1),
         }
-    return str(value)
+    return _text(value)
 
 
 def settings(obj: Any, depth: int = 0) -> dict:
@@ -105,10 +121,11 @@ def settings(obj: Any, depth: int = 0) -> dict:
 
 
 def file_name(name: Any) -> str:
-    """``name`` as a part of a file name: kept but for what no file name
-    may hold (spaces, ``<>:"/\\|?*``), each made ``_``; ``qubit-1`` and
+    """``name`` as a part of a file name: letters, digits, ``-`` and ``_``
+    kept, anything else made ``_`` -- a ``.`` would be taken for a
+    suffix, and ``( ) # %`` break a report's links; ``qubit-1`` and
     ``qubit_1`` stay apart."""
-    return re.sub(r'[\s<>:"/\\|?*]', "_", str(name)) or "_"
+    return re.sub(r"[^0-9A-Za-z_-]", "_", str(name)) or "_"
 
 
 def note(folder: str | None, line: str) -> None:
@@ -129,25 +146,63 @@ def write_study(
     obj: Any,
     number: int | None = None,
     why_not: str = "",
+    iteration: int | None = None,
 ) -> None:
     """``study.yaml`` in ``folder``: which simulation it is (see the
-    module's doc)."""
+    module's doc), as the study began: one already there is kept. When
+    the simulation from ``iteration`` on is not the one it describes (a
+    later DesignAnalysis in the same folder), ``notes.txt`` says what
+    differs."""
     import yaml
 
-    data: dict[str, Any] = {"simulation": simulation}
-    if number is not None:
-        data["number"] = number
-    data["class"] = f"{type(obj).__module__}.{type(obj).__qualname__}"
-    data["runs"] = not why_not
-    if why_not:
-        data["why_not"] = why_not
-    data["settings"] = settings(obj)
     try:
+        data: dict[str, Any] = {"simulation": simulation}
+        if number is not None:
+            data["number"] = number
+        data["class"] = f"{type(obj).__module__}.{type(obj).__qualname__}"
+        data["runs"] = not why_not
+        if why_not:
+            data["why_not"] = why_not
+        data["settings"] = settings(obj)
+        path = os.path.join(folder, STUDY_FILE)
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as kept:
+                before = yaml.safe_load(kept) or {}
+            changed = _differences(before, data)
+            if changed:
+                note(
+                    folder,
+                    f"iteration {iteration}: not as study.yaml says: "
+                    + "; ".join(changed),
+                )
+            return
         os.makedirs(folder, exist_ok=True)
-        with open(os.path.join(folder, STUDY_FILE), "w", encoding="utf-8") as out:
+        with open(path, "w", encoding="utf-8") as out:
             yaml.safe_dump(data, out, sort_keys=False, allow_unicode=True)
     except Exception as error:  # noqa: BLE001 -- not the simulation
         log.warning("No %s written to %s: %s", STUDY_FILE, folder, error)
+
+
+def _differences(before: dict, now: dict) -> list[str]:
+    """What ``now`` (a ``study.yaml``'s data) sets otherwise than
+    ``before``: ``name: old -> new``, settings by their own name."""
+    old = {
+        **before.get("settings", {}),
+        **{k: v for k, v in before.items() if k != "settings"},
+    }
+    new = {
+        **now.get("settings", {}),
+        **{k: v for k, v in now.items() if k != "settings"},
+    }
+    # Through YAML, as the kept file was: tuples as lists, and so on.
+    import yaml
+
+    new = yaml.safe_load(yaml.safe_dump(new))
+    return [
+        f"{name}: {old.get(name)!r} -> {new.get(name)!r}"
+        for name in sorted(set(old) | set(new))
+        if old.get(name) != new.get(name)
+    ]
 
 
 def write_table(path: str | None, table: Any) -> str | None:
@@ -202,7 +257,9 @@ def note_missing(paths: Iterable[str | None], iteration: int) -> None:
 
 def highest_number(folder: str | None) -> int:
     """The highest iteration a file under ``folder``'s simulation folders
-    is numbered with (``model_3.png`` -> 3); 0 for none."""
+    is numbered with (``model_3.png`` -> 3), or a ``notes.txt`` names
+    (``iteration 3: started``, an iteration cut short before its first
+    file); 0 for none."""
     if not folder:
         return 0
     highest = 0
@@ -211,7 +268,17 @@ def highest_number(folder: str | None) -> int:
         if not root.is_dir():
             continue
         for path in root.rglob("*"):
+            if not path.is_file():
+                continue
+            if path.name == NOTES_FILE:
+                try:
+                    text = path.read_text("utf-8")
+                except OSError:
+                    continue
+                for found in re.findall(r"^iteration (\d+):", text, re.MULTILINE):
+                    highest = max(highest, int(found))
+                continue
             match = _NUMBERED.search(path.stem)
-            if match and path.is_file():
+            if match:
                 highest = max(highest, int(match.group(1)))
     return highest
