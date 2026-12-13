@@ -1523,7 +1523,10 @@ class DesignAnalysis:
         try:
             # One column of mode names, first (mode identification adds a
             # "Mode" column of its own).
+            # pyEPR's index is (variation, mode number): one row per
+            # eigenmode, by its number, then its name.
             results = self.eig_result.drop(columns="Mode", errors="ignore")
+            results = results.reset_index(drop=True).rename_axis("eigenmode")
             results.insert(0, "mode", [names.get(i, "") for i in range(len(results))])
         except Exception:  # noqa: BLE001 -- the table without the names
             results = self.eig_result

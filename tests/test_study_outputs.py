@@ -160,7 +160,10 @@ def test_the_eigenmode_numbers_go_beside_its_pictures(tmp_path):
     analysis = _analysis(tmp_path)
     # Mode identification adds a "Mode" column of its own.
     analysis.eig_result = pd.DataFrame(
-        {"Freq. (GHz)": [4.1, 6.0], "Mode": ["qubit_1", "resonator_1"]}
+        {"Freq. (GHz)": [4.1, 6.0], "Mode": ["qubit_1", "resonator_1"]},
+        index=pd.MultiIndex.from_tuples(
+            [("0", 0), ("0", 1)], names=["variation", "mode"]
+        ),
     )
     analysis._identified_modes = None
     analysis._get_mode_idx_map = lambda: {"qubit_1": 0, "resonator_1": 1}
@@ -175,6 +178,10 @@ def test_the_eigenmode_numbers_go_beside_its_pictures(tmp_path):
     results = pd.read_csv(folder / "results_1.csv", index_col=0)
     assert list(results["mode"]) == ["qubit_1", "resonator_1"]
     assert "Mode" not in results.columns
+    # One column of names, beside the eigenmode's number (pyEPR's index
+    # is (variation, mode)).
+    header = (folder / "results_1.csv").read_text().splitlines()[0]
+    assert header == "eigenmode,mode,Freq. (GHz)"
     for name in ("chi_MHz_1.csv", "participation_1.csv", "surface_participation_1.csv"):
         assert (folder / name).is_file()
     # The modes by name, not by eigenmode number.
