@@ -10,8 +10,9 @@ solve, next to the Ansys picture of the model:
   for an eigenmode solve each mode's frequency, pass by pass. A
   driven-modal (scattering) solve converges on the change of its S
   parameters, ``max_delta_s``, not in percent;
-* ``passes_<n>.json`` -- the same numbers; ``limit`` in ``unit`` (``%``,
-  or ``""`` for the S parameters' change).
+* ``passes_<n>.json`` -- the same numbers: ``delta`` (the change from the
+  pass before, Ansys's column named in ``delta_label``) and ``limit``,
+  both in ``unit`` (``%``, or ``""`` for the S parameters' change).
 
 Nothing here raises: a missing plot must not fail the simulation.
 """
@@ -63,9 +64,7 @@ def _table(setup) -> dict:
         "passes": [int(_number(p) or n) for n, p in enumerate(table.index, 1)],
         "elements": [_number(v) for v in table[columns[0]]],
         "elements_label": str(columns[0]).strip(),
-        "delta_percent": (
-            [_number(v) for v in table[columns[1]]] if len(columns) > 1 else []
-        ),
+        "delta": ([_number(v) for v in table[columns[1]]] if len(columns) > 1 else []),
         "delta_label": str(columns[1]).strip() if len(columns) > 1 else "",
     }
 
@@ -173,7 +172,7 @@ def plot_passes(data: dict, path: str, title: str = "") -> str:
             top.set_ylabel("frequency (GHz)")
             top.legend(fontsize=7, loc="best")
         bottom = axes[-1]
-        shown = [(p, d) for p, d in zip(passes, data["delta_percent"]) if d is not None]
+        shown = [(p, d) for p, d in zip(passes, data["delta"]) if d is not None]
         if shown:
             bottom.semilogy(
                 [p for p, _ in shown],

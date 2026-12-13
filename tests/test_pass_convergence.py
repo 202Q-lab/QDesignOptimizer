@@ -103,7 +103,7 @@ def test_an_eigenmode_solve_keeps_its_passes_as_a_small_svg(tmp_path):
     assert Path(path).stat().st_size < 60_000
     data = json.loads(Path(path).with_suffix(".json").read_text("utf-8"))
     assert data["passes"] == [1, 2, 3, 4]
-    assert data["delta_percent"] == [None, 4.1, 0.6, 0.08]
+    assert data["delta"] == [None, 4.1, 0.6, 0.08]
     assert data["elements"][-1] == 6900
     assert data["limit"] == 0.1
     assert data["frequencies_GHz"] == {

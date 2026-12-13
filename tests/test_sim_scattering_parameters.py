@@ -340,6 +340,9 @@ class TestWorkflow:
         assert analysis.optimization_results[-1]["output_iteration"] == 2
         notes = (tmp_path / "eigenmode" / "notes.txt").read_text().splitlines()
         assert notes[0] == "iteration 1: started"
+        assert notes[1].startswith(
+            "iteration 1: abandoned, not in the results (RuntimeError: Ansys dropped"
+        )
         assert "iteration 2: started" in notes and "iteration 2: done" in notes
         assert (tmp_path / "scattering" / "1" / "result_2.json").is_file()
 

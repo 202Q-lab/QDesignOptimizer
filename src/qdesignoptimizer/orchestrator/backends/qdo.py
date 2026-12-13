@@ -76,6 +76,7 @@ from collections.abc import Iterable
 from dataclasses import replace
 from numbers import Real
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Protocol
 
 import yaml
@@ -2325,24 +2326,47 @@ class QDOBackend(SwitchableStore):
                 analysis = self.project.solve(
                     study, targets, folder, settings, variables, params
                 )
-            kept += self._keep_convergence(folder, analysis, targets, params)
+            # Every DesignAnalysis the study made, the one it returned last:
+            # a project may build a new one after Ansys dropped.
+            analyses = [a for a in made if a is not analysis] + [analysis]
+            # The iterations of those of the returned one's MiniStudy (in
+            # the study's folder), in order; another MiniStudy's are in
+            # its own ministudy_<k>/.
+            same = [
+                a
+                for a in analyses
+                if getattr(a, "output_folder", None)
+                in (None, getattr(analysis, "output_folder", None))
+            ]
+            # Once each: a project may hand the earlier results on.
+            seen: set[int] = set()
+            iterations = SimpleNamespace(
+                optimization_results=[
+                    r
+                    for a in same
+                    for r in getattr(a, "optimization_results", None) or []
+                    if id(r) not in seen and not seen.add(id(r))
+                ]
+            )
+            kept += self._keep_convergence(folder, iterations, targets, params)
             kept += self._keep_layout(folder, getattr(analysis, "design", None))
-            # The S curves of every DesignAnalysis the study made, the one
-            # it returned last.
-            for each in [a for a in made if a is not analysis] + [analysis]:
-                kept += self._keep_scattering(folder, each)
+            for each in analyses:
+                kept += self._keep_scattering(
+                    Path(getattr(each, "output_folder", None) or folder), each
+                )
             # Everything in the simulations' folders (study_outputs).
             kept += [
                 str(p)
+                for root in [folder, *sorted(folder.glob("ministudy_*"))]
                 for sub in (
                     qdo_record.EIGENMODE,
                     qdo_record.CAPACITANCE,
                     qdo_record.SCATTERING,
                 )
-                for p in sorted((folder / sub).rglob("*"))
+                for p in sorted((root / sub).rglob("*"))
                 if p.is_file() and str(p) not in kept
             ]
-        results = getattr(analysis, "optimization_results", []) or []
+        results = iterations.optimization_results
         _write_iterations(folder, results, entries)
         measured = results[-1].get("system_optimized_params") or {} if results else {}
         outputs = {k: v for k, v in measured.items() if v is not None}

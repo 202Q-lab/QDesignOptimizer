@@ -11,8 +11,9 @@ numbered as the MiniStudy lists them (from 1); ``<n>`` is the iteration:
   properties ``surface_participation_<n>.csv``, the modes by name;
 * ``capacitance/<k>/`` -- ``model_<n>.png``, ``passes_<n>.svg``,
   ``matrix_fF_<n>.csv`` (the capacitance matrix) and ``result_<n>.json``
-  (what the study worked out from it: a kappa, a T1 limit; ``{}`` for a
-  study that works out nothing more);
+  (what the study worked out from it, its unit in its name: ``kappa_Hz``,
+  ``t1_limit_due_to_decay_into_charge_line_s``; ``{}`` for a study that
+  works out nothing more);
 * ``scattering/<k>/`` -- ``model_<n>.png``, ``passes_<n>.svg`` and
   ``result_<n>.json`` (the sweep, and QDO's fit: the kappa it used); the
   orchestrator adds the S curve with a fit drawn over it,
@@ -30,7 +31,9 @@ Each folder also has
   among them as its class and its own settings), and ``runs: false`` with
   ``why_not`` for one the MiniStudy lists but does not run;
 * ``notes.txt`` -- ``iteration <n>: started`` and ``... done`` for each
-  iteration (one started and not done was cut short), and a line for each
+  iteration, ``... abandoned, not in the results (<error>)`` where an
+  iteration failed after it started (one started with neither was cut
+  off), and a line for each
   file of an iteration that was not saved (Ansys's picture export fails
   now and then) or is not made, and why; ``study.log`` says more.
 
@@ -108,13 +111,20 @@ def _plain(value: Any, depth: int = 0) -> Any:
     return _text(value)
 
 
-def settings(obj: Any, depth: int = 0) -> dict:
+def settings(obj: Any, depth: int = 0, skip: Iterable[str] = ()) -> dict:
     """An object's settings: its public attributes (``_plain``), not the
     functions it was handed (a render function), not what a solve fills in
-    (``RESULTS``) and not those still unset (None)."""
+    (``RESULTS``), not those still unset (None) and not ``skip``."""
     out = {}
+    skip = set(skip)
     for name, value in sorted(vars(obj).items()):
-        if name.startswith("_") or name in RESULTS or value is None or callable(value):
+        if (
+            name.startswith("_")
+            or name in RESULTS
+            or name in skip
+            or value is None
+            or callable(value)
+        ):
             continue
         out[name] = _plain(value, depth)
     return out
@@ -147,12 +157,16 @@ def write_study(
     number: int | None = None,
     why_not: str = "",
     iteration: int | None = None,
+    skip: Iterable[str] = (),
+    chained: dict | None = None,
 ) -> None:
     """``study.yaml`` in ``folder``: which simulation it is (see the
     module's doc), as the study began: one already there is kept. When
     the simulation from ``iteration`` on is not the one it describes (a
     later DesignAnalysis in the same folder), ``notes.txt`` says what
-    differs."""
+    differs. ``skip``: settings kept elsewhere; ``chained``: the folders
+    of the studies chained to it (the eigenmode solve's capacitance and
+    scattering studies, each with a ``study.yaml`` of its own)."""
     import yaml
 
     try:
@@ -163,7 +177,9 @@ def write_study(
         data["runs"] = not why_not
         if why_not:
             data["why_not"] = why_not
-        data["settings"] = settings(obj)
+        data["settings"] = settings(obj, skip=skip)
+        if chained:
+            data["chained"] = chained
         path = os.path.join(folder, STUDY_FILE)
         if os.path.exists(path):
             with open(path, encoding="utf-8") as kept:
@@ -232,14 +248,20 @@ def write_json(path: str | None, data: dict) -> str | None:
     return path
 
 
+#: The unit of each of ``CAPACITANCE_RESULTS``, the end of its name in
+#: ``result_<n>.json``.
+CAPACITANCE_UNITS = {"kappa": "Hz", "t1_limit_due_to_decay_into_charge_line": "s"}
+
+
 def capacitance_result(study: Any) -> dict:
     """What a capacitance study worked out from its matrix
-    (``CAPACITANCE_RESULTS``), the ones it has."""
+    (``CAPACITANCE_RESULTS``), the ones it has, each named with its unit
+    (``kappa_Hz``, ``t1_limit_due_to_decay_into_charge_line_s``)."""
     out = {}
     for name in CAPACITANCE_RESULTS:
         value = getattr(study, name, None)
         if isinstance(value, (int, float)) and not isinstance(value, bool):
-            out[name] = float(value)
+            out[f"{name}_{CAPACITANCE_UNITS[name]}"] = float(value)
     return out
 
 

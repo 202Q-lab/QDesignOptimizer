@@ -24,7 +24,8 @@ All notable changes to this project will be documented in this file.
   Each folder also says which simulation it is (`study.yaml`, also for one not run, and why),
   shows it as about to be solved (`preview.png`), keeps its numbers beside its pictures
   (`results_<n>.csv`, `chi_MHz_<n>.csv`, `matrix_fF_<n>.csv`, `result_<n>.json`: QDO's
-  scattering fit and the kappa it used) and notes each iteration started and done and a file
+  scattering fit and the kappa it used; units in the names) and notes each iteration started,
+  done or abandoned and a file
   not saved (`notes.txt`); a retried iteration or a second `DesignAnalysis` of the same study
   numbers its files past those already there. QDO's scattering fit is one function,
   `fit_resonance`, which the orchestrator also calls to draw the fitted S curve.

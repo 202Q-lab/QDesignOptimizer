@@ -651,12 +651,16 @@ from 1), and `n` is the iteration:
   and what differs. A simulation the MiniStudy lists but does not run (a
   scattering study without the eigenmode solve, the eigenmode solve
   with `run_capacitance_studies_only`) still gets its folder, with
-  `runs: false` and `why_not`.
+  `runs: false` and `why_not`. The eigenmode solve's lists its chained
+  studies by their folders (`chained`), their settings only there.
 - `preview.png`: the simulation as the solve was about to draw it, its
   components and the bridges its solver puts in, once, with the design
   variables the study started with; the caption in `preview.txt`.
 - `notes.txt`: `iteration <n>: started` and `iteration <n>: done` for
-  each iteration (started and not done: it was cut short), and a line
+  each simulation of each iteration; `iteration <n>: abandoned, not in
+  the results (<error>)` in each simulation an iteration started before
+  it failed, even one it finished (its files are kept; a retry numbers
+  its own anew). Started with neither: the run was cut off. A line
   for each file of an iteration that was not saved or is not made (no
   EPR without junctions, a skipped scattering study), so a missing file
   is not taken for one never meant to be there; `study.log` says more.
@@ -676,11 +680,13 @@ from 1), and `n` is the iteration:
   A small SVG; the report shows the last iteration's after each model
   and S curve.
 - `results_<n>.csv`: each mode's frequency, quality factor and kappa
-  from the eigenmode solve, by name; `chi_MHz_<n>.csv` and
-  `participation_<n>.csv` from the EPR analysis, and with surface
-  properties `surface_participation_<n>.csv`, the modes by name.
+  from the eigenmode solve, by name (`mode`); `chi_MHz_<n>.csv` and
+  `participation_<n>.csv` (one column per junction) from the EPR
+  analysis, and with surface properties `surface_participation_<n>.csv`,
+  the modes by name.
 - `matrix_fF_<n>.csv`: the capacitance matrix, and `result_<n>.json`
-  what the study worked out from it (a kappa, a T1 limit; `{}` for a
+  what the study worked out from it, each with its unit in its name
+  (`kappa_Hz`, `t1_limit_due_to_decay_into_charge_line_s`; `{}` for a
   plain capacitance study).
 - Scattering `result_<n>.json`: the sweep (its centre, the eigenmode
   frequency of that iteration) and QDO's fit: the kappa the iteration
@@ -702,7 +708,10 @@ from 1), and `n` is the iteration:
 iteration again after it failed, its files are numbered past those
 already there, not over them. `iterations.json` gives each iteration's
 `n` as `output_iteration`, and `convergence.json` as
-`output_iterations`.
+`output_iterations`; both cover every `DesignAnalysis` of the study.
+A `solve` that runs another MiniStudy as well (a partitioned
+optimization) keeps that one's folders in `ministudy_<k>/`, so two
+MiniStudies never share `eigenmode/` or `capacitance/1/`.
 
 QDO's `DesignAnalysis` saves these folders when given one,
 `output_folder=...`. The orchestrator gives it the study's folder, so a

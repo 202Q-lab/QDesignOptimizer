@@ -254,6 +254,26 @@ class _ComGeometryModeler:
         return objects
 
 
+def _ministudy_kind(mini_study) -> tuple:
+    """What tells two MiniStudies apart in an output folder: their modes,
+    components, and chained studies (kind and components)."""
+
+    def chained(studies):
+        return tuple(
+            (type(s).__name__, tuple(getattr(s, "qiskit_component_names", None) or []))
+            for s in studies or []
+        )
+
+    if mini_study is None:
+        return ()
+    return (
+        tuple(str(m) for m in getattr(mini_study, "modes", None) or []),
+        tuple(getattr(mini_study, "qiskit_component_names", None) or []),
+        chained(getattr(mini_study, "capacitance_matrix_studies", None)),
+        chained(getattr(mini_study, "scattering_parameters_studies", None)),
+    )
+
+
 class DesignAnalysis:
     """Manager for quantum circuit design optimization and electromagnetic simulation.
 
@@ -306,14 +326,18 @@ class DesignAnalysis:
     #: ``output_folder``); the simulation orchestrator sets it while a study runs.
     output_folder_default: Optional[str] = None
     #: While a list (the orchestrator's, as a study runs), every
-    #: DesignAnalysis made with an output folder is added to it, so what is
-    #: kept of a study covers one a project built again after Ansys dropped.
+    #: DesignAnalysis that takes ``output_folder_default`` is added to it, so
+    #: what is kept of a study covers one a project built again after Ansys
+    #: dropped. One of another MiniStudy (a partitioned optimization) keeps
+    #: its files in ``<folder>/ministudy_<k>/`` instead (``_shared_folder``).
     made_with_output_folder: Optional[List["DesignAnalysis"]] = None
     #: This analysis's output folder (set in ``__init__``).
     output_folder: Optional[str] = None
 
     #: The number each iteration's output files carry (see ``_output_iteration``).
     _output_numbers: Optional[Dict[int, int]] = None
+    #: The simulations' folders the iteration being run has started in.
+    _started_folders: Optional[List[tuple]] = None
     #: Whether each simulation's ``study.yaml`` is written (``_describe_outputs``).
     _described: bool = False
 
@@ -334,8 +358,10 @@ class DesignAnalysis:
         output_folder: Optional[str] = None,
     ):
         self.output_folder = output_folder or DesignAnalysis.output_folder_default
-        if self.output_folder and DesignAnalysis.made_with_output_folder is not None:
-            DesignAnalysis.made_with_output_folder.append(self)
+        made = DesignAnalysis.made_with_output_folder
+        if not output_folder and self.output_folder and made is not None:
+            self.output_folder = self._shared_folder(made, mini_study)
+            made.append(self)
         self.design_analysis_version = qdesignoptimizer.__version__
         self.state = (
             state  # the system_optimized_params will be synced with the injected state
@@ -1067,6 +1093,35 @@ class DesignAnalysis:
             of ``junction_setup(mode)``. Modes which have neither of them are named in the order of
             their target frequencies.
         """
+        done = len(self.optimization_results)
+        self._started_folders = []
+        try:
+            self._optimize_target(
+                updated_design_vars_input, system_optimized_params, save_figures
+            )
+        except BaseException as error:
+            if len(self.optimization_results) == done:
+                self._note_abandoned(error)
+            raise
+
+    def _note_abandoned(self, error: BaseException):
+        """In ``notes.txt`` of each simulation the failed iteration started:
+        that it is abandoned, in no results (a retry numbers its files anew),
+        even a simulation that it finished."""
+        line = (
+            f"iteration {self._output_iteration()}: abandoned, not in the results "
+            f"({type(error).__name__}: {error})"
+        )
+        for folder in self._started_folders or []:
+            self._note(folder, line)
+
+    def _optimize_target(
+        self,
+        updated_design_vars_input: dict,
+        system_optimized_params: dict,
+        save_figures: bool = False,
+    ):
+        """One iteration (``optimize_target``)."""
         if not system_optimized_params == {}:
             self.is_system_optimized_params_initialized = True
         self.update_var(updated_design_vars_input, system_optimized_params)
@@ -1336,11 +1391,30 @@ class DesignAnalysis:
             )
         return self._output_numbers[done]
 
+    def _shared_folder(self, made: list, mini_study) -> str:
+        """The output folder in ``output_folder_default`` of an analysis of
+        ``mini_study``, after the DesignAnalyses ``made`` there before: the
+        folder itself for the first MiniStudy and one rebuilt alike (the
+        same modes, components and chained studies), ``ministudy_<k>/``
+        for the k-th other one, so two MiniStudies never mix."""
+        mine = _ministudy_kind(mini_study)
+        folders: list = []
+        for other in made:
+            if other.output_folder not in folders:
+                folders.append(other.output_folder)
+            if _ministudy_kind(other.mini_study) == mine:
+                return other.output_folder
+        if not folders:
+            return self.output_folder
+        return os.path.join(self.output_folder, f"ministudy_{len(folders) + 1}")
+
     def _note(self, folder: tuple, line: str):
         """With an output folder: ``line`` in the ``notes.txt`` of the
         simulation's ``folder`` (``("capacitance", "2")``)."""
         if self.output_folder:
             study_outputs.note(os.path.join(self.output_folder, *folder), line)
+            if line.endswith(": started") and self._started_folders is not None:
+                self._started_folders.append(folder)
 
     def _describe_outputs(self, simulate_eigenmodes: bool):
         """``study.yaml`` in the folder of each simulation the MiniStudy
@@ -1361,6 +1435,16 @@ class DesignAnalysis:
                     "" if simulate_eigenmodes else "run_capacitance_studies_only is set"
                 ),
                 iteration=iteration,
+                # The chained studies have folders of their own.
+                skip=("capacitance_matrix_studies", "scattering_parameters_studies"),
+                chained={
+                    kind: [f"{kind}/{k}" for k in range(1, len(studies or []) + 1)]
+                    for kind, studies in (
+                        (CAPACITANCE_FOLDER, study.capacitance_matrix_studies),
+                        (SCATTERING_FOLDER, study.scattering_parameters_studies),
+                    )
+                    if studies
+                },
             )
         for number, chained in enumerate(study.capacitance_matrix_studies or [], 1):
             study_outputs.write_study(
@@ -1405,14 +1489,26 @@ class DesignAnalysis:
         except Exception:  # noqa: BLE001 -- the tables by eigenmode number
             names = {}
 
-        def named(table, index=True, columns=True):
-            """``table`` with its eigenmode numbers as the modes' names."""
+        def named(table, index=True, columns=True, by_place=True, column_names=None):
+            """``table`` with the modes' names for its eigenmodes: by their
+            place (pyEPR labels them ``(variation, mode)``) or, not
+            ``by_place``, by their label; ``column_names`` for columns
+            that are not modes (the junctions)."""
+
+            def label(i, key):
+                return names.get(i if by_place else key, key)
+
             try:
                 table = table.copy()
                 if index:
-                    table.index = [names.get(i, i) for i in table.index]
-                if columns:
-                    table.columns = [names.get(c, c) for c in table.columns]
+                    table.index = [label(i, k) for i, k in enumerate(table.index)]
+                if column_names is not None:
+                    table.columns = [
+                        column_names[i] if i < len(column_names) else c
+                        for i, c in enumerate(table.columns)
+                    ]
+                elif columns:
+                    table.columns = [label(i, c) for i, c in enumerate(table.columns)]
             except Exception:  # noqa: BLE001 -- as it is
                 pass
             return table
@@ -1425,7 +1521,9 @@ class DesignAnalysis:
             *self._field_paths(iteration).values(),
         ]
         try:
-            results = self.eig_result.copy()
+            # One column of mode names, first (mode identification adds a
+            # "Mode" column of its own).
+            results = self.eig_result.drop(columns="Mode", errors="ignore")
             results.insert(0, "mode", [names.get(i, "") for i in range(len(results))])
         except Exception:  # noqa: BLE001 -- the table without the names
             results = self.eig_result
@@ -1433,7 +1531,15 @@ class DesignAnalysis:
         if isinstance(self.cross_kerrs, tuple) and len(self.cross_kerrs) == 2:
             study_outputs.write_table(path("chi_MHz"), named(self.cross_kerrs[0]))
             study_outputs.write_table(
-                path("participation"), named(self.cross_kerrs[1], columns=False)
+                path("participation"),
+                named(
+                    self.cross_kerrs[1],
+                    column_names=[
+                        str(j)
+                        for j in getattr(self, "jj_setups_to_include_in_epr", None)
+                        or {}
+                    ],
+                ),
             )
             expected += [path("chi_MHz"), path("participation")]
         else:
@@ -1447,7 +1553,11 @@ class DesignAnalysis:
             try:
                 study_outputs.write_table(
                     path("surface_participation"),
-                    named(pd.DataFrame(self.surface_p_ratio).T, index=False),
+                    named(
+                        pd.DataFrame(self.surface_p_ratio).T,
+                        index=False,
+                        by_place=False,
+                    ),
                 )
             except Exception as error:  # noqa: BLE001 -- not the simulation
                 log.warning("No surface participation table saved: %s", error)

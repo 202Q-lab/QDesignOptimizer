@@ -92,7 +92,7 @@ def test_a_file_not_saved_is_noted(tmp_path):
 
 def test_the_numbers_of_a_capacitance_study(tmp_path):
     study = SimpleNamespace(kappa=1.2e6, t1_limit_due_to_decay_into_charge_line=None)
-    assert study_outputs.capacitance_result(study) == {"kappa": 1.2e6}
+    assert study_outputs.capacitance_result(study) == {"kappa_Hz": 1.2e6}
     path = str(tmp_path / "result_1.json")
     assert study_outputs.write_json(path, {"kappa": 1.2e6}) == path
     assert json.loads(Path(path).read_text()) == {"kappa": 1.2e6}
@@ -148,26 +148,42 @@ def test_every_simulation_of_the_ministudy_gets_its_study_file(tmp_path):
     assert skipped["runs"] is False and "eigenmode" in skipped["why_not"]
     eigenmode = yaml.safe_load((tmp_path / "eigenmode" / "study.yaml").read_text())
     assert eigenmode["why_not"] == "run_capacitance_studies_only is set"
+    # The chained studies by their folders, their settings only there.
+    assert eigenmode["chained"] == {
+        "capacitance": ["capacitance/1", "capacitance/2"],
+        "scattering": ["scattering/1"],
+    }
+    assert "capacitance_matrix_studies" not in eigenmode["settings"]
 
 
 def test_the_eigenmode_numbers_go_beside_its_pictures(tmp_path):
     analysis = _analysis(tmp_path)
-    analysis.eig_result = pd.DataFrame({"Freq. (GHz)": [4.1, 6.0]})
+    # Mode identification adds a "Mode" column of its own.
+    analysis.eig_result = pd.DataFrame(
+        {"Freq. (GHz)": [4.1, 6.0], "Mode": ["qubit_1", "resonator_1"]}
+    )
     analysis._identified_modes = None
     analysis._get_mode_idx_map = lambda: {"qubit_1": 0, "resonator_1": 1}
-    chis = pd.DataFrame([[1.0, 2.0], [2.0, 3.0]])
-    analysis.cross_kerrs = (chis, pd.DataFrame([[0.9]]))
+    analysis.jj_setups_to_include_in_epr = {"jj_Q1": {}}
+    # As pyEPR gives them: rows by (variation, mode), junctions by number.
+    rows = pd.MultiIndex.from_tuples([("0", 0), ("0", 1)])
+    chis = pd.DataFrame([[1.0, 2.0], [2.0, 3.0]], index=rows)
+    analysis.cross_kerrs = (chis, pd.DataFrame([[0.9], [0.1]], index=rows))
     analysis.surface_p_ratio = {"dielectric": {0: 0.9, 1: 0.8}}
     analysis._save_eigenmode_tables()
     folder = tmp_path / "eigenmode"
     results = pd.read_csv(folder / "results_1.csv", index_col=0)
     assert list(results["mode"]) == ["qubit_1", "resonator_1"]
+    assert "Mode" not in results.columns
     for name in ("chi_MHz_1.csv", "participation_1.csv", "surface_participation_1.csv"):
         assert (folder / name).is_file()
     # The modes by name, not by eigenmode number.
     chi = pd.read_csv(folder / "chi_MHz_1.csv", index_col=0)
     assert list(chi.index) == ["qubit_1", "resonator_1"]
     assert list(chi.columns) == ["qubit_1", "resonator_1"]
+    participation = pd.read_csv(folder / "participation_1.csv", index_col=0)
+    assert list(participation.index) == ["qubit_1", "resonator_1"]
+    assert list(participation.columns) == ["jj_Q1"]
     surface = pd.read_csv(folder / "surface_participation_1.csv", index_col=0)
     assert list(surface.columns) == ["qubit_1", "resonator_1"]
     notes = (folder / "notes.txt").read_text().splitlines()
@@ -264,6 +280,25 @@ def test_a_folder_that_cannot_be_made_gives_no_path(tmp_path):
     assert analysis.output_path("eigenmode", "model_1.png") is None
 
 
+def test_another_ministudy_in_the_same_folder_gets_one_of_its_own(tmp_path):
+    def made(mini_study, folder=tmp_path):
+        analysis = _analysis(folder)
+        analysis.mini_study = mini_study
+        return analysis
+
+    first = SimpleNamespace(modes=["qubit_1"], qiskit_component_names=["Q1"])
+    rebuilt = SimpleNamespace(modes=["qubit_1"], qiskit_component_names=["Q1"])
+    other = SimpleNamespace(modes=["qubit_2"], qiskit_component_names=["Q2"])
+    analyses = [made(first)]
+    probe = made(rebuilt)
+    assert probe._shared_folder(analyses, rebuilt) == str(tmp_path)
+    assert probe._shared_folder(analyses, other) == str(tmp_path / "ministudy_2")
+    analyses.append(made(other, tmp_path / "ministudy_2"))
+    assert probe._shared_folder(analyses, other) == str(tmp_path / "ministudy_2")
+    third = SimpleNamespace(modes=["resonator_1"], qiskit_component_names=["R1"])
+    assert probe._shared_folder(analyses, third) == str(tmp_path / "ministudy_3")
+
+
 def test_the_orchestrator_keeps_every_analysis_a_study_makes(tmp_path):
     with qdo_record.output_folder(tmp_path) as made:
         assert DesignAnalysis.made_with_output_folder is made
@@ -344,8 +379,12 @@ def test_a_scattering_study_is_drawn_with_its_own_wire_bonds():
         "0um",
     )
     assert [r["folder"] for r in qdo_preview.runs(ministudy)] == ["eigenmode"]
-    # A project's own bridges are the eigenmode's; the scattering study
-    # keeps its own, as QDO hands them to its renderer.
+    # A project's own bridges are the eigenmode's and each capacitance
+    # study's; the scattering study keeps its own, as QDO hands them to
+    # its renderer.
+    ministudy.capacitance_matrix_studies = [
+        SimpleNamespace(qiskit_component_names=["resonator_1"], hfss_wire_bond_size=5)
+    ]
     drawn = []
     original = qdo_preview.render
     qdo_preview.render = lambda *a, **k: drawn.append(k["bonds"]) or {}
@@ -358,6 +397,7 @@ def test_a_scattering_study_is_drawn_with_its_own_wire_bonds():
         )
     finally:
         qdo_preview.render = original
-    assert drawn == [(9, "1um", "0um", "own"), None]
+    own = (9, "1um", "0um", "own")
+    assert drawn == [own, own, None]
     ministudy.run_capacitance_studies_only = True
     assert qdo_preview.scattering_runs(ministudy) == []

@@ -246,8 +246,8 @@ def pictures(
         bonds: ``bonds(solver)`` -> ``(size, threshold, offset, label)``
             or None, for a project whose solve sets the bridges itself
             rather than taking them from the study (``render``). Not for a
-            chained study with wire bonds of its own (``hfss_wire_bond_*``):
-            QDO hands those to its renderer whatever the project sets.
+            scattering study: QDO hands its own ``hfss_wire_bond_*`` to its
+            driven-modal renderer whatever the project sets.
         scattering: Also one of each scattering study (``scattering_runs``).
     """
     out = []
@@ -260,7 +260,7 @@ def pictures(
             solver=run["solver"],
             bonds=(
                 bonds(run["solver"])
-                if bonds and not hasattr(run.get("study"), "hfss_wire_bond_size")
+                if bonds and not str(run["folder"]).startswith("scattering/")
                 else None
             ),
             chained=run.get("study"),
