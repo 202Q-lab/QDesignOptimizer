@@ -40,10 +40,11 @@ GROUND_PICTURE_COLOUR = (150, 150, 150)
 #: y up.
 PICTURE_CS = "qdo_picture_view"
 
-#: The corner of a picture where Ansys draws its axis marker (left, bottom;
-#: fractions of the width and height). It labels the turned coordinate
-#: system, so it is blanked: the caption says how the chip is turned.
-AXIS_MARKER_CORNER = (0.12, 0.84)
+#: The corner of a picture where Ansys draws its axis marker: the parts of
+#: the width (from the left) and of the height (from the top) where it
+#: ends. It labels the turned coordinate system, so it is blanked -- only
+#: when nothing else reaches into that corner.
+AXIS_MARKER_CORNER = (0.12, 0.86)
 
 
 def _turn_view(modeler) -> Optional[str]:
@@ -52,6 +53,12 @@ def _turn_view(modeler) -> Optional[str]:
     picture is taken as Ansys shows it, x pointing down)."""
     try:
         before = str(modeler.GetActiveCoordinateSystem())
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        log.warning("Ansys picture not turned as in the GDS: %s", error)
+        return None
+    try:
+        # Turned from the global one, not from one left working.
+        _set_working_cs(modeler, "Global")
         if PICTURE_CS in [str(c) for c in modeler.GetCoordinateSystems()]:
             modeler.Delete(["NAME:Selections", "Selections:=", PICTURE_CS])
         modeler.CreateRelativeCS(
@@ -70,6 +77,7 @@ def _turn_view(modeler) -> Optional[str]:
         return before
     except Exception as error:  # pylint: disable=broad-exception-caught
         log.warning("Ansys picture not turned as in the GDS: %s", error)
+        _turn_back(modeler, before)
         return None
 
 
@@ -78,7 +86,11 @@ def _turn_back(modeler, before: str):
     deleted."""
     try:
         _set_working_cs(modeler, before)
-        modeler.Delete(["NAME:Selections", "Selections:=", PICTURE_CS])
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        log.warning("Working coordinate system %s not put back: %s", before, error)
+    try:
+        if PICTURE_CS in [str(c) for c in modeler.GetCoordinateSystems()]:
+            modeler.Delete(["NAME:Selections", "Selections:=", PICTURE_CS])
     except Exception as error:  # pylint: disable=broad-exception-caught
         log.warning("The picture's coordinate system was not removed: %s", error)
 
@@ -96,15 +108,27 @@ def _set_working_cs(modeler, name: str):
 
 
 def _blank_axis_marker(path: str):
-    """White over Ansys's axis marker in the picture's lower left corner."""
+    """White over Ansys's axis marker in the picture's lower left corner,
+    when the rest of the picture keeps out of that corner: its edges, but
+    for the marker, the white of the margin."""
     try:
-        import matplotlib.image as mpimg
+        from PIL import Image
 
-        image = mpimg.imread(path)
-        height, width = image.shape[:2]
+        with Image.open(path) as opened:
+            image = opened.convert("RGB")
+        width, height = image.size
         right, top = AXIS_MARKER_CORNER
-        image[int(top * height) :, : int(right * width)] = 1.0
-        mpimg.imsave(path, image)
+        box = (0, int(top * height), int(right * width), height)
+        corner = image.crop(box)
+        w, h = corner.size
+        edges = [corner.getpixel((x, 0)) for x in range(w)] + [
+            corner.getpixel((w - 1, y)) for y in range(h)
+        ]
+        if any(min(pixel) < 250 for pixel in edges):
+            log.warning("Ansys's axis marker left in %s: the model reaches it", path)
+            return
+        image.paste((255, 255, 255), box)
+        image.save(path)
     except Exception as error:  # pylint: disable=broad-exception-caught
         log.warning("Ansys's axis marker left in %s: %s", path, error)
 

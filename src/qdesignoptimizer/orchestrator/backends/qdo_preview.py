@@ -250,9 +250,8 @@ def pictures(
             driven-modal renderer whatever the project sets.
         scattering: Also one of each scattering study (``scattering_runs``).
         design_of: ``design_of(run)`` -> the design a run is drawn from, in
-            place of ``design``: a capacitance study's
-            ``render_qiskit_metal_kwargs`` change what the project's render
-            function builds (as it does before that study's solve).
+            place of ``design``: the render arguments QDO renders each run
+            with change what the project's render function builds.
     """
     out = []
     for run in runs(ministudy) + (scattering_runs(ministudy) if scattering else []):

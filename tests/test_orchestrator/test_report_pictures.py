@@ -143,17 +143,63 @@ def test_an_ansys_picture_is_turned_as_the_gds_and_ansys_put_back(tmp_path):
 
 
 def test_the_axis_marker_of_the_turned_coordinate_system_is_blanked(tmp_path):
-    import matplotlib.image as mpimg
-    import numpy as np
+    """White over the marker in the lower left corner, the rest of the
+    picture as it was -- and nothing blanked when the model reaches into
+    that corner. A greyscale picture keeps its greys."""
+    from PIL import Image
 
     from qdesignoptimizer.sim_capacitance_matrix import _blank_axis_marker
 
-    path = tmp_path / "x.png"
-    mpimg.imsave(path, np.zeros((100, 200, 3)))
+    def picture(mode, chip_box, white=255, marker=(255, 0, 0)):
+        image = Image.new(mode, (200, 100), (white,) * 3 if mode == "RGB" else white)
+        image.paste((0, 0, 0) if mode == "RGB" else 0, chip_box)
+        image.putpixel((5, 95), marker)
+        path = tmp_path / f"{mode}_{chip_box[0]}.png"
+        image.save(path)
+        return path
+
+    path = picture("RGB", (60, 10, 140, 80))
     _blank_axis_marker(str(path))
-    image = mpimg.imread(path)
-    assert image[95, 5, :3].tolist() == [1.0, 1.0, 1.0]  # the marker's corner
-    assert image[50, 100, :3].tolist() == [0.0, 0.0, 0.0]  # the chip
+    image = Image.open(path).convert("RGB")
+    assert image.getpixel((5, 95)) == (255, 255, 255)  # the marker
+    assert image.getpixel((100, 50)) == (0, 0, 0)  # the chip
+
+    path = picture("RGB", (10, 10, 140, 99))  # the chip reaches the corner
+    _blank_axis_marker(str(path))
+    assert Image.open(path).convert("RGB").getpixel((5, 95)) == (255, 0, 0)
+
+    path = picture("L", (60, 10, 140, 80), marker=90)
+    _blank_axis_marker(str(path))
+    image = Image.open(path).convert("RGB")
+    assert image.getpixel((5, 95)) == (255, 255, 255)
+    assert image.getpixel((100, 50)) == (0, 0, 0)
+    assert image.getpixel((150, 20)) == (255, 255, 255)
+
+
+def test_a_failed_turn_leaves_ansys_as_it_was(tmp_path):
+    """Ansys makes a new coordinate system the working one; if it then
+    cannot be made working (or anything after), the one before is put
+    back and the new one deleted."""
+    from qdesignoptimizer.sim_capacitance_matrix import _turn_view
+
+    modeler = _Modeler()
+    modeler.working = "Mine"
+    modeler.GetCoordinateSystems()
+    modeler.systems.append("Mine")
+    real_set = modeler.SetWCS
+    calls = []
+
+    def set_wcs(params):
+        calls.append(params[params.index("Working Coordinate System:=") + 1])
+        if calls[-1] == "qdo_picture_view":
+            modeler.working = "qdo_picture_view"
+            raise RuntimeError("COM error")
+        real_set(params)
+
+    modeler.SetWCS = set_wcs
+    assert _turn_view(modeler) is None
+    assert calls[0] == "Global"  # turned from the global one
+    assert modeler.working == "Mine" and modeler.systems == ["Global", "Mine"]
 
 
 def test_the_ground_plane_is_darker_in_the_picture_and_put_back(tmp_path):

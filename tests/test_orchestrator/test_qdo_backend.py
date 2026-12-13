@@ -884,15 +884,41 @@ def test_a_capacitance_picture_is_built_with_its_render_kwargs(tiny, monkeypatch
     # Built once with them, for both studies that have them.
     assert built == [{}, {"no_bridges": True}]
     assert cap1["design"] is cap2["design"] is not eigen["design"]
-    assert "render_qiskit_metal_kwargs {'no_bridges': True}" in cap1["caption"]
-    assert "render_qiskit_metal_kwargs" not in eigen["caption"]
+    assert "rendered with {'no_bridges': True}" in cap1["caption"]
+    assert "rendered with" not in eigen["caption"]
 
     def design(variables=None):
         return original()
 
     qdo_project.design = design
     _, cap1, _ = project.backend.preview(folder)
-    assert "drawn without its render_qiskit_metal_kwargs" in cap1["caption"]
+    assert "drawn without its render arguments" in cap1["caption"]
+
+
+def test_each_run_is_drawn_with_the_render_arguments_qdo_renders_it_with():
+    """As QDO: the eigenmode model with the MiniStudy's eigenmode
+    arguments, a scattering study with its own over those, a capacitance
+    study with its own alone."""
+    from types import SimpleNamespace
+
+    from qdesignoptimizer.orchestrator.backends.qdo import _render_kwargs
+
+    ministudy = SimpleNamespace(
+        render_qiskit_metal_eigenmode_kw_args={"bridges": False, "a": 1}
+    )
+    own = SimpleNamespace(render_qiskit_metal_kwargs={"a": 2})
+    assert _render_kwargs(ministudy, {"folder": "eigenmode"}) == {
+        "bridges": False,
+        "a": 1,
+    }
+    assert _render_kwargs(ministudy, {"folder": "scattering/1", "study": own}) == {
+        "bridges": False,
+        "a": 2,
+    }
+    assert _render_kwargs(ministudy, {"folder": "capacitance/1", "study": own}) == {
+        "a": 2
+    }
+    assert _render_kwargs(SimpleNamespace(), {"folder": "eigenmode"}) == {}
 
 
 def test_a_campaign_study_is_filled_in_from_its_campaign_s_store(tiny, monkeypatch):

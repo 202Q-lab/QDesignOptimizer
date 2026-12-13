@@ -253,9 +253,9 @@ class QDOProject(Protocol):
     #   name it here. A copy is kept for every version studies ran with;
     # ``design(variables)``: the qiskit-metal design built with them (the
     #   store's when None), to check names and draw studies. Taking
-    #   ``**render_kwargs`` too, it is built with a capacitance study's
-    #   ``render_qiskit_metal_kwargs`` for that study's picture, as the
-    #   solve renders it (they may turn the airbridges off, say);
+    #   ``**render_kwargs`` too, it is built for a run's picture with the
+    #   render arguments the solve renders that run with (``_render_kwargs``;
+    #   they may turn the airbridges off, say);
     # ``design_files() -> [path]``: what ``design`` is built from: a change
     #   builds it again;
     # ``template_values() -> {name: value}``: values every template can be
@@ -1178,7 +1178,7 @@ class QDOBackend(SwitchableStore):
         drawn: dict[str, tuple] = {}
 
         def design_of(run):
-            kwargs = getattr(run.get("study"), "render_qiskit_metal_kwargs", None)
+            kwargs = _render_kwargs(study, run)
             if not kwargs:
                 drawn[run["folder"]] = (design, where)
             else:
@@ -1332,8 +1332,9 @@ class QDOBackend(SwitchableStore):
     ):
         """The chip a study would build now, and a line saying so.
 
-        ``render_kwargs``: a capacitance study's ``render_qiskit_metal_kwargs``,
-        to build it with when the project's ``design()`` takes them.
+        ``render_kwargs``: the render arguments of one of its runs
+        (``_render_kwargs``), to build it with when the project's
+        ``design()`` takes them.
 
         Raises:
             ValueError: If the project cannot build its design, or the
@@ -1351,7 +1352,7 @@ class QDOBackend(SwitchableStore):
         if render_kwargs and not takes_kwargs:
             design, where = self._design_for(folder, campaign)
             return design, (
-                f"{where}; drawn without its render_qiskit_metal_kwargs "
+                f"{where}; drawn without its render arguments "
                 f"{render_kwargs}: the project's design() does not take them"
             )
         if parameters:
@@ -1366,11 +1367,7 @@ class QDOBackend(SwitchableStore):
                 + (f"campaign {campaign}'s" if campaign else "the project's")
                 + (f", and its own {sorted(own)}" if own else "")
                 + ")"
-                + (
-                    f", rendered with its render_qiskit_metal_kwargs {render_kwargs}"
-                    if render_kwargs
-                    else ""
-                )
+                + (f", rendered with {render_kwargs}" if render_kwargs else "")
             )
         else:
             design = self.built_design()
@@ -3844,3 +3841,21 @@ _Q3D_KINDS = {
     "ModeDecayIntoChargeLineStudy": "charge line T1",
     "ModeDecayStudy": "decay (kappa)",
 }
+
+
+def _render_kwargs(ministudy, run: dict) -> dict:
+    """The arguments QDO renders one run of a MiniStudy with
+    (``qdo_preview.runs``): the eigenmode model with the MiniStudy's
+    ``render_qiskit_metal_eigenmode_kw_args``, a scattering study with
+    those and its own ``render_qiskit_metal_kwargs`` over them, a
+    capacitance study with its own alone."""
+    eigenmode = dict(
+        getattr(ministudy, "render_qiskit_metal_eigenmode_kw_args", None) or {}
+    )
+    own = dict(getattr(run.get("study"), "render_qiskit_metal_kwargs", None) or {})
+    folder = str(run.get("folder", ""))
+    if folder == "eigenmode":
+        return eigenmode
+    if folder.startswith("scattering/"):
+        return {**eigenmode, **own}
+    return own
