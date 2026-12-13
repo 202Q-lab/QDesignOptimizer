@@ -91,27 +91,61 @@ def test_a_capacitance_kappa_is_kept_by_its_mode(tmp_path):
 
 
 def test_each_frequency_and_kappa_name_is_explained():
-    about = qdo._output_names_about(
-        {
-            "resonator_1_freq": 5.44e9,
-            "resonator_1_eigenmode_freq": 5.45e9,
-            "resonator_1_kappa": 88e3,
-            "resonator_1_eigenmode_kappa": 107e3,
-            "resonator_1_capacitance_kappa": 122e3,
-            "qubit_1_charge_line_limited_t1": 1e-3,
-        }
-    )
-    assert set(about) == {
-        "resonator_1_freq",
-        "resonator_1_eigenmode_freq",
-        "resonator_1_kappa",
-        "resonator_1_eigenmode_kappa",
-        "resonator_1_capacitance_kappa",
+    outputs = {
+        "resonator_1_freq": 5.44e9,
+        "resonator_1_eigenmode_freq": 5.45e9,
+        "resonator_1_kappa": 88e3,
+        "resonator_1_eigenmode_kappa": 107e3,
+        "resonator_1_capacitance_kappa": 122e3,
+        "qubit_1_charge_line_limited_t1": 1e-3,
     }
+    fitted = {
+        "cross_kerrs": [[1.0]],
+        "scattering_parameters_kappa": [("resonator_1_kappa", 88e3)],
+    }
+    about = qdo._output_names_about(outputs, fitted)
+    assert set(about) == set(outputs) - {"qubit_1_charge_line_limited_t1"}
     assert "pyEPR" in about["resonator_1_freq"]
     assert "linear" in about["resonator_1_eigenmode_freq"]
-    assert "scattering" in about["resonator_1_kappa"]
+    assert "scattering study's fit" in about["resonator_1_kappa"]
+    assert "beside the scattering fit" in about["resonator_1_eigenmode_kappa"]
     assert "capacitance study" in about["resonator_1_capacitance_kappa"]
+    # No junction analysis, and a fit that gave nothing: said so.
+    unfitted = {
+        "cross_kerrs": None,
+        "scattering_parameters_kappa": [("resonator_1_kappa", None)],
+    }
+    about = qdo._output_names_about(outputs, unfitted)
+    assert "pyEPR" not in about["resonator_1_freq"]
+    assert "no junction analysis" in about["resonator_1_freq"]
+    assert "gave none" in about["resonator_1_kappa"]
+    assert "fit gave none" in about["resonator_1_eigenmode_kappa"]
+    assert "pyEPR" not in str(qdo._output_names_about(outputs, {}))
+
+
+def test_a_solve_converges_only_with_min_converged_passes_in_a_row():
+    data = {
+        "passes": [1, 2, 3, 4],
+        "delta": [None, 0.01, 0.002, 0.0005],
+        "limit": 0.001,
+        "min_converged": 2,
+    }
+    assert verdict(data)["converged"] is False  # one pass within, two asked
+    data["delta"][2] = 0.0008
+    assert verdict(data)["converged"] is True
+    data["min_converged"] = 5
+    assert verdict(data)["converged"] is False  # fewer passes than asked
+
+
+def test_the_eigenmode_setup_as_numbers():
+    from qdesignoptimizer.design_analysis import _setup_number
+
+    assert _setup_number("2", "n_modes") == 2
+    assert _setup_number("0.001", "delta_f") == 0.001
+    assert _setup_number("1GHz", "min_freq") == 1.0
+    assert _setup_number("500MHz", "min_freq") == 0.5
+    assert _setup_number("-1", "basis_order") == -1
+    assert _setup_number("Mixed Order", "basis_order") == "Mixed Order"
 
 
 def _png() -> str:

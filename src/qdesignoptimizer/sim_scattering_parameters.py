@@ -322,7 +322,9 @@ class ScatteringParametersStudy:
         scattering_analysis_renderer.analyze_sweep("Sweep", setup.name)
         save_passes(
             lambda: scattering_passes(
-                scattering_analysis_renderer.pinfo.get_setup(name=setup.name), 0.001
+                scattering_analysis_renderer.pinfo.get_setup(name=setup.name),
+                self._solver_setup["max_delta_s"],
+                self._solver_setup["min_converged"],
             ),
             passes_plot,
             passes_title or f"HFSS driven-modal solve ({hfss_design_name})",

@@ -1363,3 +1363,35 @@ def test_the_report_lists_the_scattering_run_and_its_passes(
         "HFSS driven-modal: resonator_x · 6 passes",
     ]
     assert ran["passes"] == 9
+
+
+def test_solves_are_read_from_the_returned_ministudys_own_folder(tiny, monkeypatch):
+    """A study whose returned analysis is of another MiniStudy than its
+    first (its files in ``ministudy_<k>/``): how that one's solves
+    converged and its capacitance kappa are reported, not the first's."""
+    made, project = tiny
+    solve = made.solve
+
+    def elsewhere(study, targets, folder, *rest):
+        analysis = solve(study, targets, folder, *rest)
+        for where, delta in (("", 5.0), ("ministudy_1/", 0.1)):
+            root = Path(folder) / f"{where}capacitance" / "1"
+            root.mkdir(parents=True)
+            (root / "passes_1.json").write_text(
+                json.dumps({"passes": [1, 2], "delta": [None, delta], "limit": 0.5})
+            )
+            (root / "result_1.json").write_text(
+                json.dumps({"mode": "resonator_x", "kappa_Hz": 1e5 + delta})
+            )
+        analysis.output_folder = str(Path(folder) / "ministudy_1")
+        return analysis
+
+    monkeypatch.setattr(made, "solve", elsewhere)
+    project.add("X.freq", save=True)
+    Runner(project).run()
+    (done,) = project.queue.completed()
+    outputs = json.loads((done / "result.json").read_text("utf-8"))["outputs"]
+    assert list(outputs["solves"]) == ["ministudy_1/capacitance/1"]
+    assert outputs["solves"]["ministudy_1/capacitance/1"]["converged"] is True
+    assert outputs["unconverged"] == []
+    assert outputs["resonator_x_capacitance_kappa"] == 1e5 + 0.1

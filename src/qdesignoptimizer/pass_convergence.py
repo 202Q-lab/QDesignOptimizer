@@ -135,22 +135,25 @@ def capacitance_passes(setup, limit=None) -> dict:
     return data
 
 
-def scattering_passes(setup, limit=None) -> dict:
+def scattering_passes(setup, limit=None, min_converged: int = 1) -> dict:
     """A driven-modal solve's convergence table: the change of the S
-    parameters between passes (``max_delta_s``, a magnitude, not %)."""
+    parameters between passes (``max_delta_s``, a magnitude, not %), and
+    how many passes in a row must be within it (``min_converged``)."""
     data = {
         "solver": "HFSS driven modal",
         "limit": _number(limit),
         "unit": "",
+        "min_converged": int(min_converged),
     }
     data.update(_table(setup))
     return data
 
 
 def verdict(data: dict) -> dict:
-    """Whether a solve converged: ``converged`` (True when the last change
-    between passes is within ``limit``; None when either is not known),
-    ``final_delta`` (that change, in ``unit``) and ``after_pass``."""
+    """Whether a solve converged: ``converged`` (True when the last
+    ``min_converged`` changes between passes, 1 by default, are all within
+    ``limit``, as Ansys asks; None when that is not known), ``final_delta``
+    (the last change, in ``unit``) and ``after_pass``."""
     shown = [
         (p, d)
         for p, d in zip(data.get("passes") or [], data.get("delta") or [])
@@ -158,8 +161,12 @@ def verdict(data: dict) -> dict:
     ]
     last = shown[-1] if shown else (None, None)
     limit = data.get("limit")
+    needed = max(1, int(data.get("min_converged") or 1))
+    converged = None
+    if last[1] is not None and limit:
+        converged = len(shown) >= needed and all(d <= limit for _, d in shown[-needed:])
     return {
-        "converged": (last[1] <= limit) if last[1] is not None and limit else None,
+        "converged": converged,
         "final_delta": last[1],
         "after_pass": last[0],
     }

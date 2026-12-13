@@ -1513,7 +1513,7 @@ class DesignAnalysis:
             "basis_order",
         ):
             try:
-                setup[name] = getattr(self.setup, name)
+                setup[name] = _setup_number(getattr(self.setup, name), name)
             except Exception:  # noqa: BLE001 -- not the simulation
                 continue
         log.info("Eigenmode setup solved with (read back from Ansys): %s", setup)
@@ -1525,7 +1525,7 @@ class DesignAnalysis:
                 {
                     "about": "the HFSS eigenmode setup read back from Ansys just "
                     "before the solve; delta_f and pct_refinement in %, min_freq "
-                    "in GHz",
+                    "in GHz (as Ansys wrote it when it is not a number)",
                     **{
                         k: v
                         for k, v in setup.items()
@@ -1716,11 +1716,21 @@ class DesignAnalysis:
                     f"{off:+.0%} from the {out['simulated_mode_freq_GHz']:.4g} "
                     "GHz this iteration's eigenmode solve found"
                 )
+        # The scattering studies run only after an eigenmode solve
+        # (``optimize_target``'s ``simulate_eigenmodes``).
+        scattering_runs = len(self.mini_study.modes) > 0 and not getattr(
+            self.mini_study, "run_capacitance_studies_only", False
+        )
         if getattr(study, "get_decay_parameter_type", None) and (
             study.get_decay_parameter_type() == KAPPA
         ):
             for number, scattering in enumerate(
-                self.mini_study.scattering_parameters_studies or [], 1
+                (
+                    (self.mini_study.scattering_parameters_studies or [])
+                    if scattering_runs
+                    else []
+                ),
+                1,
             ):
                 if scattering.component_of_interest == mode:
                     out["replaced_by"] = f"scattering/{number}"
@@ -2029,3 +2039,21 @@ def merge_partitioned_simulation(
         optimization_results_to_update[-1]["system_optimized_params"][p] = value
     for design_var, value in all_design_vars_to_update.items():
         optimization_results_to_update[-1]["design_variables"][design_var] = value
+
+
+def _setup_number(value, name: str = ""):
+    """A setup property as Ansys gives it (text: ``"2"``, ``"1GHz"``) as a
+    number: a frequency in GHz; the text itself when it is not one."""
+    import re
+
+    text = str(value).strip()
+    try:
+        number = float(text)
+        return int(number) if number.is_integer() and name != "delta_f" else number
+    except ValueError:
+        pass
+    found = re.fullmatch(r"([-+0-9.eE]+)\s*([kMG]?)Hz", text)
+    if found:
+        scale = {"": 1e-9, "k": 1e-6, "M": 1e-3, "G": 1.0}[found.group(2)]
+        return float(found.group(1)) * scale
+    return text

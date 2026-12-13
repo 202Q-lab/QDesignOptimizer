@@ -2428,11 +2428,12 @@ class QDOBackend(SwitchableStore):
         if not targets and "iterations" in self.settings_keys():
             asked = settings.get("iterations")
             settings["iterations"] = 1  # nothing tunes: the next would be the same
-            if asked not in (None, 1):
+            if asked != 1:
                 iterations_note = (
-                    f"1 iteration, not the {asked} asked for: nothing is tuned "
-                    "(no opt target is on), so a second would solve the same "
-                    "model again"
+                    "1 iteration"
+                    + (f", not the {asked} asked for" if asked is not None else "")
+                    + ": nothing is tuned (no opt target is on), so a second "
+                    "would solve the same model again"
                 )
         with qdo_record.study_log(folder):
             if iterations_note:
@@ -2491,8 +2492,15 @@ class QDOBackend(SwitchableStore):
                 if p.is_file() and str(p) not in kept
             ]
         results = iterations.optimization_results
-        _write_iterations(folder, results, entries)
-        solves = qdo_record.convergence_of_solves(folder)
+        # The returned analysis's own folder: ``ministudy_<k>/`` when it is
+        # not of the study's first MiniStudy; its outputs are reported.
+        own = Path(getattr(analysis, "output_folder", None) or folder)
+        prefix = "" if own == folder else own.relative_to(folder).as_posix() + "/"
+        _write_iterations(folder, results, entries, prefix)
+        solves = {
+            prefix + where: verdict
+            for where, verdict in qdo_record.convergence_of_solves(own).items()
+        }
         measured = results[-1].get("system_optimized_params") or {} if results else {}
         outputs = {k: v for k, v in measured.items() if v is not None}
         for name in _unmeasured_kappas(study, outputs):
@@ -2513,7 +2521,7 @@ class QDOBackend(SwitchableStore):
             outputs.setdefault(name, value)
         # A capacitance study's kappa, kept when another (the scattering
         # fit's) is the iteration's, to compare.
-        for name, value in qdo_record.capacitance_kappas(folder).items():
+        for name, value in qdo_record.capacitance_kappas(own).items():
             if outputs.get(name.replace("_capacitance_kappa", "_kappa")) != value:
                 outputs.setdefault(name, value)
         # Whether the solved modes are the ones they are named, for the
@@ -2535,7 +2543,7 @@ class QDOBackend(SwitchableStore):
             and (unit := parameter_unit(name, specs)) is not None
         }
         outputs["solves"] = solves
-        outputs["about"] = _output_names_about(outputs)
+        outputs["about"] = _output_names_about(outputs, results[-1] if results else {})
         unconverged = [
             f"{where}: {s['final_delta']:.3g}{s.get('unit') or ''} after pass "
             f"{s['after_pass']}, limit {s['limit']:g}{s.get('unit') or ''}"
@@ -3593,46 +3601,67 @@ def _mode_identity(analysis, study) -> tuple[bool, list[str]] | None:
         return None
 
 
-#: What the endings of a mode's outputs mean, for ``result.json``.
-_ABOUT_ENDINGS = (
-    (
-        "_eigenmode_freq",
-        "the HFSS eigenmode solve's linear frequency of the mode (Hz)",
-    ),
-    (
-        "_eigenmode_kappa",
-        "the eigenmode solve's kappa (Hz), from the mode's quality factor "
-        "with the ports' 50 ohm loads, kept beside a scattering fit's",
-    ),
-    (
-        "_capacitance_kappa",
-        "a capacitance study's kappa (Hz), from its matrix at the study's "
-        "mode_freq_GHz (capacitance/<k>/result_<n>.json), kept beside the "
-        "one the iteration used",
-    ),
-    (
-        "_freq",
-        "the mode's frequency (Hz) from pyEPR's energy-participation "
-        "analysis: the linear eigenfrequency shifted by the junctions' "
-        "nonlinearity (Lamb shift)",
-    ),
-    (
-        "_kappa",
-        "the mode's kappa (Hz) the iteration used: a scattering study's "
-        "fit when one ran for the mode, else a capacitance study's, else "
-        "the eigenmode solve's",
-    ),
-)
+def _output_names_about(outputs: dict, last: dict) -> dict[str, str]:
+    """What each of a study's frequency and kappa outputs is, as its last
+    iteration (``last``, an ``optimization_results`` entry) made it:
+    whether pyEPR's junction analysis ran, and which modes a scattering
+    study fitted."""
+    from qdesignoptimizer.utils.names_parameters import KAPPA, param
 
-
-def _output_names_about(outputs: dict) -> dict[str, str]:
-    """What each of a study's frequency and kappa outputs is."""
+    try:  # a table (or tables) of pyEPR's chi: none without junctions
+        epr = last.get("cross_kerrs") is not None and len(last["cross_kerrs"]) > 0
+    except TypeError:
+        epr = False
+    fitted = {
+        name
+        for name, kappa in last.get("scattering_parameters_kappa") or []
+        if kappa is not None
+    }
+    tried = {name for name, _ in last.get("scattering_parameters_kappa") or []}
     about = {}
     for name in outputs:
-        for ending, text in _ABOUT_ENDINGS:
-            if name.endswith(ending):
-                about[name] = text
-                break
+        if name.endswith("_eigenmode_freq"):
+            about[name] = "the HFSS eigenmode solve's linear frequency of the mode (Hz)"
+        elif name.endswith("_eigenmode_kappa"):
+            mode = name[: -len("_eigenmode_kappa")]
+            about[name] = (
+                "the eigenmode solve's kappa (Hz), from the mode's quality factor "
+                "with the ports' loads"
+                + (
+                    ", kept beside the scattering fit's"
+                    if param(mode, KAPPA) in fitted
+                    else ", kept for the scattering study, whose fit gave none"
+                )
+            )
+        elif name.endswith("_capacitance_kappa"):
+            about[name] = (
+                "a capacitance study's kappa (Hz), from its matrix at the "
+                "study's mode_freq_GHz (capacitance/<k>/result_<n>.json), "
+                "kept beside the one the iteration used"
+            )
+        elif name.endswith("_freq"):
+            about[name] = (
+                "the mode's frequency (Hz) from pyEPR's energy-participation "
+                "analysis: the linear eigenfrequency shifted by the junctions' "
+                "nonlinearity (Lamb shift)"
+                if epr
+                else "the HFSS eigenmode solve's linear frequency of the mode "
+                "(Hz): no junction analysis ran"
+            )
+        elif name.endswith("_kappa"):
+            mode = name[: -len("_kappa")]
+            if name in fitted:
+                about[name] = "the mode's kappa (Hz): the scattering study's fit"
+            else:
+                about[name] = (
+                    "the mode's kappa (Hz) the iteration used: a capacitance "
+                    "study's when one worked it out, else the eigenmode solve's"
+                    + (
+                        " (the scattering study's fit gave none)"
+                        if param(mode, KAPPA) in tried
+                        else ""
+                    )
+                )
     return about
 
 
@@ -3812,7 +3841,7 @@ def _jsonable(value):
     return str(value)
 
 
-def _write_iterations(folder: Path, results: list, entries) -> None:
+def _write_iterations(folder: Path, results: list, entries, prefix: str = "") -> None:
     """``iterations.json``: one record per iteration -- its design
     variables, the parameters it measured (and the capacitances the
     target entries name), its capacitance matrices -- for analyses and
@@ -3848,7 +3877,7 @@ def _write_iterations(folder: Path, results: list, entries) -> None:
                     ],
                     # Which study each matrix is of, in order, and its unit.
                     "capacitance_matrices_of": [
-                        f"capacitance/{k}"
+                        f"{prefix}capacitance/{k}"
                         for k in range(1, len(item.get("capacitance_matrix") or []) + 1)
                     ],
                     "capacitance_matrices_unit": "fF",

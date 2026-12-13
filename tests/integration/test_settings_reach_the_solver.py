@@ -604,6 +604,15 @@ def test_run_capacitance_studies_only_is_recorded_and_solves_no_eigenmodes(
     assert not events(chip.session, "hfss.eigenmode.analyze")
     assert not events(chip.session, "hfss.drivenmodal.analyze_sweep")
     assert len(events(chip.session, "q3d.run")) == 3
+    # No scattering fit replaces a capacitance kappa then: it is the one used.
+    kappas = [
+        json.loads(path.read_text())
+        for path in sorted((folder / "capacitance").glob("*/result_1.json"))
+    ]
+    kappas = [k for k in kappas if "kappa_Hz" in k]
+    assert kappas
+    for result in kappas:
+        assert "replaced_by" not in result and result["used"].startswith("yes")
 
 
 def test_each_setting_reaches_the_faked_ansys(chip, tmp_path):
