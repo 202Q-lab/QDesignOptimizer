@@ -338,8 +338,6 @@ class DesignAnalysis:
     _output_numbers: Optional[Dict[int, int]] = None
     #: The simulations' folders the iteration being run has started in.
     _started_folders: Optional[List[tuple]] = None
-    #: Whether each simulation's ``study.yaml`` is written (``_describe_outputs``).
-    _described: bool = False
 
     _identified_modes: Optional[Dict[Mode, int]] = None
     """Eigenmode index of each mode in the latest eigenmode simulation, if it could be identified."""
@@ -1419,11 +1417,10 @@ class DesignAnalysis:
     def _describe_outputs(self, simulate_eigenmodes: bool):
         """``study.yaml`` in the folder of each simulation the MiniStudy
         lists, also of one it does not run, saying why (see
-        ``study_outputs``): once, with the settings the study began with;
-        one kept by an earlier DesignAnalysis stays, its differences noted."""
-        if self._described:
-            return
-        self._described = True
+        ``study_outputs``), with the settings the study began with. Called
+        each iteration: a setting changed since (``update_nbr_passes``, say,
+        or by this or an earlier DesignAnalysis) is noted in ``notes.txt``
+        for each iteration it is solved with."""
         study = self.mini_study
         iteration = self._output_iteration()
         if study.modes:

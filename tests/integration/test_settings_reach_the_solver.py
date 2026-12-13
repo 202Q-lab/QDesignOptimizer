@@ -758,3 +758,57 @@ def test_a_study_file_keeps_every_setting(chip):
         MiniStudy, surface_properties=SurfaceProperties(**surface_values())
     )
     same(surfaces, through_the_file(surfaces), "MiniStudy")
+
+
+def test_a_setting_changed_between_iterations_is_noted_where_it_is_solved(
+    chip, tmp_path
+):
+    """``study.yaml`` says how the study began. A setting changed since --
+    by QDO's ``update_*`` or on the object -- is solved with, and noted
+    for each iteration that solves with it; one changed back is not."""
+    folder = tmp_path / "study"
+    analysis = chip.run(full_mini_study(), folder)  # iteration 1
+    mini = analysis.mini_study
+    analysis.update_nbr_passes(9)
+    analysis.update_delta_f(0.02)
+    analysis.update_nbr_passes_capacitance_ministudies(11)
+    mini.scattering_parameters_studies[0].bandwidth = 0.35
+    analysis.optimize_target({}, {})  # iteration 2
+    analysis.update_nbr_passes(mini_study_values()["nbr_passes"])
+    analysis.optimize_target({}, {})  # iteration 3
+
+    def notes(where):
+        lines = (folder / where / "notes.txt").read_text().splitlines()
+        return [line for line in lines if "not as study.yaml says" in line]
+
+    assert notes("eigenmode") == [
+        "iteration 2: not as study.yaml says: delta_f: 0.0123 -> 0.02; "
+        "nbr_passes: 4 -> 9",
+        "iteration 3: not as study.yaml says: delta_f: 0.0123 -> 0.02",
+    ]
+    for number, cls in enumerate(
+        (
+            CapacitanceMatrixStudy,
+            ModeDecayIntoChargeLineStudy,
+            ResonatorDecayIntoWaveguideStudy,
+        ),
+        1,
+    ):
+        passes = VALUES[cls]()["nbr_passes"]
+        assert notes(f"capacitance/{number}") == [
+            f"iteration {n}: not as study.yaml says: nbr_passes: {passes} -> 11"
+            for n in (2, 3)
+        ], cls.__name__
+    assert notes("scattering/1") == [
+        f"iteration {n}: not as study.yaml says: bandwidth: 0.25 -> 0.35"
+        for n in (2, 3)
+    ]
+    # study.yaml stays as the study began; the solver got the new values.
+    assert recorded(folder / "eigenmode")["settings"]["nbr_passes"] == 4
+    passes = [e["passes"] for e in events(chip.session, "hfss.eigenmode.analyze")]
+    assert passes == [4, 9, 4]
+    q3d = [e["max_passes"] for e in events(chip.session, "q3d.run")]
+    assert q3d == [5, 6, 7, 11, 11, 11, 11, 11, 11]
+    sweeps = events(chip.session, "hfss.drivenmodal.add_sweep")
+    widths = [s["stop_ghz"] - s["start_ghz"] for s in sweeps]
+    assert widths == pytest.approx([0.25, 0.35, 0.35])
