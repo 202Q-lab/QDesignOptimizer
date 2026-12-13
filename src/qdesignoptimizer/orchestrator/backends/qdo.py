@@ -1291,23 +1291,37 @@ class QDOBackend(SwitchableStore):
         """
         from . import qdo_pins, qdo_preview
 
-        design, where = self._design_for(folder, campaign)
         data = yaml.safe_load((Path(folder) / MINISTUDY).read_text("utf-8")) or {}
         runs = qdo_pins.runs(data)
         if not 0 <= run < len(runs):
             raise ValueError("that simulation is no longer in the MiniStudy")
         solver = runs[run]["solver"]
         study = self._study_in(Path(folder))
+        # The run as QDO solves it (``qdo_preview.runs``), by its folder: the
+        # pin editor lists the MiniStudy's own run even when it solves no
+        # eigenmodes, and switched-off studies too.
+        simulated = {
+            r["folder"]: r
+            for r in qdo_preview.runs(study)
+            + [{"folder": "eigenmode"}]  # its render arguments, solved or not
+        }
+        solved = simulated.get(_pin_run_folder(data, runs[run]))
+        if solved is None:  # switched off: as its file sets it
+            raw = _chained_args(data, runs[run])
+            solved = {
+                "folder": "capacitance/off",
+                "study": SimpleNamespace(**raw) if raw else None,
+            }
+        design, where = self._design_for(
+            folder, campaign, _render_kwargs(study, solved)
+        )
         hook = getattr(self.project, "bridge_settings", None)
         pins = qdo_pins.markers(design, components, states)
-        simulated = qdo_preview.runs(study)
         common = {
             "names": components,
             "solver": solver,
             "bonds": hook(solver) if hook else None,
-            "chained": (
-                simulated[run].get("study") if len(simulated) == len(runs) else None
-            ),
+            "chained": solved.get("study"),
             "context": True,
             "pins": pins,
         }
@@ -1433,7 +1447,70 @@ class QDOBackend(SwitchableStore):
             for name in getattr(cap, "qiskit_component_names", []) or []:
                 component(name, where)
             pins(getattr(cap, "open_pins", None), where)
+        for n, sweep in enumerate(
+            getattr(study, "scattering_parameters_studies", None) or [], 1
+        ):
+            where = f"scattering study {n}"
+            for name in getattr(sweep, "qiskit_component_names", []) or []:
+                component(name, where)
+            pins(getattr(sweep, "open_pins", None), f"{where}: open_pins")
+            pins(getattr(sweep, "port_list", None), f"{where}: port_list")
         return problems
+
+    def _scattering_problems(self, study) -> list[str]:
+        """Scattering studies whose model differs from the eigenmode
+        model: the sweep starts from the eigenmode's mesh, which HFSS
+        accepts only for the same geometry -- the same components, open
+        pins, ports, buffer widths and wire bonds."""
+        return _scattering_mismatches(study)
+
+    def _surface_bridge_problems(self, study, variables: dict) -> list[str]:
+        """Components a surface-participation study renders with wire
+        bonds: QDO's eigenmode solve refuses them (``hfss_wire_bonds``
+        must be False for ``surface_properties``). Read off the design as
+        the eigenmode solve renders it (its
+        ``render_qiskit_metal_eigenmode_kw_args``)."""
+        if not getattr(study, "surface_properties", None):
+            return []
+        if not getattr(study, "modes", None) or getattr(
+            study, "run_capacitance_studies_only", False
+        ):
+            return []
+        kwargs = dict(
+            getattr(study, "render_qiskit_metal_eigenmode_kw_args", None) or {}
+        )
+        build = getattr(self.project, "design", None)
+        try:
+            if (
+                kwargs
+                and build is not None
+                and any(
+                    p.kind is inspect.Parameter.VAR_KEYWORD
+                    for p in inspect.signature(build).parameters.values()
+                )
+            ):
+                design = build({**self.store_values(), **variables}, **kwargs)
+            else:
+                design = self.built_design()
+        except Exception:  # noqa: BLE001 -- the name check reports it
+            return []
+        if design is None:
+            return []
+        bridged = [
+            name
+            for name in getattr(study, "qiskit_component_names", None) or []
+            if name in design.components
+            and _truthy(design.components[name].options.get("hfss_wire_bonds"))
+        ]
+        if not bridged:
+            return []
+        return [
+            f"{MINISTUDY}: surface_properties: {', '.join(bridged)} "
+            f"render{'s' if len(bridged) == 1 else ''} wire bonds "
+            "(hfss_wire_bonds), which QDO refuses for a surface participation "
+            "study: turn them off in the design, or through "
+            "render_qiskit_metal_eigenmode_kw_args"
+        ]
 
     def conductors(self, components) -> list[list[str]] | None:
         """The conductors of a capacitance model of these components, read
@@ -1571,9 +1648,11 @@ class QDOBackend(SwitchableStore):
                 study = None
             else:
                 problems.extend(self._name_problems(study))
+                problems.extend(self._scattering_problems(study))
                 if self._design_built():
                     problems.extend(self._cut_problems(study))
                     problems.extend(self._shorted_problems(study))
+                    problems.extend(self._surface_bridge_problems(study, variables))
                     conductors = self.conductors
                 problems.extend(
                     f"{MINISTUDY}: {x}" for x in value_problems(study, conductors)
@@ -2673,7 +2752,11 @@ class QDOBackend(SwitchableStore):
         study = self._study_in(Path(folder))
         return {
             **out,
-            "runs": [r["title"] for r in qdo_preview.runs(study)],
+            "runs": [r["title"] for r in qdo_preview.runs(study)]
+            + [
+                f"{r['title']} · {getattr(r['study'], 'passes', '?')} passes"
+                for r in qdo_preview.scattering_runs(study)
+            ],
             "passes": _passes(study),
         }
 
@@ -2689,12 +2772,32 @@ class QDOBackend(SwitchableStore):
             return []
         args = data.get("args") or {}
         out = []
-        if args.get("modes") and not args.get("run_capacitance_studies_only"):
+        from . import qdo_files as qf
+
+        eigenmode = args.get("modes") and not args.get("run_capacitance_studies_only")
+        if eigenmode:
             passes = args.get("nbr_passes")
             out.append("HFSS eigenmode" + (f" · {passes} passes" if passes else ""))
         for study in args.get("capacitance_matrix_studies") or []:
+            if not qf.is_active(study):
+                continue
             name = str((study or {}).get("class", "")).rsplit(":", 1)[-1]
             out.append("Q3D: " + _Q3D_KINDS.get(name, name or "capacitance"))
+        # Scattering studies run only beside an eigenmode solve.
+        for study in (
+            (args.get("scattering_parameters_studies") or []) if eigenmode else []
+        ):
+            if not qf.is_active(study):
+                continue
+            study_args = (study or {}).get("args") if isinstance(study, dict) else None
+            study_args = study_args if isinstance(study_args, dict) else {}
+            mode = study_args.get("component_of_interest")
+            passes = study_args.get("passes", 10)  # ScatteringParametersStudy's
+            out.append(
+                "HFSS driven-modal"
+                + (f": {mode}" if mode else "")
+                + (f" · {passes} passes" if passes else "")
+            )
         return out
 
     def targets_used(self, folder: Path) -> list[dict]:
@@ -3322,6 +3425,83 @@ def judge_targets(
                 bool(ok),
             )
     return out
+
+
+def _truthy(value) -> bool:
+    """A component option as qiskit-metal reads it: a bool, or text."""
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "1", "yes")
+    return bool(value)
+
+
+#: What a scattering study must share with its MiniStudy for HFSS to
+#: take the eigenmode's mesh: each field, and how two values compare.
+_SAME_MODEL = (
+    ("qiskit_component_names", lambda v: sorted(map(str, v or []))),
+    ("open_pins", lambda v: sorted(tuple(map(str, p[:2])) for p in v or [])),
+    ("port_list", lambda v: sorted(tuple(map(str, p)) for p in v or [])),
+    ("x_buffer_width_mm", float),
+    ("y_buffer_width_mm", float),
+    ("hfss_wire_bond_size", float),
+    ("hfss_wire_bond_threshold", str),
+    ("hfss_wire_bond_offset", str),
+)
+
+
+def _scattering_mismatches(study) -> list[str]:
+    """``_scattering_problems``: one line per field a scattering study
+    sets otherwise than its MiniStudy (only when the eigenmode is solved,
+    as the sweep runs only then)."""
+    if not getattr(study, "modes", None) or getattr(
+        study, "run_capacitance_studies_only", False
+    ):
+        return []
+    out = []
+    for n, sweep in enumerate(
+        getattr(study, "scattering_parameters_studies", None) or [], 1
+    ):
+        for field, key in _SAME_MODEL:
+            if not hasattr(sweep, field) or not hasattr(study, field):
+                continue
+            try:
+                own, eigen = key(getattr(sweep, field)), key(getattr(study, field))
+            except (TypeError, ValueError):
+                continue
+            if own != eigen:
+                out.append(
+                    f"{MINISTUDY}: scattering study {n}: {field} "
+                    f"{getattr(sweep, field)!r} is not the MiniStudy's "
+                    f"{getattr(study, field)!r}: the sweep starts from the "
+                    "eigenmode's mesh, which HFSS accepts only for the same model"
+                )
+    return out
+
+
+def _pin_run_folder(data: dict, run: dict) -> str | None:
+    """The folder (``qdo_preview.runs``'s) of a pin editor's run
+    (``qdo_pins.runs``'s): ``eigenmode`` for the MiniStudy's own,
+    ``capacitance/<k>`` for the k-th capacitance study switched on, None
+    for one switched off."""
+    from . import qdo_files as qf
+
+    path = run.get("path") or []
+    if len(path) < 3:
+        return "eigenmode"
+    chained = ((data or {}).get("args") or {}).get("capacitance_matrix_studies") or []
+    index = path[2]
+    if not qf.is_active(chained[index]):
+        return None
+    return f"capacitance/{sum(qf.is_active(c) for c in chained[: index + 1])}"
+
+
+def _chained_args(data: dict, run: dict) -> dict:
+    """A switched-off capacitance study's ``args`` as its file has them."""
+    path = run.get("path") or []
+    try:
+        args = data["args"]["capacitance_matrix_studies"][path[2]]["args"]
+    except (KeyError, IndexError, TypeError):
+        return {}
+    return dict(args) if isinstance(args, dict) else {}
 
 
 def _passes(study) -> int | None:

@@ -1445,6 +1445,7 @@ class DesignAnalysis:
                     )
                     if studies
                 },
+                also=self._fine_mesh_record(),
             )
         for number, chained in enumerate(study.capacitance_matrix_studies or [], 1):
             study_outputs.write_study(
@@ -1453,6 +1454,8 @@ class DesignAnalysis:
                 chained,
                 number,
                 iteration=iteration,
+                rendered_with=getattr(chained, "render_qiskit_metal_kwargs", None)
+                or {},
             )
         for number, chained in enumerate(study.scattering_parameters_studies or [], 1):
             study_outputs.write_study(
@@ -1466,7 +1469,39 @@ class DesignAnalysis:
                     else "it needs the eigenmode solve, which this MiniStudy skips"
                 ),
                 iteration=iteration,
+                # As ``_run_scattering_study`` renders it.
+                rendered_with={
+                    **(
+                        getattr(study, "render_qiskit_metal_eigenmode_kw_args", None)
+                        or {}
+                    ),
+                    **(getattr(chained, "render_qiskit_metal_kwargs", None) or {}),
+                },
             )
+
+    def _fine_mesh_record(self) -> dict:
+        """The eigenmode model's fine mesh for its ``study.yaml``: the
+        objects meshed finer (``get_fine_mesh_names``, from the components
+        or the ``meshing_map``) and how fine -- when ``build_fine_mesh``
+        meshes them, as ``run_eigenmodes`` does."""
+        study = self.mini_study
+        if not (
+            getattr(study, "build_fine_mesh", False)
+            and getattr(study, "port_list", None)
+        ) or getattr(study, "surface_properties", None):
+            return {}
+        try:
+            names = self.get_fine_mesh_names()
+        except Exception as error:  # noqa: BLE001 -- not the simulation
+            return {"fine_mesh": f"not known: {type(error).__name__}: {error}"}
+        if not names:
+            return {}
+        return {
+            "fine_mesh": {
+                "objects": list(names),
+                "max_length": getattr(study, "max_mesh_length_lines_to_ports", None),
+            }
+        }
 
     def _save_eigenmode_tables(self):
         """With an output folder: the eigenmode solve's numbers beside its

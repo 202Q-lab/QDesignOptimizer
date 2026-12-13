@@ -435,7 +435,10 @@ def render(
                     max(bounds[2], b[2]),
                     max(bounds[3], b[3]),
                 )
-    if junction is not None:
+    # Q3D renders no junctions (``render_tables(skip_junction=True)``): the
+    # pads stay separate conductors, so none is drawn.
+    skipped_junctions = solver == "q3d" and junction is not None and len(junction)
+    if junction is not None and not skipped_junctions:
         for _, row in junction.iterrows():
             xs, ys = row["geometry"].xy
             ax.plot(xs, ys, color=JUNCTION, linewidth=2.5, zorder=4)
@@ -511,7 +514,13 @@ def render(
         handles=[
             Patch(color=METAL, label="metal"),
             Patch(color=GAP, label="etched gap"),
-            Line2D([], [], color=JUNCTION, linewidth=2.5, label="junction"),
+        ]
+        + (
+            []
+            if skipped_junctions
+            else [Line2D([], [], color=JUNCTION, linewidth=2.5, label="junction")]
+        )
+        + [
             Line2D(
                 [],
                 [],
@@ -549,6 +558,11 @@ def render(
         f"{len(present)} component(s): {', '.join(present) or 'none'}; "
         f"{len(bridged)} airbridge(s)"
         + (f"; not in the design: {', '.join(missing)}" if missing else "")
+        + (
+            f"; {len(junction)} junction(s) not drawn: Q3D does not model them"
+            if skipped_junctions
+            else ""
+        )
         + (f". {'; '.join(notes)}" if notes else "")
     )
     return {

@@ -1161,3 +1161,179 @@ def test_the_queue_is_told_the_modes_and_design_variables_tuned(tiny):
     # The sweep and the iterations have their own places in the row.
     assert rows[swept]["settings"] == "" and rows[job_id]["iterations"] == 3
     assert project.backend.targets_used(project.queue.folder(swept))
+
+
+# -- what the solve does, as the pictures, checks and queue say it -----------
+
+
+def test_the_pin_editor_s_run_is_the_run_solved_by_its_folder():
+    """The pin editor lists the MiniStudy's own run even when it solves no
+    eigenmodes, and switched-off studies too: a run is matched to the one
+    QDO solves by its folder, not by its place."""
+    from qdesignoptimizer.orchestrator.backends.qdo import _pin_run_folder
+
+    data = {
+        "args": {
+            "capacitance_matrix_studies": [
+                {"class": "A", "args": {}, "active": False},
+                {"class": "B", "args": {}},
+                {"class": "C", "args": {}},
+            ]
+        }
+    }
+    chained = ["args", "capacitance_matrix_studies"]
+    assert _pin_run_folder(data, {"path": ["args"]}) == "eigenmode"
+    assert _pin_run_folder(data, {"path": [*chained, 0, "args"]}) is None
+    assert _pin_run_folder(data, {"path": [*chained, 1, "args"]}) == "capacitance/1"
+    assert _pin_run_folder(data, {"path": [*chained, 2, "args"]}) == "capacitance/2"
+
+
+def test_the_queue_lists_the_simulations_that_run(tiny, tmp_path):
+    """A switched-off capacitance study is not listed; a scattering study
+    is, with its passes -- and not when no eigenmode is solved, which it
+    needs."""
+    _, project = tiny
+    study = {
+        "class": "qdesignoptimizer.design_analysis_types:MiniStudy",
+        "args": {
+            "modes": ["resonator_1"],
+            "nbr_passes": 12,
+            "capacitance_matrix_studies": [
+                {"class": "x:ResonatorDecayIntoWaveguideStudy", "args": {}},
+                {"class": "x:CapacitanceMatrixStudy", "args": {}, "active": False},
+            ],
+            "scattering_parameters_studies": [
+                {"class": "x:S", "args": {"component_of_interest": "resonator_1"}},
+                {"class": "x:S", "args": {"passes": 4}, "active": False},
+            ],
+        },
+    }
+    (tmp_path / "ministudy.yaml").write_text(yaml.safe_dump(study))
+    summary = project.backend.simulations_summary(tmp_path)
+    assert summary[0] == "HFSS eigenmode · 12 passes"
+    assert summary[1].startswith("Q3D: ")
+    assert summary[2:] == ["HFSS driven-modal: resonator_1 · 10 passes"]
+    study["args"]["run_capacitance_studies_only"] = True
+    (tmp_path / "ministudy.yaml").write_text(yaml.safe_dump(study))
+    summary = project.backend.simulations_summary(tmp_path)
+    assert len(summary) == 1 and summary[0].startswith("Q3D: ")
+
+
+def test_a_scattering_study_is_checked_against_its_eigenmode_model():
+    """The sweep starts from the eigenmode's mesh: each field of the model
+    that differs is named."""
+    from qdesignoptimizer.orchestrator.backends.qdo import _scattering_mismatches
+
+    model = {
+        "qiskit_component_names": ["a", "b"],
+        "open_pins": [("a", "x")],
+        "port_list": [("b", "p", 50)],
+        "x_buffer_width_mm": 0.5,
+        "y_buffer_width_mm": 0.5,
+        "hfss_wire_bond_size": 2,
+        "hfss_wire_bond_threshold": "300um",
+        "hfss_wire_bond_offset": "0um",
+    }
+    same = SimpleNamespace(**{**model, "qiskit_component_names": ["b", "a"]})
+    other = SimpleNamespace(
+        **{**model, "open_pins": [], "x_buffer_width_mm": 0.6, "port_list": []}
+    )
+    study = SimpleNamespace(
+        **model, modes=["r"], scattering_parameters_studies=[same, other]
+    )
+    found = _scattering_mismatches(study)
+    assert len(found) == 3
+    assert all(
+        line.startswith("ministudy.yaml: scattering study 2: ") for line in found
+    )
+    assert {line.split(": ")[2].split(" ")[0] for line in found} == {
+        "open_pins",
+        "x_buffer_width_mm",
+        "port_list",
+    }
+    study.run_capacitance_studies_only = True  # no sweep runs
+    assert _scattering_mismatches(study) == []
+
+
+def test_a_scattering_study_s_names_are_checked(tiny, monkeypatch):
+    _, project = tiny
+    backend = project.backend
+    monkeypatch.setattr(backend, "design_names", lambda: {"a": {"x", "p"}, "b": {"p"}})
+    sweep = SimpleNamespace(
+        qiskit_component_names=["a", "c"],
+        open_pins=[("a", "y")],
+        port_list=[("b", "q", 50)],
+    )
+    study = SimpleNamespace(
+        qiskit_component_names=["a"], scattering_parameters_studies=[sweep]
+    )
+    found = backend._name_problems(study)
+    assert any("scattering study 1: no component 'c'" in p for p in found)
+    assert any("scattering study 1: open_pins: a has no pin 'y'" in p for p in found)
+    assert any("scattering study 1: port_list: b has no pin 'q'" in p for p in found)
+
+
+def test_surface_participation_with_wire_bonds_is_refused(tiny, monkeypatch):
+    """QDO's eigenmode solve stops on a component that renders wire bonds
+    in a surface-participation study: the check says so first, reading
+    the design as the eigenmode solve renders it."""
+    _, project = tiny
+    backend = project.backend
+
+    def design(bonds):
+        return SimpleNamespace(
+            components={
+                "q": SimpleNamespace(options={"hfss_wire_bonds": bonds}),
+                "r": SimpleNamespace(options={}),
+            }
+        )
+
+    study = SimpleNamespace(
+        surface_properties=object(),
+        modes=["q"],
+        qiskit_component_names=["q", "r"],
+        render_qiskit_metal_eigenmode_kw_args={},
+    )
+    monkeypatch.setattr(backend, "built_design", lambda: design(True))
+    (problem,) = backend._surface_bridge_problems(study, {})
+    assert "q renders wire bonds" in problem
+    monkeypatch.setattr(backend, "built_design", lambda: design("False"))
+    assert backend._surface_bridge_problems(study, {}) == []
+    study.surface_properties = None
+    monkeypatch.setattr(backend, "built_design", lambda: design(True))
+    assert backend._surface_bridge_problems(study, {}) == []
+    # Built with the eigenmode's render arguments, when design() takes them.
+    study.surface_properties = object()
+    study.render_qiskit_metal_eigenmode_kw_args = {"no_bonds": True}
+    built = []
+
+    def build(variables=None, **kwargs):
+        built.append(kwargs)
+        return design(not kwargs.get("no_bonds"))
+
+    monkeypatch.setattr(backend.project, "design", build, raising=False)
+    assert backend._surface_bridge_problems(study, {}) == []
+    assert built == [{"no_bonds": True}]
+
+
+def test_the_report_lists_the_scattering_run_and_its_passes(
+    tiny, monkeypatch, tmp_path
+):
+    _, project = tiny
+    sweep = SimpleNamespace(
+        qiskit_component_names=["res_x"], component_of_interest="resonator_x", passes=6
+    )
+    study = SimpleNamespace(
+        qiskit_component_names=["res_x"],
+        modes=["resonator_x"],
+        nbr_passes=9,
+        capacitance_matrix_studies=[],
+        scattering_parameters_studies=[sweep],
+    )
+    monkeypatch.setattr(project.backend, "_study_in", lambda folder: study)
+    ran = project.backend.report_simulation(tmp_path)
+    assert ran["runs"] == [
+        "HFSS eigenmode",
+        "HFSS driven-modal: resonator_x · 6 passes",
+    ]
+    assert ran["passes"] == 9

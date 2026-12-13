@@ -608,3 +608,17 @@ def test_a_study_card_shows_the_model_not_a_field():
         ]
     }
     assert Path(flow._model_picture(run)) == Path("capacitance/1/model_1.png")
+
+
+def test_a_q3d_picture_has_no_junction_which_q3d_does_not_model():
+    """Q3D renders no junctions (``skip_junction``): the pads stay separate
+    conductors. The HFSS picture of the same qubit draws its junction."""
+    from qdesignoptimizer.orchestrator.backends import qdo_preview
+
+    design = _transmon_design()
+    study = SimpleNamespace(qiskit_component_names=["Q1"])
+    q3d = qdo_preview.render(design, study, names=["Q1"], solver="q3d")
+    hfss = qdo_preview.render(design, study, names=["Q1"], solver="hfss")
+    assert "junction(s) not drawn: Q3D does not model them" in q3d["caption"]
+    assert "junction" not in hfss["caption"]
+    assert q3d["png"] != hfss["png"]

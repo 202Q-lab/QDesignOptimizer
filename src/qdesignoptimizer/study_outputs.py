@@ -159,6 +159,8 @@ def write_study(
     iteration: int | None = None,
     skip: Iterable[str] = (),
     chained: dict | None = None,
+    rendered_with: dict | None = None,
+    also: dict | None = None,
 ) -> None:
     """``study.yaml`` in ``folder``: which simulation it is (see the
     module's doc), as the study began: one already there is kept. When
@@ -166,7 +168,11 @@ def write_study(
     later DesignAnalysis in the same folder), ``notes.txt`` says what
     differs. ``skip``: settings kept elsewhere; ``chained``: the folders
     of the studies chained to it (the eigenmode solve's capacitance and
-    scattering studies, each with a ``study.yaml`` of its own)."""
+    scattering studies, each with a ``study.yaml`` of its own);
+    ``rendered_with``: the arguments the design is rendered with for it
+    (a scattering study's own over the eigenmode's); ``also``: more of what
+    the simulation is, not a setting of the object (the fine mesh a
+    ``MeshingMap`` gives)."""
     import yaml
 
     try:
@@ -180,6 +186,10 @@ def write_study(
         data["settings"] = settings(obj, skip=skip)
         if chained:
             data["chained"] = chained
+        if rendered_with is not None:
+            data["rendered_with"] = _plain(dict(rendered_with))
+        for key, value in (also or {}).items():
+            data[key] = _plain(value)
         path = os.path.join(folder, STUDY_FILE)
         if os.path.exists(path):
             with open(path, encoding="utf-8") as kept:

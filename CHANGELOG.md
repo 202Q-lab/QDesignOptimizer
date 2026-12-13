@@ -22,8 +22,9 @@ All notable changes to this project will be documented in this file.
   pass, as a small SVG (`passes_<n>.svg`, numbers in `.json`), and, for the eigenmode solve,
   each mode's electric field (`<mode>_field_<n>.png`); the report shows the last iteration's.
   Each folder also says which simulation it is (`study.yaml`, also for one not run, and why),
-  shows it as about to be solved (`preview.png`; a capacitance study's built with its
-  `render_qiskit_metal_kwargs` when the project's `design()` takes `**render_kwargs`), keeps its numbers beside its pictures
+  shows it as about to be solved (`preview.png`, built with each run's
+  render arguments, as QDO renders it, when the project's `design()` takes `**render_kwargs`; a
+  Q3D one without junctions, which Q3D does not model), keeps its numbers beside its pictures
   (`results_<n>.csv`, `chi_MHz_<n>.csv`, `matrix_fF_<n>.csv`, `result_<n>.json`: QDO's
   scattering fit and the kappa it used; units in the names) and notes each iteration started,
   done or abandoned and a file
@@ -31,7 +32,9 @@ All notable changes to this project will be documented in this file.
   numbers its files past those already there. QDO's scattering fit is one function,
   `fit_resonance`, which the orchestrator also calls to draw the fitted S curve.
   The study check refuses a capacitance study that grounds a conductor it names (a pin on it
-  missing from `open_pins`), and the `mode_identity` check fails a study in which a junction
+  missing from `open_pins`), a scattering study whose components, pins, ports, buffer widths or
+  wire bonds differ from its MiniStudy's (HFSS refuses the eigenmode's mesh for another model),
+  and a surface participation study whose components render wire bonds; and the `mode_identity` check fails a study in which a junction
   participates more in another mode than its own.
   A Dash GUI (`qdo-orchestrator-gui`, or `python -m qdesignoptimizer.orchestrator.app`) and a CLI
   (`qdo-orchestrator`, or `python -m qdesignoptimizer.orchestrator`) drive it;
