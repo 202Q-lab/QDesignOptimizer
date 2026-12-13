@@ -228,7 +228,14 @@ def _differences(before: dict, now: dict) -> list[str]:
         f"{name}: {old.get(name)!r} -> {new.get(name)!r}"
         for name in sorted(set(old) | set(new))
         if old.get(name) != new.get(name)
+        # Kept by an older version without it, and empty: nothing changed.
+        and not (name not in old and new.get(name) in (None, {}, [], ""))
+        and not _both_nan(old.get(name), new.get(name))
     ]
+
+
+def _both_nan(a: Any, b: Any) -> bool:
+    return isinstance(a, float) and isinstance(b, float) and a != a and b != b
 
 
 def write_table(path: str | None, table: Any) -> str | None:
@@ -273,6 +280,14 @@ def capacitance_result(study: Any) -> dict:
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             out[f"{name}_{CAPACITANCE_UNITS[name]}"] = float(value)
     return out
+
+
+def same_file(a: str | None, b: str | None) -> bool:
+    """Whether files ``a`` and ``b`` both exist and hold the same bytes."""
+    try:
+        return bool(a and b) and Path(a).read_bytes() == Path(b).read_bytes()
+    except OSError:
+        return False
 
 
 def note_missing(paths: Iterable[str | None], iteration: int) -> None:

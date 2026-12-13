@@ -460,8 +460,17 @@ two commands (`qdo-orchestrator <project> list`, `qdo-orchestrator-gui <project>
 A completed study is in `out/completed/<id>_<start time>/`: the files it
 ran from (`inputs/` as queued, `resolved/` as run), the project's code it
 ran with (`code/`), `result.json`,
-`study.log`, `convergence.png`, a picture of what it simulated, and QDO's
-own `.npy` and `_design_variables.json`.
+`study.log`, `convergence.png` (only for a study with targets), a picture
+of what it simulated, and QDO's own files: `<chip>_<time>.npy` (every
+iteration's results, as `DesignAnalysis` saves them) and
+`<chip>_<time>_design_variables.json` (the design variables after the last
+iteration, every one the design has -- more than the study's own
+`design_variables.json`, which holds those the study was given).
+`result.json`'s outputs carry `units`, `about` (what each frequency and
+kappa name is), `solves` and `unconverged` (how each solve of the last
+iteration converged), and `iterations_note` when fewer iterations ran than
+asked: a simulation-only study runs one, since nothing changes between
+iterations.
 `resolved/` is what the study ran with: it is copied before the solve,
 which may write into the top-level files, and keeps `r.json` (what the
 study read of other studies' results).

@@ -297,6 +297,17 @@ def test_a_simulation_only_study_solves_once(tiny, monkeypatch):
     project.add("X.freq", {"iterations": 3}, simulation_only=True)
     Runner(project).run()
     assert [s["iterations"] for s in asked] == [3, 1]
+    # And says so, where a reader looks: result.json, its message, study.log.
+    done = sorted(project.queue.completed(), key=lambda f: f.name)
+    notes = []
+    for folder in done:
+        rec = json.loads((folder / "result.json").read_text("utf-8"))
+        notes.append(rec["outputs"].get("iterations_note"))
+        if notes[-1]:
+            assert notes[-1] in rec["message"]
+            assert "not the 3 asked for" in (folder / "study.log").read_text("utf-8")
+            assert "units" in rec["outputs"] and "solves" in rec["outputs"]
+    assert sorted(map(bool, notes)) == [False, True]
 
 
 def test_an_on_target_check_on_a_simulation_only_study_fails(tiny):
@@ -1234,7 +1245,14 @@ def test_a_scattering_study_is_checked_against_its_eigenmode_model():
         "hfss_wire_bond_threshold": "300um",
         "hfss_wire_bond_offset": "0um",
     }
-    same = SimpleNamespace(**{**model, "qiskit_component_names": ["b", "a"]})
+    same = SimpleNamespace(
+        **{
+            **model,
+            "qiskit_component_names": ["b", "a"],
+            # The impedance is no part of the geometry; 50.0 is 50 anyway.
+            "port_list": [["b", "p", 50.0]],
+        }
+    )
     other = SimpleNamespace(
         **{**model, "open_pins": [], "x_buffer_width_mm": 0.6, "port_list": []}
     )
@@ -1297,8 +1315,11 @@ def test_surface_participation_with_wire_bonds_is_refused(tiny, monkeypatch):
     monkeypatch.setattr(backend, "built_design", lambda: design(True))
     (problem,) = backend._surface_bridge_problems(study, {})
     assert "q renders wire bonds" in problem
-    monkeypatch.setattr(backend, "built_design", lambda: design("False"))
+    monkeypatch.setattr(backend, "built_design", lambda: design(False))
     assert backend._surface_bridge_problems(study, {}) == []
+    # Text is on, as the solve reads it ("False" too): refused, as it would be.
+    monkeypatch.setattr(backend, "built_design", lambda: design("False"))
+    assert len(backend._surface_bridge_problems(study, {})) == 1
     study.surface_properties = None
     monkeypatch.setattr(backend, "built_design", lambda: design(True))
     assert backend._surface_bridge_problems(study, {}) == []
@@ -1314,6 +1335,11 @@ def test_surface_participation_with_wire_bonds_is_refused(tiny, monkeypatch):
     monkeypatch.setattr(backend.project, "design", build, raising=False)
     assert backend._surface_bridge_problems(study, {}) == []
     assert built == [{"no_bonds": True}]
+    # A design() that cannot take them: not known, so not refused.
+    monkeypatch.setattr(
+        backend.project, "design", lambda variables=None: design(True), raising=False
+    )
+    assert backend._surface_bridge_problems(study, {}) == []
 
 
 def test_the_report_lists_the_scattering_run_and_its_passes(

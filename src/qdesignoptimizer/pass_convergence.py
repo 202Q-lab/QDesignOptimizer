@@ -12,7 +12,8 @@ solve, next to the Ansys picture of the model:
   parameters, ``max_delta_s``, not in percent;
 * ``passes_<n>.json`` -- the same numbers: ``delta`` (the change from the
   pass before, Ansys's column named in ``delta_label``) and ``limit``,
-  both in ``unit`` (``%``, or ``""`` for the S parameters' change).
+  both in ``unit`` (``%``, or ``""`` for the S parameters' change), and
+  the verdict (``verdict``): ``converged``, ``final_delta``, ``after_pass``.
 
 Nothing here raises: a missing plot must not fail the simulation.
 """
@@ -144,6 +145,24 @@ def scattering_passes(setup, limit=None) -> dict:
     }
     data.update(_table(setup))
     return data
+
+
+def verdict(data: dict) -> dict:
+    """Whether a solve converged: ``converged`` (True when the last change
+    between passes is within ``limit``; None when either is not known),
+    ``final_delta`` (that change, in ``unit``) and ``after_pass``."""
+    shown = [
+        (p, d)
+        for p, d in zip(data.get("passes") or [], data.get("delta") or [])
+        if d is not None
+    ]
+    last = shown[-1] if shown else (None, None)
+    limit = data.get("limit")
+    return {
+        "converged": (last[1] <= limit) if last[1] is not None and limit else None,
+        "final_delta": last[1],
+        "after_pass": last[0],
+    }
 
 
 def plot_passes(data: dict, path: str, title: str = "") -> str:
@@ -282,6 +301,7 @@ def save_passes(read, path: str | None, title: str = "") -> str | None:
         return None
     try:
         data = read()
+        data = {**data, **verdict(data)}
         Path(path).with_suffix(".json").write_text(
             json.dumps(data, indent=1) + "\n", encoding="utf-8"
         )

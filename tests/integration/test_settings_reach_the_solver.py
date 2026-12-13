@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import importlib
 import inspect
+import json
 from dataclasses import asdict
 from pathlib import Path
 
@@ -47,10 +48,15 @@ from qdesignoptimizer.sim_capacitance_matrix import (
 from qdesignoptimizer.sim_scattering_parameters import ScatteringParametersStudy
 from qdesignoptimizer.utils.chip_generation import create_chip_base
 from qdesignoptimizer.utils.names_design_variables import junction_setup
+from qdesignoptimizer.utils.names_parameters import (
+    CHARGE_LINE_LIMITED_T1,
+    KAPPA,
+    param,
+)
 
 from .conftest import COUPLED_TRANSMON
 from .example_harness import events, prepare_example
-from .fake_ansys import FakeHfssModeler, _Recorder, to_jsonable
+from .fake_ansys import FakeHfssModeler, _Recorder, parse_value_with_unit, to_jsonable
 
 # The chip's names (tutorials/examples_coupled_transmon_chip/names.py).
 QUBIT, RESONATOR = "qubit_1", "resonator_1"
@@ -369,6 +375,9 @@ class Chip:
         self.d.render_qiskit_metal_design(design, gui)
 
         def render(design, **kwargs):
+            # ``tag_*``: arguments of these tests alone, which the faked run
+            # records and the tutorial's render function does not take.
+            kwargs = {k: v for k, v in kwargs.items() if not k.startswith("tag_")}
             self.d.render_qiskit_metal_design(design, gui, **kwargs)
 
         analysis = DesignAnalysis(
@@ -516,18 +525,26 @@ def test_a_scattering_study_records_the_render_arguments_it_is_rendered_with(
     """The eigenmode's render arguments, its own over them -- as
     ``_run_scattering_study`` renders it."""
     folder = tmp_path / "study"
+    eigenmode = {"tag_eigenmode": 1, "tag_both": "eigenmode"}
+    own = {"tag_own": 2, "tag_both": "scattering"}
     mini = full_mini_study(
-        render_qiskit_metal_eigenmode_kw_args={"capacitance_or_surface_p_ratio": False},
+        render_qiskit_metal_eigenmode_kw_args=eigenmode,
         capacitance_matrix_studies=[],
         scattering_parameters_studies=[
-            build(ScatteringParametersStudy, render_qiskit_metal_kwargs=NO_BRIDGES)
+            build(ScatteringParametersStudy, render_qiskit_metal_kwargs=own)
         ],
     )
     chip.run(mini, folder)
-    assert recorded(folder / "scattering" / "1")["rendered_with"] == NO_BRIDGES
+    merged = {"tag_eigenmode": 1, "tag_own": 2, "tag_both": "scattering"}
+    assert recorded(folder / "scattering" / "1")["rendered_with"] == merged
+    assert (
+        recorded(folder / "eigenmode")["settings"][
+            "render_qiskit_metal_eigenmode_kw_args"
+        ]
+        == eigenmode
+    )
     rendered = [e["kwargs"] for e in events(chip.session, "render_qiskit_metal")]
-    assert {"capacitance_or_surface_p_ratio": False} in rendered
-    assert NO_BRIDGES in rendered
+    assert rendered == [eigenmode, merged]  # the eigenmode model, then the sweep's
 
 
 def test_surface_properties_are_recorded_and_reach_pyepr(chip, tmp_path):
@@ -559,6 +576,17 @@ def test_surface_properties_are_recorded_and_reach_pyepr(chip, tmp_path):
     }
     asked = {e["name"] for e in events(chip.session, "epr.get_Qsurface")}
     assert asked == {f"{name}_object" for name in INTERFACES}
+    # The metal sheet: thickened by sheet_thickness, of sheet_material.
+    thickened = [
+        str(e["args"]) for e in events(chip.session, "hfss.oEditor.ThickenSheet")
+    ]
+    assert thickened and all(
+        "0.00021mm" in a or "0.21um" in a or "0.00021" in a for a in thickened
+    ), thickened
+    materials = [
+        str(e["args"]) for e in events(chip.session, "hfss.oEditor.ChangeProperty")
+    ]
+    assert any('"Niobium"' in a for a in materials), "sheet_material not assigned"
 
 
 def test_run_capacitance_studies_only_is_recorded_and_solves_no_eigenmodes(
@@ -581,7 +609,7 @@ def test_run_capacitance_studies_only_is_recorded_and_solves_no_eigenmodes(
 def test_each_setting_reaches_the_faked_ansys(chip, tmp_path):
     """What each object hands Ansys is the value it was given."""
     mini_values = mini_study_values()
-    chip.run(full_mini_study(), tmp_path / "study")
+    analysis = chip.run(full_mini_study(), tmp_path / "study")
     session = chip.session
 
     # -- MiniStudy: the eigenmode solve
@@ -674,7 +702,13 @@ def test_each_setting_reaches_the_faked_ansys(chip, tmp_path):
     assert sweep["count"] == values["counts"]
     assert sweep["stop_ghz"] - sweep["start_ghz"] == pytest.approx(values["bandwidth"])
     # Centred on the eigenmode frequency of the component of interest.
+    # Centred on the eigenmode frequency of component_of_interest (the
+    # resonator, not the qubit).
     centre = (sweep["start_ghz"] + sweep["stop_ghz"]) / 2
+    resonator = analysis._get_eigenmode_result(values["component_of_interest"])
+    qubit = analysis._get_eigenmode_result(QUBIT)
+    assert centre == pytest.approx(resonator["Freq. (GHz)"])
+    assert centre != pytest.approx(qubit["Freq. (GHz)"])
     assert setup["freq_ghz"] == pytest.approx(centre)
     assert any(
         m["name"] == "fine_mesh"
@@ -701,7 +735,11 @@ def test_the_physics_settings_of_a_capacitance_study_give_its_result(chip, tmp_p
     expected = values["impedance_ohm"] ** 2 * omega**3 * coupling**2 / np.pi
     expected *= 1e-3 / (2 * np.pi) * 2  # GHz^3 fF^2; lambda_4: twice
     assert resonator.get_kappa_estimate() == pytest.approx(expected)
-    assert resonator.mode == values["mode"]
+    # ``mode``: the parameter its result is stored as.
+    kappas = analysis.optimization_results[-1]["capacitance_matrix"]
+    assert kappas, "no capacitance results"
+    params = analysis.optimization_results[-1]["system_optimized_params"]
+    assert params[param(values["mode"], KAPPA)] == pytest.approx(expected)
     # Other values give another result: each is used.
     for name, other in (
         ("mode_freq_GHz", 7.0),
@@ -715,6 +753,25 @@ def test_the_physics_settings_of_a_capacitance_study_give_its_result(chip, tmp_p
 
     charge = analysis.mini_study.capacitance_matrix_studies[1]
     t1 = charge.get_t1_limit_due_to_decay_into_charge_line()
+    charge_values = charge_line_values()
+    assert params[
+        param(charge_values["mode"], CHARGE_LINE_LIMITED_T1)
+    ] == pytest.approx(t1)
+    # The conductors it is worked out from, by name: other names give
+    # another result, or none.
+    for name, other in (
+        ("mode_capacitance_name", charge_values["mode_capacitance_name"][:1]),
+        ("ground_plane_capacitance_name", None),
+        ("charge_line_capacitance_name", "no_such_conductor"),
+    ):
+        kept = getattr(charge, name)
+        setattr(charge, name, other)
+        try:
+            changed = charge.get_t1_limit_due_to_decay_into_charge_line()
+        except (KeyError, AssertionError, ValueError, IndexError, NotImplementedError):
+            changed = None
+        assert changed is None or changed != pytest.approx(t1), name
+        setattr(charge, name, kept)
     for name, other in (
         ("mode_freq_GHz", 5.0),
         ("charge_line_impedance_Ohm", 75),
@@ -812,3 +869,79 @@ def test_a_setting_changed_between_iterations_is_noted_where_it_is_solved(
     sweeps = events(chip.session, "hfss.drivenmodal.add_sweep")
     widths = [s["stop_ghz"] - s["start_ghz"] for s in sweeps]
     assert widths == pytest.approx([0.25, 0.35, 0.35])
+
+
+def test_the_adjustment_rate_scales_each_step(chip, tmp_path):
+    """``adjustment_rate`` r: the design variables move r of the way to
+    what the step proposes (``new = r * proposed + (1 - r) * old``). The
+    step is taken at the start of the second iteration, from the first's
+    results -- the same for both rates."""
+    proposed = {}
+    for rate in (1.0, 0.7):
+        chip.session.reset()
+        mini = full_mini_study(
+            adjustment_rate=rate,
+            capacitance_matrix_studies=[],
+            scattering_parameters_studies=[],
+        )
+        analysis = chip.run(mini, tmp_path / f"rate_{rate}")
+        start = analysis.optimization_results[0]["design_variables"]
+        analysis.optimize_target({}, {})
+        proposed[rate] = analysis.optimization_results[-1]["design_variables"]
+    moved = [
+        name
+        for name, value in proposed[1.0].items()
+        if name in start and value != start[name]
+    ]
+    assert moved, "nothing tuned"
+    for name in moved:
+        old = parse_value_with_unit(start[name])[0]
+        full = parse_value_with_unit(proposed[1.0][name])[0]
+        part = parse_value_with_unit(proposed[0.7][name])[0]
+        assert part == pytest.approx(0.7 * full + 0.3 * old, rel=1e-6), name
+
+
+def test_the_result_files_say_what_their_numbers_are(chip, tmp_path):
+    """Each capacitance result names its mode, the frequency it was worked
+    out at beside the simulated one, and whether a scattering fit replaces
+    its kappa; the scattering result its sweep step and solver setup; the
+    eigenmode its setup as read back."""
+    folder = tmp_path / "study"
+    mini = full_mini_study()
+    analysis = chip.run(mini, folder)
+    number, resonator_study = next(
+        (k, s)
+        for k, s in enumerate(mini.capacitance_matrix_studies, 1)
+        if getattr(s, "mode", None) is not None
+        and s.get_decay_parameter_type() == KAPPA
+    )
+    plain = json.loads((folder / "capacitance" / "1" / "result_1.json").read_text())
+    assert "mode" not in plain  # a plain matrix study: of no mode
+    result = json.loads(
+        (folder / "capacitance" / str(number) / "result_1.json").read_text()
+    )
+    assert result["mode"] == str(resonator_study.mode)
+    assert result["mode_freq_GHz"] == pytest.approx(resonator_study.mode_freq_GHz)
+    simulated = analysis._get_eigenmode_result(resonator_study.mode)["Freq. (GHz)"]
+    assert result["simulated_mode_freq_GHz"] == pytest.approx(simulated)
+    scattered = [
+        k
+        for k, s in enumerate(mini.scattering_parameters_studies, 1)
+        if s.component_of_interest == resonator_study.mode
+    ]
+    if scattered:
+        assert result["replaced_by"] == f"scattering/{scattered[0]}"
+    else:
+        assert result["used"].startswith("yes")
+
+    scattering = mini.scattering_parameters_studies[0]
+    sweep = json.loads((folder / "scattering" / "1" / "result_1.json").read_text())
+    assert sweep["step_kHz"] == pytest.approx(
+        scattering.bandwidth * 1e6 / (scattering.counts - 1)
+    )
+    assert sweep["solver_setup"]["max_passes"] == scattering.passes
+    assert sweep["solver_setup"]["sweep"]["count"] == scattering.counts
+
+    setup = json.loads((folder / "eigenmode" / "solver_setup_1.json").read_text())
+    assert setup["n_modes"] == len(mini.modes)
+    assert setup["passes"] == mini.nbr_passes

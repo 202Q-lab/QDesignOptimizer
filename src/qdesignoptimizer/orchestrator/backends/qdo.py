@@ -1481,14 +1481,14 @@ class QDOBackend(SwitchableStore):
         )
         build = getattr(self.project, "design", None)
         try:
-            if (
-                kwargs
-                and build is not None
-                and any(
+            if kwargs:
+                takes = build is not None and any(
                     p.kind is inspect.Parameter.VAR_KEYWORD
                     for p in inspect.signature(build).parameters.values()
                 )
-            ):
+                if not takes:
+                    # Not known: the render arguments may turn them off.
+                    return []
                 design = build({**self.store_values(), **variables}, **kwargs)
             else:
                 design = self.built_design()
@@ -2424,9 +2424,19 @@ class QDOBackend(SwitchableStore):
         variables = json.loads((folder / VARIABLES).read_text("utf-8"))
         params = yaml.safe_load((folder / PARAMS).read_text("utf-8")) or {}
         settings = dict(job.settings)
+        iterations_note = ""
         if not targets and "iterations" in self.settings_keys():
+            asked = settings.get("iterations")
             settings["iterations"] = 1  # nothing tunes: the next would be the same
+            if asked not in (None, 1):
+                iterations_note = (
+                    f"1 iteration, not the {asked} asked for: nothing is tuned "
+                    "(no opt target is on), so a second would solve the same "
+                    "model again"
+                )
         with qdo_record.study_log(folder):
+            if iterations_note:
+                log.info("%s: %s", folder.name, iterations_note)
             # qiskit-metal logs its default Ansys setup (max_passes: 10)
             # when it makes one; say what this study really solves with.
             log.info(
@@ -2482,6 +2492,7 @@ class QDOBackend(SwitchableStore):
             ]
         results = iterations.optimization_results
         _write_iterations(folder, results, entries)
+        solves = qdo_record.convergence_of_solves(folder)
         measured = results[-1].get("system_optimized_params") or {} if results else {}
         outputs = {k: v for k, v in measured.items() if v is not None}
         for name in _unmeasured_kappas(study, outputs):
@@ -2500,6 +2511,11 @@ class QDOBackend(SwitchableStore):
             beside = {}
         for name, value in beside.items():
             outputs.setdefault(name, value)
+        # A capacitance study's kappa, kept when another (the scattering
+        # fit's) is the iteration's, to compare.
+        for name, value in qdo_record.capacitance_kappas(folder).items():
+            if outputs.get(name.replace("_capacitance_kappa", "_kappa")) != value:
+                outputs.setdefault(name, value)
         # Whether the solved modes are the ones they are named, for the
         # ``mode_identity`` check; only of a study that solved eigenmodes.
         mixed = ""
@@ -2508,6 +2524,30 @@ class QDOBackend(SwitchableStore):
             outputs["modes_checked"], outputs["modes_swapped"] = identity
             if identity[1]:
                 mixed = "; modes probably mixed up: " + "; ".join(identity[1])
+        # What a reader needs beside the numbers: each one's unit, which
+        # solve converged, and how many iterations ran when not as asked.
+        specs = self.parameter_specs()
+        outputs["units"] = {
+            name: unit
+            for name in sorted(outputs)
+            if isinstance(outputs[name], (int, float))
+            and not isinstance(outputs[name], bool)
+            and (unit := parameter_unit(name, specs)) is not None
+        }
+        outputs["solves"] = solves
+        outputs["about"] = _output_names_about(outputs)
+        unconverged = [
+            f"{where}: {s['final_delta']:.3g}{s.get('unit') or ''} after pass "
+            f"{s['after_pass']}, limit {s['limit']:g}{s.get('unit') or ''}"
+            for where, s in solves.items()
+            if s.get("converged") is False
+        ]
+        outputs["unconverged"] = unconverged
+        if iterations_note:
+            outputs["iterations_note"] = iterations_note
+        caveats = (
+            "; not converged: " + "; ".join(unconverged) if unconverged else ""
+        ) + (f"; {iterations_note}" if iterations_note else "")
         if not targets:
             # Simulation only: what it measured, nothing tuned, judged or
             # written back.
@@ -2525,7 +2565,8 @@ class QDOBackend(SwitchableStore):
                 message=_measured_line(
                     {k: v for k, v in measured.items() if k in outputs}
                 )
-                + mixed,
+                + mixed
+                + caveats,
             )
         # A target's own tolerance decides; the project's hook, when it
         # has one, speaks for the targets that set none.
@@ -2555,7 +2596,7 @@ class QDOBackend(SwitchableStore):
             outputs=outputs,
             updates=updates,
             files=files + kept,
-            message=_deviation_line(off, absolute) + mixed,
+            message=_deviation_line(off, absolute) + mixed + caveats,
             # On target with the value the store has: it is right as it is.
             held={
                 k: store[k]
@@ -3428,9 +3469,9 @@ def judge_targets(
 
 
 def _truthy(value) -> bool:
-    """A component option as qiskit-metal reads it: a bool, or text."""
-    if isinstance(value, str):
-        return value.strip().lower() in ("true", "1", "yes")
+    """A component option as QDO's eigenmode solve reads it
+    (``assert not options["hfss_wire_bonds"]``): any text but empty is on,
+    ``"False"`` too."""
     return bool(value)
 
 
@@ -3439,7 +3480,8 @@ def _truthy(value) -> bool:
 _SAME_MODEL = (
     ("qiskit_component_names", lambda v: sorted(map(str, v or []))),
     ("open_pins", lambda v: sorted(tuple(map(str, p[:2])) for p in v or [])),
-    ("port_list", lambda v: sorted(tuple(map(str, p)) for p in v or [])),
+    # The ports' places; their impedance is no part of the geometry.
+    ("port_list", lambda v: sorted(tuple(map(str, p[:2])) for p in v or [])),
     ("x_buffer_width_mm", float),
     ("y_buffer_width_mm", float),
     ("hfss_wire_bond_size", float),
@@ -3549,6 +3591,49 @@ def _mode_identity(analysis, study) -> tuple[bool, list[str]] | None:
     except Exception:  # noqa: BLE001 -- a check is not the study
         log.warning("the modes could not be checked", exc_info=True)
         return None
+
+
+#: What the endings of a mode's outputs mean, for ``result.json``.
+_ABOUT_ENDINGS = (
+    (
+        "_eigenmode_freq",
+        "the HFSS eigenmode solve's linear frequency of the mode (Hz)",
+    ),
+    (
+        "_eigenmode_kappa",
+        "the eigenmode solve's kappa (Hz), from the mode's quality factor "
+        "with the ports' 50 ohm loads, kept beside a scattering fit's",
+    ),
+    (
+        "_capacitance_kappa",
+        "a capacitance study's kappa (Hz), from its matrix at the study's "
+        "mode_freq_GHz (capacitance/<k>/result_<n>.json), kept beside the "
+        "one the iteration used",
+    ),
+    (
+        "_freq",
+        "the mode's frequency (Hz) from pyEPR's energy-participation "
+        "analysis: the linear eigenfrequency shifted by the junctions' "
+        "nonlinearity (Lamb shift)",
+    ),
+    (
+        "_kappa",
+        "the mode's kappa (Hz) the iteration used: a scattering study's "
+        "fit when one ran for the mode, else a capacitance study's, else "
+        "the eigenmode solve's",
+    ),
+)
+
+
+def _output_names_about(outputs: dict) -> dict[str, str]:
+    """What each of a study's frequency and kappa outputs is."""
+    about = {}
+    for name in outputs:
+        for ending, text in _ABOUT_ENDINGS:
+            if name.endswith(ending):
+                about[name] = text
+                break
+    return about
 
 
 def _measured_line(measured: dict) -> str:
@@ -3761,6 +3846,12 @@ def _write_iterations(folder: Path, results: list, entries) -> None:
                         m.to_dict() if hasattr(m, "to_dict") else m
                         for m in item.get("capacitance_matrix") or []
                     ],
+                    # Which study each matrix is of, in order, and its unit.
+                    "capacitance_matrices_of": [
+                        f"capacitance/{k}"
+                        for k in range(1, len(item.get("capacitance_matrix") or []) + 1)
+                    ],
+                    "capacitance_matrices_unit": "fF",
                 }
             )
         except Exception:  # noqa: BLE001 -- a record, not the study

@@ -68,6 +68,14 @@ All notable changes to this project will be documented in this file.
 - Warnings when the results of two modes may be mixed up: if the eigenmodes are a mixture of several
   modes, if the junction of a mode participates more in another mode, and if a scattering study gives a
   very different kappa than the earlier simulations of the iteration
+- A study's output folder says more beside its numbers: whether each solve converged (`passes_<n>.json`,
+  and `solves` and `unconverged` in the orchestrator's `result.json` and its message), the eigenmode
+  setup read back from Ansys (`eigenmode/solver_setup_<n>.json`), a scattering study's solver setup,
+  sweep step and a warning when the step is coarse against the fitted linewidth, and in a capacitance
+  study's `result_<n>.json` its mode, the frequency it worked at beside the simulated one, and whether a
+  scattering fit replaces its kappa. The orchestrator's `result.json` gives each output's unit, what
+  each frequency and kappa name means, the capacitance study's kappa beside the one used, and why a
+  simulation-only study ran one iteration. Field pictures are labelled with their mode and frequency.
 
 ### Changed
 - New dependencies: `dash` (the orchestrator GUI) and `mistune` (its PDF reports).
@@ -108,6 +116,13 @@ All notable changes to this project will be documented in this file.
   the metal through the Windows clipboard
 - The same design gave another mesh, and therefore other results, in each new Python session, since the
   gaps were cut out of the ground plane in a random order. They are now cut in alphabetical order.
+- A simulation-only study drew an empty `convergence.png`; its saved `preview.txt` said two different
+  things about the design variables it was drawn with; qiskit-metal's warnings (the GDS export's) were
+  missing from `study.log`
+- The orchestrator's checks: a port's impedance written as 50 or 50.0 no longer counts as another model;
+  the surface check no longer refuses a study whose render arguments the project's `design()` cannot
+  take; wire bonds given as the text "False" are refused, as the solve refuses them. A `study.yaml`
+  written by an older version no longer gets a note each iteration for the keys it lacks.
 
 
 ## [0.2.0] - 2026-10-07

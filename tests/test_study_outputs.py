@@ -408,3 +408,30 @@ def test_a_scattering_study_is_drawn_with_its_own_wire_bonds():
     assert drawn == [own, own, None]
     ministudy.run_capacitance_studies_only = True
     assert qdo_preview.scattering_runs(ministudy) == []
+
+
+def test_a_key_an_older_study_yaml_lacks_is_no_change_when_empty(tmp_path):
+    """A study.yaml written before ``rendered_with`` was kept: an empty one
+    now is not noted; one that says something is."""
+    import yaml as _yaml
+
+    folder = tmp_path / "capacitance" / "1"
+    study = _Study()
+    study_outputs.write_study(str(folder), "capacitance", study, 1, iteration=1)
+    kept = _yaml.safe_load((folder / "study.yaml").read_text())
+    assert "rendered_with" not in kept
+    study_outputs.write_study(
+        str(folder), "capacitance", study, 1, iteration=2, rendered_with={}
+    )
+    assert (
+        "iteration 2" not in (folder / "notes.txt").read_text()
+        if (folder / "notes.txt").exists()
+        else True
+    )
+    study_outputs.write_study(
+        str(folder), "capacitance", study, 1, iteration=3, rendered_with={"a": 1}
+    )
+    assert (
+        "iteration 3: not as study.yaml says: rendered_with: None -> {'a': 1}"
+        in (folder / "notes.txt").read_text()
+    )

@@ -238,15 +238,39 @@ class ScatteringParametersStudy:
             scattering_analysis_renderer.pinfo.design.set_variable(key, value)
         # Replace the setup of an earlier run. Otherwise the new setup gets another name.
         scattering_analysis_renderer.pinfo.design.delete_setup("Setup_QDO")
+        # The scattering result says what it solved with (private: not a
+        # setting of the study, which its study.yaml records).
+        self._solver_setup = {
+            "max_delta_s": 0.001,
+            "min_passes": self.passes,
+            "max_passes": self.passes,
+            "freq_ghz": float(center_frequency),
+            "min_converged": 5,
+            "pct_refinement": 20,
+            "basis_order": -1,
+            "mesh_linked_to_eigenmode_setup": eigenmode_setup is not None,
+            # min_passes is max_passes: every pass runs, max_delta_s does
+            # not stop it early.
+            "stops_at_max_delta_s": False,
+            "sweep": {
+                "type": "Fast",
+                "start_ghz": float(center_frequency - self.bandwidth / 2),
+                "stop_ghz": float(center_frequency + self.bandwidth / 2),
+                "count": self.counts,
+            },
+        }
         setup = scattering_analysis_renderer.add_drivenmodal_setup(
             name="Setup_QDO",
-            max_delta_s=0.001,
-            min_passes=self.passes,
-            max_passes=self.passes,
-            freq_ghz=center_frequency,
-            min_converged=5,
-            pct_refinement=20,
-            basis_order=-1,
+            **{
+                k: v
+                for k, v in self._solver_setup.items()
+                if k
+                not in (
+                    "mesh_linked_to_eigenmode_setup",
+                    "stops_at_max_delta_s",
+                    "sweep",
+                )
+            },
         )
         scattering_analysis_renderer.options["x_buffer_width_mm"] = (
             self.x_buffer_width_mm

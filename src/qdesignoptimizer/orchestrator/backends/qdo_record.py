@@ -203,7 +203,8 @@ def save_convergence(
         json.dumps(data, indent=4) + "\n", encoding="utf-8"
     )
     written = [str(folder / CONVERGENCE_JSON)]
-    if data["iterations"]:
+    # Without targets (simulation only) there is nothing to draw against.
+    if data["iterations"] and data.get("targets"):
         plot_convergence(data, folder / CONVERGENCE_PNG, title)
         written.append(str(folder / CONVERGENCE_PNG))
     return written
@@ -222,10 +223,16 @@ def save_pictures(folder: Path, pictures: list[dict]) -> list[str]:
             target.mkdir(parents=True, exist_ok=True)
             path = target / PREVIEW_PNG
             path.write_bytes(base64.b64decode(picture["png"]))
+            # The caption says what the queue's preview would fetch; saved,
+            # it is drawn with what the study started with.
+            caption = re.sub(
+                r"geometry with the design variables it would fetch now \([^()]*\)",
+                "geometry with the design variables the study started with "
+                "(their values in the study's design_variables.json)",
+                str(picture.get("caption", "")),
+            )
             (target / PREVIEW_TXT).write_text(
-                f"{picture.get('title', '')}: {picture.get('caption', '')}\n"
-                "Drawn before the solve, with the design variables the study "
-                "started with.\n",
+                f"{picture.get('title', '')}: {caption}\n" "Drawn before the solve.\n",
                 encoding="utf-8",
             )
             written.append(str(path))
@@ -259,11 +266,18 @@ def study_log(folder: Path) -> Iterator[Path]:
     root = logging.getLogger()
     level = root.level
     root.addHandler(handler)
+    # qiskit-metal's own logger does not pass its lines on (its GDS
+    # export's warnings among them): it gets the handler too.
+    apart = [logger for logger in (logging.getLogger("metal"),) if not logger.propagate]
+    for logger in apart:
+        logger.addHandler(handler)
     if root.level > logging.INFO or root.level == logging.NOTSET:
         root.setLevel(logging.INFO)
     try:
         yield path
     finally:
+        for logger in apart:
+            logger.removeHandler(handler)
         root.removeHandler(handler)
         root.setLevel(level)
         handler.close()
@@ -811,6 +825,70 @@ def save_scattering(folder: Path, analysis) -> list[str]:
                 str(fit_json),
             ]
     return written
+
+
+def convergence_of_solves(folder) -> dict[str, dict]:
+    """How each simulation's solve of the last iteration converged, by its
+    folder (``eigenmode``, ``capacitance/1``, ...): ``passes_<n>.json``'s
+    ``converged``, ``final_delta``, ``after_pass``, ``limit`` and ``unit``.
+    Read from the files; a simulation that saved none is left out."""
+
+    folder = Path(folder)
+    out: dict[str, dict] = {}
+    for sub in (EIGENMODE, CAPACITANCE, SCATTERING):
+        root = folder / sub
+        places = (
+            [root]
+            if sub == EIGENMODE
+            else sorted(
+                (p for p in root.glob("*") if p.is_dir()),
+                key=lambda p: (len(p.name), p.name),
+            )
+        )
+        for place in places:
+            numbered = []
+            for path in place.glob("passes_*.json"):
+                try:
+                    numbered.append((int(path.stem.split("_")[-1]), path))
+                except ValueError:
+                    continue
+            if not numbered:
+                continue
+            try:
+                data = json.loads(max(numbered)[1].read_text("utf-8"))
+            except (OSError, ValueError):
+                continue
+            if "converged" not in data:  # saved before the verdict was kept
+                from qdesignoptimizer.pass_convergence import verdict
+
+                data.update(verdict(data))
+            out[place.relative_to(folder).as_posix()] = {
+                key: data.get(key)
+                for key in ("converged", "final_delta", "after_pass", "limit", "unit")
+            }
+    return out
+
+
+def capacitance_kappas(folder) -> dict[str, float]:
+    """``{<mode>_capacitance_kappa: Hz}`` of the capacitance studies'
+    last ``result_<n>.json`` that name their mode and a kappa."""
+    out: dict[str, float] = {}
+    for place in sorted((Path(folder) / CAPACITANCE).glob("*")):
+        numbered = []
+        for path in place.glob("result_*.json"):
+            try:
+                numbered.append((int(path.stem.split("_")[-1]), path))
+            except ValueError:
+                continue
+        if not numbered:
+            continue
+        try:
+            data = json.loads(max(numbered)[1].read_text("utf-8"))
+        except (OSError, ValueError):
+            continue
+        if data.get("mode") and isinstance(data.get("kappa_Hz"), (int, float)):
+            out[f"{data['mode']}_capacitance_kappa"] = float(data["kappa_Hz"])
+    return out
 
 
 def eigenmode_beside_scattering(analysis) -> dict[str, float]:

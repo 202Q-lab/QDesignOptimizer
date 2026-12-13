@@ -1231,7 +1231,15 @@ def full(
                 ),
             ),
             ("Ran", f"{run['started']} to {run['finished']}"),
-            ("Settings", ", ".join(f"{k}={v}" for k, v in run["settings"].items())),
+            (
+                "Settings",
+                ", ".join(f"{k}={v}" for k, v in run["settings"].items())
+                + (
+                    f" ({run['outputs']['iterations_note']})"
+                    if (run.get("outputs") or {}).get("iterations_note")
+                    else ""
+                ),
+            ),
             (
                 "Loop",
                 (
@@ -1746,7 +1754,9 @@ def _worst_line(run: dict) -> str:
 #: Outputs that say how a study went, not what it measured: its status,
 #: checks and sweep points say the same, so a table of results skips them.
 _BOOKKEEPING = {
+    "about",
     "iterations_in_final_analysis",
+    "iterations_note",
     "modes_checked",
     "modes_swapped",
     "off_target",
@@ -1754,8 +1764,11 @@ _BOOKKEEPING = {
     "points",
     "points_done",
     "simulation_only",
+    "solves",
     "started_from",
+    "unconverged",
     "unjudged",
+    "units",
 }
 
 

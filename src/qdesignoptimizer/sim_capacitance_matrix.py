@@ -215,11 +215,25 @@ def save_ansys_picture(
 FIELD_QUANTITY = "Mag_E"
 
 
+def _label_picture(path: str, text: str):
+    """``text`` written in the picture's upper left corner."""
+    try:
+        from PIL import Image, ImageDraw
+
+        with Image.open(path) as opened:
+            image = opened.convert("RGB")
+        ImageDraw.Draw(image).text((12, 10), text, fill=(0, 0, 0))
+        image.save(path)
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        log.warning("No label written in %s: %s", path, error)
+
+
 def save_field_pictures(
     renderer,
     setup_name: str,
     modes: Mapping[str, int],
     path_of: Callable[[str], Optional[str]],
+    labels: Optional[Mapping[str, str]] = None,
 ) -> List[str]:
     """Save a picture of each eigenmode's field: the size of its electric
     field, |E|, on the chips' surface, drawn over the model from above as
@@ -237,6 +251,8 @@ def save_field_pictures(
             counted from 0 (in the order of frequency).
         path_of (Callable): A mode's name to the .png file for it; None saves
             none for it.
+        labels (Mapping, optional): Each mode's text written in its picture's
+            upper left corner; by default its name and eigenmode number.
 
     Returns:
         The paths of the pictures saved.
@@ -262,6 +278,11 @@ def save_field_pictures(
             if not any(plot in made for plot in plots):
                 raise RuntimeError("Ansys made no field plot")
             if save_ansys_picture(renderer, path, with_chips=True):
+                _label_picture(
+                    path,
+                    (labels or {}).get(mode)
+                    or f"{mode}: |E| of eigenmode {int(index) + 1}",
+                )
                 saved.append(path)
         except Exception as error:  # pylint: disable=broad-exception-caught
             log.warning("No field picture of %s saved to %s: %s", mode, path, error)

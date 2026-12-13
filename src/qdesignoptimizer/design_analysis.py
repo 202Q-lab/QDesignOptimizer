@@ -671,6 +671,7 @@ class DesignAnalysis:
             self.renderer,
             self.output_path(EIGENMODE_FOLDER, f"model_{self._output_iteration()}.png"),
         )
+        self._record_eigenmode_setup()
 
         # run eigenmode analysis
         self.setup.analyze()
@@ -683,7 +684,7 @@ class DesignAnalysis:
 
         self._identify_modes(eig_results)
         self._save_passes()
-        self._save_field_pictures()
+        self._save_field_pictures(eig_results)
         self._update_optimized_params(eig_results)
 
         return eig_results
@@ -1027,6 +1028,14 @@ class DesignAnalysis:
         study_outputs.note_missing(
             [picture, passes, passes and passes[: -len(".svg")] + ".json"], iteration
         )
+        eigenmode_picture = self.output_path(EIGENMODE_FOLDER, f"model_{iteration}.png")
+        if study_outputs.same_file(picture, eigenmode_picture):
+            self._note(
+                folder,
+                f"iteration {iteration}: model_{iteration}.png is the same picture "
+                "as the eigenmode's: the same components, ports and buffers, "
+                "seen from above (the driven-modal design is a design of its own)",
+            )
         fit_result = scattering_study.fit_resonator(
             scattering_study.port_list, eig_freq
         )
@@ -1244,6 +1253,13 @@ class DesignAnalysis:
                 kappa, Sij = self._run_scattering_study(mode, scattering_study, number)
                 # None if no resonance was fitted, then the earlier kappa is kept
                 if kappa is not None:
+                    before = self.system_optimized_params.get(param(mode, KAPPA))
+                    log.info(
+                        "Kappa of %s: the scattering fit's %.4g Hz replaces %s",
+                        mode,
+                        kappa,
+                        f"{before:.4g} Hz" if isinstance(before, float) else before,
+                    )
                     self.system_optimized_params[param(mode, KAPPA)] = kappa
                 iteration_result["scattering_parameters_kappa"].append(
                     (param(mode, KAPPA), kappa)
@@ -1442,7 +1458,14 @@ class DesignAnalysis:
                     )
                     if studies
                 },
-                also=self._fine_mesh_record(),
+                also={
+                    **self._fine_mesh_record(),
+                    "tables": {
+                        "chi_MHz_<n>.csv": "pyEPR's cross-Kerr chi between two "
+                        "modes, MHz; on the diagonal each mode's anharmonicity "
+                        "(self-Kerr)",
+                    },
+                },
             )
         for number, chained in enumerate(study.capacitance_matrix_studies or [], 1):
             study_outputs.write_study(
@@ -1473,6 +1496,41 @@ class DesignAnalysis:
                         or {}
                     ),
                     **(getattr(chained, "render_qiskit_metal_kwargs", None) or {}),
+                },
+            )
+
+    def _record_eigenmode_setup(self):
+        """The eigenmode setup as Ansys has it just before the solve, read
+        back: in study.log (qiskit-metal logs only its default) and, with an
+        output folder, ``eigenmode/solver_setup_<n>.json``."""
+        setup = {}
+        for name in (
+            "n_modes",
+            "passes",
+            "delta_f",
+            "pct_refinement",
+            "min_freq",
+            "basis_order",
+        ):
+            try:
+                setup[name] = getattr(self.setup, name)
+            except Exception:  # noqa: BLE001 -- not the simulation
+                continue
+        log.info("Eigenmode setup solved with (read back from Ansys): %s", setup)
+        if self.output_folder:
+            study_outputs.write_json(
+                self.output_path(
+                    EIGENMODE_FOLDER, f"solver_setup_{self._output_iteration()}.json"
+                ),
+                {
+                    "about": "the HFSS eigenmode setup read back from Ansys just "
+                    "before the solve; delta_f and pct_refinement in %, min_freq "
+                    "in GHz",
+                    **{
+                        k: v
+                        for k, v in setup.items()
+                        if isinstance(v, (int, float, str))
+                    },
                 },
             )
 
@@ -1616,7 +1674,10 @@ class DesignAnalysis:
             or self.output_path(*folder, f"matrix_fF_{iteration}.csv"),
             study_outputs.write_json(
                 self.output_path(*folder, f"result_{iteration}.json"),
-                study_outputs.capacitance_result(study),
+                {
+                    **study_outputs.capacitance_result(study),
+                    **self._capacitance_context(study),
+                },
             )
             or self.output_path(*folder, f"result_{iteration}.json"),
             self.output_path(*folder, f"model_{iteration}.png"),
@@ -1625,6 +1686,52 @@ class DesignAnalysis:
         ]
         study_outputs.note_missing(files, iteration)
         self._note(folder, f"iteration {iteration}: done")
+
+    def _capacitance_context(self, study) -> dict:
+        """What a reader of a capacitance study's ``result_<n>.json`` needs
+        beside its numbers: the mode they belong to, the frequency they
+        were worked out at (the study's ``mode_freq_GHz``) beside the one
+        this iteration's eigenmode solve found for that mode, and the
+        scattering study whose fitted kappa replaces this one."""
+        out: dict = {}
+        mode = getattr(study, "mode", None)
+        if mode is None:
+            return out
+        out["mode"] = str(mode)
+        used = getattr(study, "mode_freq_GHz", None)
+        if isinstance(used, (int, float)):
+            out["mode_freq_GHz"] = float(used)
+            out["mode_freq_from"] = "the study's mode_freq_GHz"
+        try:
+            if self.eig_result is not None:
+                simulated = float(self._get_eigenmode_result(mode)["Freq. (GHz)"])
+                out["simulated_mode_freq_GHz"] = simulated
+        except Exception:  # noqa: BLE001 -- no eigenmode result of it
+            pass
+        if "mode_freq_GHz" in out and "simulated_mode_freq_GHz" in out:
+            off = out["mode_freq_GHz"] / out["simulated_mode_freq_GHz"] - 1
+            if abs(off) > 0.02:
+                out["note"] = (
+                    f"worked out at {out['mode_freq_GHz']:.4g} GHz, "
+                    f"{off:+.0%} from the {out['simulated_mode_freq_GHz']:.4g} "
+                    "GHz this iteration's eigenmode solve found"
+                )
+        if getattr(study, "get_decay_parameter_type", None) and (
+            study.get_decay_parameter_type() == KAPPA
+        ):
+            for number, scattering in enumerate(
+                self.mini_study.scattering_parameters_studies or [], 1
+            ):
+                if scattering.component_of_interest == mode:
+                    out["replaced_by"] = f"scattering/{number}"
+                    out["used"] = (
+                        f"no, if scattering/{number} fits a resonance: its "
+                        "kappa replaces this one (its result_<n>.json says)"
+                    )
+                    break
+            else:
+                out["used"] = "yes: the iteration's kappa of this mode"
+        return out
 
     def _save_scattering_result(self, number, mode, study, center_ghz, fit):
         """With an output folder: scattering study ``number``'s
@@ -1636,12 +1743,24 @@ class DesignAnalysis:
             return
         iteration = self._output_iteration()
         folder = (SCATTERING_FOLDER, str(number))
+        bandwidth = getattr(study, "bandwidth", None)
+        points = getattr(study, "counts", None)
         data = {
             "mode": str(mode),
             "center_frequency_GHz": center_ghz,
-            "bandwidth_GHz": getattr(study, "bandwidth", None),
-            "points": getattr(study, "counts", None),
+            "center_from": "this iteration's eigenmode frequency of the mode",
+            "bandwidth_GHz": bandwidth,
+            "points": points,
         }
+        step_kHz = None
+        if (
+            isinstance(bandwidth, (int, float))
+            and isinstance(points, int)
+            and points > 1
+        ):
+            step_kHz = bandwidth * 1e6 / (points - 1)
+            data["step_kHz"] = step_kHz
+        data["solver_setup"] = getattr(study, "_solver_setup", None)
         if fit is None:
             data["fit"] = None
             data["kappa_Hz"] = None
@@ -1656,6 +1775,14 @@ class DesignAnalysis:
                 if isinstance(v, (int, float)) and not isinstance(v, bool)
             }
             data["kappa_Hz"] = fit["fr"] * 1e9 / fit["Ql"]
+            if step_kHz is not None and step_kHz > data["kappa_Hz"] / 1e3 / 3:
+                data["warning"] = (
+                    f"the sweep's step, {step_kHz:.3g} kHz, is more than a third "
+                    f"of the fitted linewidth, {data['kappa_Hz'] / 1e3:.3g} kHz: "
+                    "few points lie in the resonance; more points or a narrower "
+                    "bandwidth fit it better"
+                )
+                self._note(folder, f"iteration {iteration}: {data['warning']}")
         path = self.output_path(*folder, f"result_{iteration}.json")
         study_outputs.write_json(path, data)
         study_outputs.note_missing([path], iteration)
@@ -1688,9 +1815,10 @@ class DesignAnalysis:
             for mode in modes
         }
 
-    def _save_field_pictures(self):
+    def _save_field_pictures(self, eig_results=None):
         """With an output folder: each simulated mode's electric field,
-        ``eigenmode/<mode>_field_<iteration>.png``."""
+        ``eigenmode/<mode>_field_<iteration>.png``, labelled with its mode,
+        eigenmode number and frequency."""
         if not self.output_folder:
             return
         paths = self._field_paths(self._output_iteration())
@@ -1699,7 +1827,16 @@ class DesignAnalysis:
         except Exception as error:  # noqa: BLE001 -- a picture is not the study
             log.warning("No field pictures saved: %s", error)
             return
-        save_field_pictures(self.renderer, setup_name, modes, paths.get)
+        labels = {}
+        for mode, index in modes.items():
+            label = f"{mode}: |E| of eigenmode {int(index) + 1}"
+            try:
+                freq = float(eig_results["Freq. (GHz)"].iloc[int(index)])
+                label += f", {freq:.4f} GHz"
+            except Exception:  # noqa: BLE001 -- the label without it
+                pass
+            labels[mode] = label + f", iteration {self._output_iteration()}"
+        save_field_pictures(self.renderer, setup_name, modes, paths.get, labels)
 
     def output_path(self, *parts: str) -> Optional[str]:
         """Where the file ``parts`` (under the output folder, e.g.
