@@ -462,6 +462,9 @@ ran from (`inputs/` as queued, `resolved/` as run), the project's code it
 ran with (`code/`), `result.json`,
 `study.log`, `convergence.png`, a picture of what it simulated, and QDO's
 own `.npy` and `_design_variables.json`.
+`resolved/` is what the study ran with: it is copied before the solve,
+which may write into the top-level files, and keeps `r.json` (what the
+study read of other studies' results).
 
 ### What a study simulates
 
