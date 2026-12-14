@@ -79,7 +79,7 @@ markers = [
 ]
 
 [[tool.mypy.overrides]]
-module = ["qiskit_metal.*", "matplotlib.*", "pyEPR.*", "pyaedt.*", "ansys.*", "scipy.*", "resonator_tools.*", "yaml.*"]
+module = ["qiskit_metal.*", "matplotlib.*", "pyEPR.*", "pyaedt.*", "ansys.*", "scipy.*", "resonator_tools.*", "yaml.*", "shapely.*"]
 ignore_missing_imports = true
 
 [tool.mypy]

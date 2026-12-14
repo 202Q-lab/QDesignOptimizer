@@ -83,13 +83,32 @@ def _rename(source: Path, dest: Path, tries: int = 50) -> None:
             time.sleep(0.1)
 
 
+#: Names Windows keeps for devices, with any extension.
+_DEVICES = re.compile(r"^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$", re.IGNORECASE)
+
+
+def is_name(name: str) -> bool:
+    """Whether ``name`` is one folder's or file's name, on Windows too:
+    no path (``a/b``, ``..``), no drive or stream (``D:x``, ``x:y``), no
+    device (``CON``) and nothing Windows would rename (a trailing dot or
+    space)."""
+    text = str(name)
+    return not (
+        text.strip() in ("", ".", "..")
+        or re.search(r'[/\\:*?"<>|\x00-\x1f]', text)
+        or text != text.strip()
+        or text.endswith(".")
+        or _DEVICES.match(text)
+    )
+
+
 def check_id(job_id: str) -> None:
     """Refuse an id that is not one folder's name.
 
     Raises:
         QueueError: For an empty one, ``.``, ``..`` or a path.
     """
-    if str(job_id).strip() in ("", ".", "..") or re.search(r"[/\\]", str(job_id)):
+    if not is_name(job_id):
         raise QueueError(f"{str(job_id)!r} is not a study's id")
 
 
@@ -143,9 +162,21 @@ class FolderQueue:
                 and e.is_dir()
                 and os.path.isfile(os.path.join(e.path, JOB_FILE))
             )
-        listed = st.read_json(self.queue_dir / ORDER_FILE) or []
+        listed = self._order_ids()
         order = [i for i in listed if i in folders]
         return order + [f for f in folders if f not in order]
+
+    def _order_ids(self) -> list:
+        """``order.json``'s ids; none when it does not read (damaged, or
+        not a list): the studies are then in the order of their names,
+        and the next write of the order mends the file."""
+        try:
+            listed = st.read_json(self.queue_dir / ORDER_FILE)
+        except (OSError, ValueError):
+            return []
+        if not isinstance(listed, list):
+            return []
+        return [i for i in listed if isinstance(i, str)]
 
     def folder(self, job_id: str) -> Path:
         """The queued folder of an id.
@@ -173,7 +204,7 @@ class FolderQueue:
         while the runner checks it, and goes back to the queue, at its
         place, if it may not start (a failed check, a hold). Call holding
         ``order_guard()``."""
-        listed = st.read_json(self.queue_dir / ORDER_FILE) or []
+        listed = self._order_ids()
         st.write_json(
             self.queue_dir / ORDER_FILE,
             keep_listed(list(order), listed, self.claimed_ids()),
@@ -365,7 +396,7 @@ class FolderQueue:
         folder = self.folder(job_id)
         if not folder.is_dir():
             raise QueueError(f"{job_id} is not queued")
-        if "/" in name or "\\" in name or name.startswith("."):
+        if not is_name(name) or name.startswith("."):
             raise QueueError(f"{name!r} is not a file name")
         path = folder / name
         try:
@@ -385,7 +416,7 @@ class FolderQueue:
         folder = self.folder(job_id)
         if not folder.is_dir():
             raise QueueError(f"{job_id} is not queued")
-        if "/" in name or "\\" in name or name.startswith("."):
+        if not is_name(name) or name.startswith("."):
             raise QueueError(f"{name!r} is not a file name")
         try:
             (folder / name).unlink()
@@ -424,6 +455,15 @@ class FolderQueue:
     def release(self, claimed: Path, job_id: str) -> None:
         """Return a claimed study to the queue, where it was."""
         self.clear_stray(job_id)
+        # Under the order's lock: an add, move or removal that listed the
+        # queue while this one was claimed writes its order first, with
+        # this one kept at its place, and not after, without it.
+        try:
+            with st.order_guard():
+                _rename(Path(claimed), self.folder(job_id))
+                return
+        except st.QueueBusy:
+            pass  # better back at the end of the queue than left claimed
         _rename(Path(claimed), self.folder(job_id))
 
     def cut_off(self) -> list[Path]:

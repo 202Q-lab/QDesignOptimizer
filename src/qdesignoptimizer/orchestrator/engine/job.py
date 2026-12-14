@@ -491,7 +491,7 @@ def dump_yaml(data: Any, header: str | None = None) -> str:
         data,
         Dumper=_Dumper,
         sort_keys=False,
-        allow_unicode=False,
+        allow_unicode=True,  # å, µ, → as themselves; files are UTF-8
         width=79,
         default_flow_style=False,
     )

@@ -23,7 +23,13 @@ def values_text(key: str, values: dict) -> str:
     shown = {k: v for k, v in values.items() if (k, v) != ("n", number_in(key))}
     if not shown:
         return ""
-    text = yaml.safe_dump(shown, default_flow_style=True, sort_keys=False, width=10**6)
+    text = yaml.safe_dump(
+        shown,
+        default_flow_style=True,
+        sort_keys=False,
+        width=10**6,
+        allow_unicode=True,
+    )
     return text.strip()[1:-1]
 
 

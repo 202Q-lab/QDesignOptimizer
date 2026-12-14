@@ -33,12 +33,16 @@ NAMES: dict[str, tuple[float, tuple[float, ...]]] = {
     "nm": (1e-9, _L),
     "um": (1e-6, _L),
     "µm": (1e-6, _L),
+    # The Greek letter: Python reads the micro sign of an identifier as it
+    # (NFKC), so ``55*µm`` in an expression arrives as this name.
+    "\u03bcm": (1e-6, _L),
     "mm": (1e-3, _L),
     "m": (1.0, _L),
     "s": (1.0, _T),
     "ms": (1e-3, _T),
     "us": (1e-6, _T),
     "µs": (1e-6, _T),
+    "\u03bcs": (1e-6, _T),
     "ns": (1e-9, _T),
     "Hz": (1.0, _PER_T),
     "kHz": (1e3, _PER_T),
@@ -123,7 +127,7 @@ def _join(a: str, op: str, b: str) -> str:
     return f"{a}{op}{b}"
 
 
-_FACTOR = re.compile(r"^\s*([A-Za-zµ]+|1)\s*(?:\^\s*(-?\d+))?\s*$")
+_FACTOR = re.compile(r"^\s*([A-Za-zµμ]+|1)\s*(?:\^\s*(-?\d+))?\s*$")
 
 
 def parse_unit(text: str | None) -> Unit:
@@ -178,11 +182,16 @@ def parse_quantity(value) -> tuple[float, Unit]:
     if isinstance(value, bool):
         raise UnitError(f"{value!r} is not a quantity")
     if isinstance(value, (int, float)):
+        if not math.isfinite(value):
+            raise UnitError(f"{value!r} is not a finite number")
         return float(value), DIMENSIONLESS
     match = _QUANTITY.match(str(value))
     if not match:
         raise UnitError(f"cannot read {value!r} as <number>[ ]<unit>")
-    return float(match.group(1)), parse_unit(match.group(2))
+    number = float(match.group(1))
+    if not math.isfinite(number):
+        raise UnitError(f"{value!r} is not a finite number")
+    return number, parse_unit(match.group(2))
 
 
 def convert(value: float, unit: Unit | str, to: Unit | str) -> float:

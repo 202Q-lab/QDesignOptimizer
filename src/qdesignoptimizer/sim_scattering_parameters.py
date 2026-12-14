@@ -1,6 +1,6 @@
 """Study class for driven-modal scattering parameter simulations."""
 
-from typing import Callable, List, Optional
+from typing import Any, Callable, List, Optional
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -240,7 +240,7 @@ class ScatteringParametersStudy:
         scattering_analysis_renderer.pinfo.design.delete_setup("Setup_QDO")
         # The scattering result says what it solved with (private: not a
         # setting of the study, which its study.yaml records).
-        self._solver_setup = {
+        self._solver_setup: dict[str, Any] = {
             "max_delta_s": 0.001,
             "min_passes": self.passes,
             "max_passes": self.passes,

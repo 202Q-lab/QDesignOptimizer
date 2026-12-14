@@ -942,7 +942,10 @@ class Runner:
                 record.update(status=st.DONE, message=step.message)
                 record.update(_last_iteration(place))
                 record["outputs"] = dict(step.outputs)
-            except Exception as exc:  # noqa: BLE001 -- the point fails, the rest run
+            except (
+                Exception,
+                SystemExit,
+            ) as exc:  # noqa: BLE001 -- the point fails, the rest run
                 if self._watcher is not None and self._watcher.ended:
                     record.update(status="interrupted", message="cut off")
                 else:
@@ -1092,7 +1095,7 @@ class Runner:
                 analysed = analyse(folder, job)
                 assert result is not None
                 failures.extend(self._take_analysis(record, result, analysed))
-        except Exception as exc:  # noqa: BLE001 -- the study fails, not
+        except (Exception, SystemExit) as exc:  # noqa: BLE001 -- the study fails, not
             if not watcher.ended:  # cut off on request: said below, no trace
                 log.exception("%s raised", shown)  # the runner
             failures.append(f"{type(exc).__name__}: {exc}")

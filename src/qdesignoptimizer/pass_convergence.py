@@ -24,7 +24,7 @@ import json
 import math
 import tempfile
 from pathlib import Path
-from typing import Mapping
+from typing import Any, Mapping
 
 from qdesignoptimizer.logger import log
 
@@ -118,7 +118,11 @@ def eigenmode_passes(setup, modes: Mapping[str, int], limit=None) -> dict:
     """An eigenmode solve's convergence: the table, and each simulated
     mode's frequency per pass when HFSS gives it (``modes``: name ->
     eigenmode index counted from 0)."""
-    data = {"solver": "HFSS eigenmode", "limit": _number(limit), "unit": "%"}
+    data: dict[str, Any] = {
+        "solver": "HFSS eigenmode",
+        "limit": _number(limit),
+        "unit": "%",
+    }
     data.update(_table(setup))
     try:
         data["frequencies_GHz"] = _frequencies(setup, modes)
@@ -128,9 +132,16 @@ def eigenmode_passes(setup, modes: Mapping[str, int], limit=None) -> dict:
     return data
 
 
-def capacitance_passes(setup, limit=None) -> dict:
-    """A Q3D capacitance solve's convergence table."""
-    data = {"solver": "Q3D capacitance", "limit": _number(limit), "unit": "%"}
+def capacitance_passes(setup, limit=None, min_converged: int = 1) -> dict:
+    """A Q3D capacitance solve's convergence table, and how many passes
+    in a row must be within the limit (``min_converged``; Q3D's setup in
+    qiskit-metal asks for 2)."""
+    data: dict[str, Any] = {
+        "solver": "Q3D capacitance",
+        "limit": _number(limit),
+        "unit": "%",
+        "min_converged": int(min_converged),
+    }
     data.update(_table(setup))
     return data
 
@@ -176,20 +187,19 @@ def plot_passes(data: dict, path: str, title: str = "") -> str:
     """The convergence as a small SVG (text kept as text): the change
     between passes against the limit and the mesh size, and above it each
     mode's frequency when there are any."""
-    import matplotlib
-
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
+    # Without pyplot: the plot goes to a file, and the backend of the
+    # session (a notebook's inline figures) is left as it is.
+    from matplotlib import rc_context
+    from matplotlib.figure import Figure
     from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
 
     frequencies = {m: v for m, v in (data.get("frequencies_GHz") or {}).items() if v}
     passes = data["passes"]
     unit = " %" if data.get("unit", "%") == "%" else ""
-    with plt.rc_context({"svg.fonttype": "none", "svg.hashsalt": "qdo"}):
+    with rc_context({"svg.fonttype": "none", "svg.hashsalt": "qdo"}):
         rows = 2 if frequencies else 1
-        fig, axes = plt.subplots(
-            rows, 1, figsize=(5.6, 2.5 * rows + 0.6), sharex=True, squeeze=False
-        )
+        fig = Figure(figsize=(5.6, 2.5 * rows + 0.6))
+        axes = fig.subplots(rows, 1, sharex=True, squeeze=False)
         axes = [a for (a,) in axes]
         if frequencies:
             top = axes[0]
@@ -302,7 +312,6 @@ def plot_passes(data: dict, path: str, title: str = "") -> str:
             fig.suptitle("\n".join(s for s in (title, said) if s), fontsize=9)
         fig.tight_layout()
         fig.savefig(path, format="svg", metadata={"Date": None})
-        plt.close(fig)
     return path
 
 

@@ -37,7 +37,11 @@ def flow(value) -> str:
     if not value:
         return ""
     return yaml.safe_dump(
-        value, default_flow_style=True, width=10**6, sort_keys=False
+        value,
+        default_flow_style=True,
+        width=10**6,
+        sort_keys=False,
+        allow_unicode=True,
     ).strip()[1:-1]
 
 
@@ -69,7 +73,13 @@ def _arg_text(value, kind: str) -> str:
     if isinstance(value, str):
         return value
     return (
-        yaml.safe_dump(value, default_flow_style=True, width=10**6, sort_keys=False)
+        yaml.safe_dump(
+            value,
+            default_flow_style=True,
+            width=10**6,
+            sort_keys=False,
+            allow_unicode=True,
+        )
         .split("\n...")[0]
         .strip()
     )
@@ -312,7 +322,9 @@ def _params_text(value) -> str:
         return ""
     if not isinstance(value, dict):
         return str(value)
-    return yaml.safe_dump(value, sort_keys=False, width=10**6).strip()
+    return yaml.safe_dump(
+        value, sort_keys=False, width=10**6, allow_unicode=True
+    ).strip()
 
 
 def own_summary(extra: dict) -> str:

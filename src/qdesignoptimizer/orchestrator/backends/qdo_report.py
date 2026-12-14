@@ -105,7 +105,8 @@ def table(
     from . import qdo_modes
 
     modes = modes or {}
-    found, notes = [], []
+    found: list = []
+    notes: list[str] = []
     gap = (
         _process_number(fabrication, "gap_ueV", ALUMINIUM_GAP_EV * 1e6, "µeV", notes)
         * 1e-6
@@ -274,7 +275,7 @@ def _process_number(
     import math
 
     given = fabrication.get(name)
-    if given in (None, ""):
+    if given is None or given == "":
         return default
     try:
         number = float(given)

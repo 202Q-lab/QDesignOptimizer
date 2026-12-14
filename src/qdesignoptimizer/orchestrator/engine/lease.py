@@ -29,8 +29,12 @@ from pathlib import Path
 from . import state as st
 
 LEASE_FILE = ".editing.json"
-#: Seconds a lease lasts unless renewed.
-LEASE_S = 15.0
+#: Seconds a lease lasts unless renewed. The GUI renews it from the page
+#: every two seconds, but a browser lets a tab in the background run its
+#: timers about once a minute: a lease shorter than that lapses while its
+#: holder is still editing, and the runner starts the study half edited.
+#: A tab closed without Done holds its study this long.
+LEASE_S = 150.0
 
 
 class LeaseHeld(RuntimeError):
@@ -63,9 +67,13 @@ def read_lease(folder: Path) -> dict | None:
         data = st.read_json(path)
     except (OSError, ValueError):
         return None
-    if not isinstance(data, dict) or float(data.get("until") or 0) < time.time():
+    if not isinstance(data, dict):
         return None
-    return data
+    try:
+        until = float(data.get("until") or 0)
+    except (TypeError, ValueError):
+        return None  # written by hand, and not a time: no lease
+    return data if until >= time.time() else None
 
 
 def describe(lease: dict) -> str:

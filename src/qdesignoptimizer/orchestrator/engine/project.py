@@ -391,9 +391,10 @@ class Project:
             try:
                 if isinstance(value, bool):
                     raise ValueError
-                numbers[name] = float(value)
-                if not math.isfinite(numbers[name]):
+                number = float(value)
+                if not math.isfinite(number):
                     raise ValueError
+                numbers[name] = number
             except (TypeError, ValueError):
                 raise QueueError(
                     f"{name}: {value!r} is not a number (targets are plain "
@@ -808,7 +809,7 @@ class Project:
             dest.write_order(order)
             source.write_order([i for i in source.ids() if i != job_id])
         # A lease came along: it was for where the study was (its editor
-        # follows the key, which changed), and would block it for 15 s.
+        # follows the key, which changed), and would block it until it lapsed.
         drop_lease(dest.folder(job_id))
 
     def add(

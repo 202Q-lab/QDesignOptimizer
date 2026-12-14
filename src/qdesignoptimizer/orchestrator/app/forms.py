@@ -152,7 +152,11 @@ def show(value: Any) -> Any:
     if isinstance(value, (int, float, str)):
         return str(value)
     return yaml.safe_dump(
-        value, default_flow_style=True, sort_keys=False, width=10**6
+        value,
+        default_flow_style=True,
+        sort_keys=False,
+        width=10**6,
+        allow_unicode=True,
     ).strip()
 
 

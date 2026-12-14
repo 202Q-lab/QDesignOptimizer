@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 from pathlib import Path
 from typing import Any
@@ -191,7 +192,8 @@ def _set_problems(where: str, block: Any, need_range: bool) -> list[str]:
 def _normal_set(block: Any) -> dict[str, dict]:
     return {
         str(k): ({"value": v} if isinstance(v, str) else dict(v))
-        for k, v in (block or {}).items()
+        for k, v in (block if isinstance(block, dict) else {}).items()
+        if isinstance(v, (str, dict))
     }
 
 
@@ -892,7 +894,11 @@ def _verdict(state: dict, record: dict) -> tuple[str, dict]:
     if not judged["ok"]:
         return "not met", judged
     error = judged.get("error")
-    if error is not None and error > judged["tolerance"]:
+    # An error that is not known (NaN, or declared and not given) does
+    # not count as within tolerance.
+    unknown = judged.get("error_unknown") or value.get("error_unknown")
+    if unknown or (error is not None and not error <= judged["tolerance"]):
+        judged["error_unknown"] = bool(unknown) or error != error
         return UNRESOLVED, judged
     return CONVERGED, judged
 
@@ -902,11 +908,15 @@ def _line(judged: dict) -> str:
         return judged.get("output", "")
     if judged.get("kind") == "rel":
         text = f"{judged['output']} {judged['deviation'] * 100:+.1f}%"
-        if judged.get("error") is not None:
+        if judged.get("error_unknown"):
+            text += " ± unknown"
+        elif judged.get("error") is not None:
             text += f" ± {judged['error'] * 100:.1f}%"
         return text + f" (tol {judged['tolerance'] * 100:g}%)"
     text = f"{judged['output']} {judged['deviation']:+.4g}"
-    if judged.get("error") is not None:
+    if judged.get("error_unknown"):
+        text += " ± unknown"
+    elif judged.get("error") is not None:
         text += f" ± {judged['error']:.3g}"
     return text + f" (tol {judged['tolerance']:.3g})"
 
@@ -1066,6 +1076,9 @@ def _evaluate(project, state: dict, block: dict) -> tuple[dict, dict]:
         else:
             number, given = units.parse_quantity(raw)
             value = units.convert(number, given, unit)
+        if not math.isfinite(value):
+            # Not written: a store with it would stop every later study.
+            raise ValueError(f"{name}: {raw!r} gives {value}, not a finite number")
         note = {"computed": value}
         rng = item.get("range")
         if rng:

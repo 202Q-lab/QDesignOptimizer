@@ -18,6 +18,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from html import escape
 from pathlib import Path
+from urllib.parse import unquote
 
 BROWSER_ENV = "QDO_PDF_BROWSER"
 TIMEOUT_SECONDS = 120
@@ -139,9 +140,9 @@ def page(markdown: str, folder: Path, scratch: Path) -> str:
     text = _MERMAID.sub("", markdown)
 
     def image(match: re.Match) -> str:
-        parts = _page_parts(folder / match[2], scratch) or _within_reach(
-            folder / match[2], scratch
-        )
+        # The link is written as a URL (a space is %20): the file is not.
+        picture = folder / unquote(match[2])
+        parts = _page_parts(picture, scratch) or _within_reach(picture, scratch)
         return "\n\n".join(f"![{match[1]}]({p.as_uri()})" for p in parts) or match[0]
 
     body = _html(_IMAGE.sub(image, text))

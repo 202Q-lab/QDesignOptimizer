@@ -553,7 +553,7 @@ def save_fabrication(project, values: dict[str, str]) -> Path:
         "# Optional, for Rn: gap_ueV, the film's superconducting gap (206\n"
         "# unless given) and resistance_ratio, the junction's resistance cold\n"
         "# over the one measured at room temperature (1.27 unless given).\n"
-        + (yaml.safe_dump(kept, sort_keys=True) if kept else ""),
+        + (yaml.safe_dump(kept, sort_keys=True, allow_unicode=True) if kept else ""),
         encoding="utf-8",
     )
     return path
@@ -1378,8 +1378,17 @@ def write(project, runs: list[dict], made: dict | None) -> Path:
     ``design_picture_name``), the study flow's picture
     (``study_flow.png``) and the table into ``out/reports/<now>/``; the
     folder."""
-    folder = Path(project.out) / REPORTS / time.strftime("%Y-%m-%dT%H-%M-%S")
-    folder.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y-%m-%dT%H-%M-%S")
+    folder = Path(project.out) / REPORTS / stamp
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    again = 1
+    while True:  # a second report within the second gets its own folder
+        try:
+            folder.mkdir()
+            break
+        except FileExistsError:
+            again += 1
+            folder = folder.with_name(f"{stamp}_{again}")
     found = designs(runs)
     for n, picture in enumerate((made or {}).get("pictures") or []):
         if save_table_picture(picture, folder / table_picture_name(n)):

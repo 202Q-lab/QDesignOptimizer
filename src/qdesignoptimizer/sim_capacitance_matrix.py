@@ -47,6 +47,15 @@ PICTURE_CS = "qdo_picture_view"
 AXIS_MARKER_CORNER = (0.12, 0.86)
 
 
+def _min_converged(lom_analysis) -> int:
+    """How many passes in a row Q3D's setup wants within the limit (2 in
+    qiskit-metal's, which QDO leaves as it is); 1 when it does not say."""
+    try:
+        return max(1, int(lom_analysis.sim.setup.min_converged_passes))
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return 1
+
+
 def _turn_view(modeler) -> Optional[str]:
     """Make ``PICTURE_CS`` the working coordinate system; the one before,
     to put back (``_turn_back``), or None when Ansys would not (then the
@@ -514,7 +523,9 @@ class CapacitanceMatrixStudy:
         stem = os.path.splitext(os.path.basename(str(picture)))[0]
         save_passes(
             lambda: capacitance_passes(
-                lom_analysis.sim.renderer.pinfo.setup, self.percent_error
+                lom_analysis.sim.renderer.pinfo.setup,
+                self.percent_error,
+                _min_converged(lom_analysis),
             ),
             passes_path(picture),
             f"Q3D capacitance solve, {type(self).__name__}"

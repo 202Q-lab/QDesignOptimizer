@@ -256,7 +256,8 @@ def make_point(
             k: v for k, v in given.items() if isinstance(v, str) and v.startswith("=")
         }
         (folder / params_file).write_text(
-            yaml.safe_dump({**ran, **own}, sort_keys=False), encoding="utf-8"
+            yaml.safe_dump({**ran, **own}, sort_keys=False, allow_unicode=True),
+            encoding="utf-8",
         )
     return folder
 

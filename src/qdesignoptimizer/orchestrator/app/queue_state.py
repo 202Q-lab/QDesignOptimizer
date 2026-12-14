@@ -21,7 +21,6 @@ import subprocess
 import sys
 import threading
 import time
-from collections import deque
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -72,7 +71,7 @@ from ..engine.lease import (
     take_lease,
 )
 from ..engine.project import Project
-from ..engine.queue import QueueError
+from ..engine.queue import QueueError, check_id
 from ..engine.runner import ACTIVE_FILE
 from ..engine.workspace import Workspace, find_adapters, open_workspace, user_home
 from . import forms, template_inputs
@@ -309,6 +308,10 @@ class Bridge:
             project = self._project_named(held[0], key)
             scoped = _Scoped(project, project.hold)
             scoped.key_prefix = str(key).rsplit("/", 1)[0]
+            try:
+                check_id(held[1])
+            except QueueError as exc:
+                raise GuiError(str(exc)) from exc
             return scoped, held[1]
         return self._loc(key)
 
@@ -1050,8 +1053,12 @@ class Bridge:
                 for folder in folders
             ],
             "rounds": _loop_rounds(state),
-            "edit_yaml": yaml.safe_dump(editable, sort_keys=False, width=100),
-            "spec_yaml": yaml.safe_dump(state["spec"], sort_keys=False, width=100),
+            "edit_yaml": yaml.safe_dump(
+                editable, sort_keys=False, width=100, allow_unicode=True
+            ),
+            "spec_yaml": yaml.safe_dump(
+                state["spec"], sort_keys=False, width=100, allow_unicode=True
+            ),
         }
 
     def loop_entry_view(self, key: str) -> dict[str, Any]:
@@ -1590,8 +1597,18 @@ class Bridge:
         path = self.workspace.state_dir / st.LOG_FILE
         if not path.exists():
             return ""
-        with open(path, encoding="utf-8", errors="replace") as handle:
-            return "".join(deque(handle, maxlen=lines))
+        # The end of the file only: the page asks every two seconds, and
+        # the log of a long queue is large.
+        with open(path, "rb") as handle:
+            size = handle.seek(0, os.SEEK_END)
+            start = max(0, size - _LOG_TAIL_BYTES)
+            handle.seek(start)
+            text = handle.read().decode("utf-8", errors="replace")
+        text = text.replace("\r\n", "\n")
+        rows = text.splitlines(keepends=True)
+        if start and rows:
+            rows = rows[1:]  # cut somewhere inside a line
+        return "".join(rows[-lines:])
 
     def describe(self, key: str) -> dict[str, Any]:
         """What a queued study would hand its solver. Rebuilds objects."""
@@ -3094,7 +3111,10 @@ class Bridge:
                 "another runner is already going on this machine; start "
                 "this queue when it is done"
             )
-        if not workspace.ids():
+        # A study a runner that died left claimed is not listed, and goes
+        # back to the queue when a runner starts.
+        claimed = any(p.queue.claimed_ids() for p in workspace.projects.values())
+        if not workspace.ids() and not claimed:
             raise GuiError("the queue is empty")
         if not workspace.refs:
             raise GuiError("this project was not opened from a file")
@@ -3116,7 +3136,7 @@ class Bridge:
             log.flush()
 
             def launch(creationflags):
-                subprocess.Popen(
+                return subprocess.Popen(
                     args,
                     cwd=str(Path.cwd()),
                     stdin=subprocess.DEVNULL,
@@ -3132,11 +3152,26 @@ class Bridge:
                 # solve. A job that forbids breaking away refuses the
                 # flag; then start inside it, as before.
                 try:
-                    launch(flags | subprocess.CREATE_BREAKAWAY_FROM_JOB)
+                    runner = launch(flags | subprocess.CREATE_BREAKAWAY_FROM_JOB)
                 except OSError:
-                    launch(flags)
+                    runner = launch(flags)
             else:
-                launch(flags)
+                runner = launch(flags)
+        # One that ends at once (the wrong environment, a project that
+        # does not load) said why in launch.log, which nobody reads.
+        code = None
+        until = time.monotonic() + _LAUNCH_WAIT_S
+        while callable(getattr(runner, "poll", None)) and time.monotonic() < until:
+            code = runner.poll()
+            if code is not None:
+                break
+            time.sleep(0.1)
+        if code:
+            said = _last_lines(out / "launch.log", 6)
+            raise GuiError(
+                f"the runner ended at once (exit code {code})"
+                + (f": {said}" if said else "")
+            )
         return "runner started"
 
     def stop_now(self) -> str:
@@ -3651,6 +3686,23 @@ def _analysis_choices(project, campaign: str = "") -> dict[str, list]:
     return found
 
 
+#: How much of the runner's log is read for its last lines.
+_LOG_TAIL_BYTES = 256 * 1024
+#: Seconds Start watches the runner it launched for an early end.
+_LAUNCH_WAIT_S = 1.5
+
+
+def _last_lines(path: Path, count: int) -> str:
+    """The last non-empty lines of a text file on one line, "" when it
+    does not read."""
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    rows = [row.strip() for row in text.splitlines() if row.strip()]
+    return " | ".join(row for row in rows[-count:] if not row.startswith("--- "))
+
+
 #: Marks a study on hold in a key: ``@hold/<id>``, or
 #: ``<project>/@hold/<id>`` with several projects open.
 HOLD_MARK = "@hold"
@@ -3728,7 +3780,9 @@ def _points_of(folder: Path) -> list[dict]:
 def _settings_text(value) -> str:
     """A setting as the queue row shows it: YAML in flow style."""
     if isinstance(value, (dict, list)):
-        return yaml.safe_dump(value, default_flow_style=True, width=10**6).strip()
+        return yaml.safe_dump(
+            value, default_flow_style=True, width=10**6, allow_unicode=True
+        ).strip()
     return str(value)
 
 
@@ -3916,7 +3970,11 @@ def _loop_fields(repeat: dict | None) -> dict[str, Any]:
 
     def text(value) -> str:
         return (
-            yaml.safe_dump(value, sort_keys=False, width=100).strip() if value else ""
+            yaml.safe_dump(
+                value, sort_keys=False, width=100, allow_unicode=True
+            ).strip()
+            if value
+            else ""
         )
 
     return {

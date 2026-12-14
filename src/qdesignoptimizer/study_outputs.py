@@ -284,8 +284,10 @@ def capacitance_result(study: Any) -> dict:
 
 def same_file(a: str | None, b: str | None) -> bool:
     """Whether files ``a`` and ``b`` both exist and hold the same bytes."""
+    if not a or not b:
+        return False
     try:
-        return bool(a and b) and Path(a).read_bytes() == Path(b).read_bytes()
+        return Path(a).read_bytes() == Path(b).read_bytes()
     except OSError:
         return False
 

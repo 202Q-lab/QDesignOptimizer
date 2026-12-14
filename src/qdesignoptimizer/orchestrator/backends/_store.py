@@ -12,24 +12,34 @@ from pathlib import Path
 from typing import Any
 
 _TRIES = 50  # ~5 s at 0.1 s
+#: Reads of a file that is not JSON: our own writers replace it whole,
+#: so only an editor saving in place is ever seen half-written. A file a
+#: person saved with a mistake in it is not waited on for seconds.
+_DECODE_TRIES = 3  # ~0.15 s at 0.05 s
 
 
 def read_json(path: Path) -> dict[str, Any]:
     """The file's mapping, or {} when it does not exist.
 
     Retries while Windows refuses the read (the file being replaced
-    this instant by another process).
+    this instant by another process), and briefly when it is not JSON.
     """
     path = Path(path)
+    decode_errors = 0
     for attempt in range(_TRIES):
         try:
             return json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return {}
-        except (PermissionError, json.JSONDecodeError):
+        except PermissionError:
             if attempt == _TRIES - 1:
                 raise
             time.sleep(0.1)
+        except json.JSONDecodeError:
+            decode_errors += 1
+            if decode_errors >= _DECODE_TRIES or attempt == _TRIES - 1:
+                raise
+            time.sleep(0.05)
     return {}
 
 

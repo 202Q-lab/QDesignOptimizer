@@ -222,6 +222,10 @@ class Workspace:
             name, local = key.split("/", 1)
             if name not in self.projects:
                 raise QueueError(f"no project {name!r} is open")
+            # One folder's name, not a path out of the project
+            # (``proj/../x``, ``proj/C:/x``): a completed study's folder
+            # is made from it.
+            check_id(local)
             return self.projects[name], local
         if self.single:
             return next(iter(self.projects.values())), key

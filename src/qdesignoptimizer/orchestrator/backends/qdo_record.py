@@ -744,7 +744,7 @@ def mode_identity(analysis, study) -> tuple[bool, list[str]] | None:
             if any(share is None for share in shares.values()):
                 continue  # no EPR analysis in this iteration
             judged += 1
-            strongest = max(shares, key=lambda m: abs(shares[m]))
+            strongest = max(shares, key=lambda m: abs(shares[m] or 0.0))
             if strongest != mode:
                 swapped.append(
                     f"iteration {n}: the junction of {mode} participates "
@@ -827,11 +827,41 @@ def save_scattering(folder: Path, analysis) -> list[str]:
     return written
 
 
-def convergence_of_solves(folder) -> dict[str, dict]:
+def _last_json(place: Path, stem: str, iteration: int | None) -> dict | None:
+    """The mapping in ``place``'s ``<stem>_<n>.json`` of the last finished
+    iteration: ``n`` at most ``iteration`` (its ``output_iteration``; a
+    higher number is an abandoned one's), the highest ``n`` when that is
+    not known. None for none, or one that is not a JSON mapping (logged:
+    bookkeeping, which never fails a solved study)."""
+    numbered = []
+    for path in place.glob(f"{stem}_*.json"):
+        try:
+            number = int(path.stem.split("_")[-1])
+        except ValueError:
+            continue
+        if iteration is None or number <= iteration:
+            numbered.append((number, path))
+    if not numbered:
+        return None
+    path = max(numbered)[1]
+    try:
+        data = json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError) as exc:
+        logging.getLogger(__name__).warning("%s not read: %s", path, exc)
+        return None
+    if not isinstance(data, dict):
+        logging.getLogger(__name__).warning("%s is not a mapping; left out", path)
+        return None
+    return data
+
+
+def convergence_of_solves(folder, iteration: int | None = None) -> dict[str, dict]:
     """How each simulation's solve of the last iteration converged, by its
     folder (``eigenmode``, ``capacitance/1``, ...): ``passes_<n>.json``'s
     ``converged``, ``final_delta``, ``after_pass``, ``limit`` and ``unit``.
-    Read from the files; a simulation that saved none is left out."""
+    Read from the files (``iteration``: the last finished iteration's
+    ``output_iteration``, see ``_last_json``); a simulation that saved
+    none, or one not understood (logged), is left out."""
 
     folder = Path(folder)
     out: dict[str, dict] = {}
@@ -846,22 +876,26 @@ def convergence_of_solves(folder) -> dict[str, dict]:
             )
         )
         for place in places:
-            numbered = []
-            for path in place.glob("passes_*.json"):
-                try:
-                    numbered.append((int(path.stem.split("_")[-1]), path))
-                except ValueError:
-                    continue
-            if not numbered:
-                continue
-            try:
-                data = json.loads(max(numbered)[1].read_text("utf-8"))
-            except (OSError, ValueError):
+            data = _last_json(place, "passes", iteration)
+            if data is None:
                 continue
             if "converged" not in data:  # saved before the verdict was kept
                 from qdesignoptimizer.pass_convergence import verdict
 
-                data.update(verdict(data))
+                try:
+                    data.update(verdict(data))
+                except Exception:  # noqa: BLE001 -- the study has its results
+                    logging.getLogger(__name__).warning(
+                        "no convergence verdict from %s", place, exc_info=True
+                    )
+                    continue
+            if data.get("converged") is False and not all(
+                isinstance(data.get(k), (int, float)) for k in ("final_delta", "limit")
+            ):
+                logging.getLogger(__name__).warning(
+                    "%s: not converged, but without its numbers; left out", place
+                )
+                continue
             out[place.relative_to(folder).as_posix()] = {
                 key: data.get(key)
                 for key in ("converged", "final_delta", "after_pass", "limit", "unit")
@@ -869,25 +903,22 @@ def convergence_of_solves(folder) -> dict[str, dict]:
     return out
 
 
-def capacitance_kappas(folder) -> dict[str, float]:
+def capacitance_kappas(folder, iteration: int | None = None) -> dict[str, float]:
     """``{<mode>_capacitance_kappa: Hz}`` of the capacitance studies'
-    last ``result_<n>.json`` that name their mode and a kappa."""
+    last ``result_<n>.json`` that name their mode and a kappa
+    (``iteration``: as for ``convergence_of_solves``)."""
     out: dict[str, float] = {}
     for place in sorted((Path(folder) / CAPACITANCE).glob("*")):
-        numbered = []
-        for path in place.glob("result_*.json"):
-            try:
-                numbered.append((int(path.stem.split("_")[-1]), path))
-            except ValueError:
-                continue
-        if not numbered:
+        data = _last_json(place, "result", iteration)
+        if data is None:
             continue
-        try:
-            data = json.loads(max(numbered)[1].read_text("utf-8"))
-        except (OSError, ValueError):
-            continue
-        if data.get("mode") and isinstance(data.get("kappa_Hz"), (int, float)):
-            out[f"{data['mode']}_capacitance_kappa"] = float(data["kappa_Hz"])
+        kappa = data.get("kappa_Hz")
+        if (
+            data.get("mode")
+            and isinstance(kappa, (int, float))
+            and not isinstance(kappa, bool)
+        ):
+            out[f"{data['mode']}_capacitance_kappa"] = float(kappa)
     return out
 
 

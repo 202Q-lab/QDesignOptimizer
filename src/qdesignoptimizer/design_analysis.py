@@ -8,7 +8,7 @@ from contextlib import redirect_stdout
 from copy import deepcopy
 from dataclasses import asdict
 from functools import partial
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
@@ -252,6 +252,13 @@ class _ComGeometryModeler:
             ]
         )
         return objects
+
+
+def _decay_type(study) -> Optional[str]:
+    """The decay parameter a chained study gives (``KAPPA``, say), None
+    for a study that gives none."""
+    get = getattr(study, "get_decay_parameter_type", None)
+    return get() if callable(get) else None
 
 
 def _ministudy_kind(mini_study) -> tuple:
@@ -1018,15 +1025,24 @@ class DesignAnalysis:
         passes = self.output_path(*folder, f"passes_{iteration}.svg")
         picture = self.output_path(*folder, f"model_{iteration}.png")
         self._note(folder, f"iteration {iteration}: started")
+        # The output arguments only with an output folder: a study class
+        # of the user's that overrides the method without them still runs.
+        outputs: Dict[str, Any] = (
+            {
+                "passes_plot": passes,
+                "picture": picture,
+                "passes_title": f"HFSS driven-modal solve, scattering study "
+                f"{number} ({mode}), iteration {iteration}",
+            }
+            if passes or picture
+            else {}
+        )
         Sij = scattering_study.simulate_scattering_parameters(
             design=self.design,
             eigenmode_setup=self.setup,
             hfss_design_name=self.mini_study.design_name + "_scattering",
             center_frequency=eig_freq,
-            passes_plot=passes,
-            picture=picture,
-            passes_title=f"HFSS driven-modal solve, scattering study {number} "
-            f"({mode}), iteration {iteration}",
+            **outputs,
         )
         study_outputs.note_missing(
             [picture, passes, passes and passes[: -len(".svg")] + ".json"], iteration
@@ -1111,7 +1127,11 @@ class DesignAnalysis:
             )
         except BaseException as error:
             if len(self.optimization_results) == done:
-                self._note_abandoned(error)
+                try:
+                    self._note_abandoned(error)
+                except Exception as noting:  # pylint: disable=broad-exception-caught
+                    # The note is not the error: the simulation's is raised.
+                    log.warning("The abandoned iteration was not noted: %s", noting)
             raise
 
     def _note_abandoned(self, error: BaseException):
@@ -1158,7 +1178,7 @@ class DesignAnalysis:
         log.info("Updated_design_vars%s", dict_log_format(updated_design_vars))
         self.update_var(updated_design_vars, {})
 
-        iteration_result = {}
+        iteration_result: Dict[str, Any] = {}
         simulate_eigenmodes = (
             self.mini_study is not None
             and len(self.mini_study.modes) > 0
@@ -1415,6 +1435,7 @@ class DesignAnalysis:
         same modes, components and chained studies), ``ministudy_<k>/``
         for the k-th other one, so two MiniStudies never mix."""
         mine = _ministudy_kind(mini_study)
+        base = self.output_folder or ""
         folders: list = []
         for other in made:
             if other.output_folder not in folders:
@@ -1422,8 +1443,8 @@ class DesignAnalysis:
             if _ministudy_kind(other.mini_study) == mine:
                 return other.output_folder
         if not folders:
-            return self.output_folder
-        return os.path.join(self.output_folder, f"ministudy_{len(folders) + 1}")
+            return base
+        return os.path.join(base, f"ministudy_{len(folders) + 1}")
 
     def _note(self, folder: tuple, line: str):
         """With an output folder: ``line`` in the ``notes.txt`` of the
@@ -1442,9 +1463,10 @@ class DesignAnalysis:
         for each iteration it is solved with."""
         study = self.mini_study
         iteration = self._output_iteration()
+        folder = self.output_folder or ""
         if study.modes:
             study_outputs.write_study(
-                os.path.join(self.output_folder, EIGENMODE_FOLDER),
+                os.path.join(folder, EIGENMODE_FOLDER),
                 "eigenmode",
                 study,
                 why_not=(
@@ -1472,7 +1494,7 @@ class DesignAnalysis:
             )
         for number, chained in enumerate(study.capacitance_matrix_studies or [], 1):
             study_outputs.write_study(
-                os.path.join(self.output_folder, CAPACITANCE_FOLDER, str(number)),
+                os.path.join(folder, CAPACITANCE_FOLDER, str(number)),
                 "capacitance",
                 chained,
                 number,
@@ -1482,7 +1504,7 @@ class DesignAnalysis:
             )
         for number, chained in enumerate(study.scattering_parameters_studies or [], 1):
             study_outputs.write_study(
-                os.path.join(self.output_folder, SCATTERING_FOLDER, str(number)),
+                os.path.join(folder, SCATTERING_FOLDER, str(number)),
                 "scattering",
                 chained,
                 number,
@@ -1724,9 +1746,7 @@ class DesignAnalysis:
         scattering_runs = len(self.mini_study.modes) > 0 and not getattr(
             self.mini_study, "run_capacitance_studies_only", False
         )
-        if getattr(study, "get_decay_parameter_type", None) and (
-            study.get_decay_parameter_type() == KAPPA
-        ):
+        if _decay_type(study) == KAPPA:
             for number, scattering in enumerate(
                 (
                     (self.mini_study.scattering_parameters_studies or [])
@@ -1752,8 +1772,7 @@ class DesignAnalysis:
                     if number
                     > next((k for k, s in enumerate(studies, 1) if s is study), 0)
                     and getattr(other, "mode", None) == mode
-                    and getattr(other, "get_decay_parameter_type", None)
-                    and other.get_decay_parameter_type() == KAPPA
+                    and _decay_type(other) == KAPPA
                 ]
                 if later:
                     out["replaced_by"] = f"capacitance/{later[-1]}"

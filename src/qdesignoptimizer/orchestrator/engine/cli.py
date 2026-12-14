@@ -596,16 +596,21 @@ def _command(args, workspace: Workspace) -> int:
         new_id = project.queue.requeue(path, words)
         print(f"queued {workspace.added(project, [new_id])[0]}")
         return 0
+    except (SequenceError, json.JSONDecodeError, _BadFile) as exc:
+        # Before QueueError: settings that do not read are both.
+        print(str(exc), file=sys.stderr)
+        return 2
     except (QueueError, RunRefused) as exc:
         print(str(exc), file=sys.stderr)
         return 1
-    except (SequenceError, json.JSONDecodeError, _BadFile) as exc:
-        print(str(exc), file=sys.stderr)
-        return 2
 
 
 class _BadFile(Exception):
     """A file given on the command line that does not read."""
+
+
+class _BadSettings(QueueError, _BadFile):
+    """``--settings`` that is not a JSON mapping: invalid input (exit 2)."""
 
 
 def _read(path: str) -> str:
@@ -1261,7 +1266,11 @@ def guide_text() -> str:
 def _wait(args, workspace: Workspace) -> int:
     """Wait until each study has run -- neither it nor a requeued copy
     is queued any more -- and print its latest run as it lands."""
-    pending = {key: _locate_any(workspace, key) for key in args.ids}
+    try:
+        pending = {key: _locate_any(workspace, key) for key in args.ids}
+    except QueueError as exc:  # an id nobody has: not a study that failed
+        print(str(exc), file=sys.stderr)
+        return 2
     deadline = None if args.timeout is None else time.monotonic() + args.timeout
     worst = 0
     said_runner = False
@@ -1386,10 +1395,10 @@ def _json_arg(text: str):
     try:
         data = json.loads(text)
     except json.JSONDecodeError as exc:
-        raise QueueError(
+        raise _BadSettings(
             f"--settings is not JSON ({exc}); in PowerShell write it to a file "
             "and pass --settings @file.json"
         ) from exc
     if not isinstance(data, dict):
-        raise QueueError(f"--settings is a mapping of settings, not {data!r}")
+        raise _BadSettings(f"--settings is a mapping of settings, not {data!r}")
     return data

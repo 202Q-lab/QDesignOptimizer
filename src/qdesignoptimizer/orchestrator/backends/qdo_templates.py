@@ -120,6 +120,7 @@ import yaml
 from ..engine.backend import number_in, numbered, outside, values_for
 from ..engine.expressions import Expression, ExpressionError
 from ..engine.job import dump_yaml
+from .qdo_files import is_active
 
 MINISTUDY_DIR, TARGETS_DIR = "ministudies", "opt_targets"
 INPUTS_FILE = "template_inputs.yaml"
@@ -687,12 +688,16 @@ def put_back(data: Any, template: Any, keys: bool = False) -> Any:
             k: put_back(x, template[k], keys) if k in template else x
             for k, x in data.items()
         }
-    if (
-        isinstance(data, list)
-        and isinstance(template, list)
-        and len(data) == len(template)
-    ):
-        return [put_back(x, t, keys) for x, t in zip(data, template)]
+    if isinstance(data, list) and isinstance(template, list):
+        # An item switched off (``active: false``) is not in the rebuilt
+        # object: it stays where the template has it, as it is, and the
+        # others pair up in order.
+        if sum(1 for t in template if is_active(t)) != len(data):
+            return data
+        rebuilt = iter(data)
+        return [
+            put_back(next(rebuilt), t, keys) if is_active(t) else t for t in template
+        ]
     return data
 
 

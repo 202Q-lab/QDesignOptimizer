@@ -1598,7 +1598,9 @@ def _setting_text(value) -> str:
     flow style; text such as "on" quoted, not read back as true)."""
     if value is None:
         return ""
-    text = yaml.safe_dump(value, default_flow_style=True, width=10**6).strip()
+    text = yaml.safe_dump(
+        value, default_flow_style=True, width=10**6, allow_unicode=True
+    ).strip()
     return text[: -len("...")].strip() if text.endswith("...") else text
 
 

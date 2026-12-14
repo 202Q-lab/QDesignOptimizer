@@ -284,14 +284,26 @@ class _Patch:
 def _flow(value: Any) -> str:
     """A value on one line, quoted as it must be inside ``[...]`` too."""
     text = yaml.safe_dump(
-        [value], default_flow_style=True, sort_keys=False, width=10**6
+        [value],
+        default_flow_style=True,
+        sort_keys=False,
+        width=10**6,
+        allow_unicode=True,  # å, µ, → as themselves; files are UTF-8
     )
     return text.strip()[1:-1]
 
 
 def _block(value: Any, column: int) -> str:
     """Whole lines at ``column``; short lists on one line."""
-    text = yaml.safe_dump(value, default_flow_style=None, sort_keys=False, width=79)
+    text = yaml.safe_dump(
+        value,
+        default_flow_style=None,
+        sort_keys=False,
+        width=79,
+        allow_unicode=True,
+    )
     if text.startswith(("{", "[")):  # nothing nested: still one per line
-        text = yaml.safe_dump(value, default_flow_style=False, sort_keys=False)
+        text = yaml.safe_dump(
+            value, default_flow_style=False, sort_keys=False, allow_unicode=True
+        )
     return "".join(f"{' ' * column}{line}\n" for line in text.splitlines())

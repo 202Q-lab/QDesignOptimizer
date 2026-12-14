@@ -751,8 +751,10 @@ qdesignoptimizer.orchestrator guide` prints them. A chip project's own
   held study, read from `--from <path>` or standard input, and says
   whether the study can still run. While it writes, and while you are in
   Edit mode on that study in the GUI, the study holds a lease
-  (`.editing.json` in its folder, renewed every poll, gone 15 s after
-  the GUI closes): the other side is refused, and the GUI tags the study
+  (`.editing.json` in its folder, renewed every poll, given back on
+  Done, and gone two and a half minutes after a tab is closed without
+  it: a browser lets a tab in the background poll only about once a
+  minute): the other side is refused, and the GUI tags the study
   "being edited by claude". Each browser tab and each command holds its
   own lease, so a second tab, or a second agent with the same name, is
   kept out too. Park, Remove and queueing a held study wait for someone

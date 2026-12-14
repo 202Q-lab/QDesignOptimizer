@@ -98,6 +98,40 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 - `ANModOptimizer`: the minimization scales its variables, so that it no longer stops a few
   percent from the target.
+- The orchestrator, found in review before its first release:
+  a ministudy template with a chained study switched off (`active: false`) lost that study, its
+  `{placeholders}` and its `=` values when its page was saved or a study was queued from it, and
+  "Save as template" of a completed study wrote the filled-in values instead of its `=` values;
+  a loop took an output whose error is not known (NaN, or declared and not given) as on target;
+  a scattering study whose fit gave no kappa was judged on the eigenmode's kappa, and is now
+  not judged (`scattering_unfitted`);
+  a worker went on solving after its runner was killed, and now ends with it (Ansys is left
+  alone, as with Stop now);
+  `sys.exit()` in a project's code ended the runner instead of failing the study;
+  a worker that ended or hung while loading its project hung its caller
+  (`QDO_WORKER_START_TIMEOUT`, 900 s);
+  a study's key could name a folder outside its project (`proj/../x`, `D:x`), and the GUI
+  answered requests sent in another site's name: it now answers this computer's own pages only,
+  unless `HOST` is set;
+  the edit lease lasts 150 s instead of 15 s, since a browser tab in the background polls only
+  about once a minute and the runner started a study that was still open in Edit;
+  a study left claimed by a runner that died made Start say the queue is empty;
+  a study given back by the runner could lose its place in the queue;
+  a damaged `order.json` or `.editing.json` stopped the runner;
+  a loop's step that is not a finite number was written as pending and failed every Resume, and
+  `campaign set` took one; `abs()`, `sqrt(4, 5)` and a `set:` that is not a mapping gave a
+  traceback; `µm` and `µs` were refused in an expression;
+  Start said "runner started" for a runner that ended at once, whose reason was only in
+  `launch.log`; the log pane read the whole log every two seconds;
+  a Q3D solve was said to have converged when only its last pass was within the limit (Q3D
+  wants two in a row); saving a convergence plot switched matplotlib to the Agg backend, so a
+  notebook with `output_folder` showed no more figures; two reports written within one second
+  shared a folder; `wait` and `add --settings` gave exit code 1 for invalid input instead of 2;
+  text such as `å`, `µ` or `→` was written to YAML files as escapes (`\xE4`) and is now written
+  as itself, in UTF-8; a solve's `passes_<n>.json` or `result_<n>.json` that was not as expected
+  failed a solved study, and those of an abandoned iteration could be read as the last one's; a
+  design variables file saved with a syntax error was read again for 5 s each time; saving the
+  modes was not atomic and wrote `kind: transmon` for a mode that had only a `role`.
 - Tutorial `examples_coupled_transmon_chip`: the capacitance study of a readout resonator's kappa
   (`main_kappa_target_resonator.ipynb`) treated the half-wave resonators as quarter-wave ones and
   gave twice their kappa.

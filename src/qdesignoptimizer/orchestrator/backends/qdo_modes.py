@@ -306,10 +306,14 @@ def editor(project_root: Path, found: dict[str, str]) -> dict:
         entry = given.get(mode) or {}
         low, high = entry.get("range") or (None, None)
         asymmetry = entry.get("asymmetry")
+        default = found.get(mode) or "transmon"
         rows.append(
             {
                 "mode": mode,
-                "kind": entry.get("kind") or found.get(mode) or "transmon",
+                "kind": entry.get("kind") or default,
+                # Not a column: the kind shown when the file gives none,
+                # which ``save`` then does not write as if chosen.
+                "default_kind": default,
                 "asymmetry": "" if asymmetry is None else asymmetry,
                 "low": "" if low is None else round(low / 1e9, 6),
                 "high": "" if high is None else round(high / 1e9, 6),
@@ -326,15 +330,21 @@ def editor(project_root: Path, found: dict[str, str]) -> dict:
 
 def save(project_root: Path, rows: list[dict]) -> Path:
     """Write ``modes.yaml`` from the editor's rows, keeping the file's
-    comments at its top and any other key a mode has there.
+    comments at its top, its line ends and any other key a mode has
+    there. A mode the file gives no kind keeps none while its row shows
+    the editor's default (``default_kind``): only a kind chosen is
+    written. The file is replaced whole (``state.write_text``).
 
     Raises:
         ValueError: For an unknown kind, a number that does not read, an
             asymmetry outside [0, 1] or half a range, naming the mode; and
             for a file that does not read: what is in it would be lost.
     """
+    from ..engine import state as st
+
     load(project_root)
     path = Path(project_root) / MODES_FILE
+    windows = path.exists() and b"\r\n" in path.read_bytes()
     text = path.read_text("utf-8") if path.exists() else ""
     raw = yaml.safe_load(text) or {}
     out: dict[str, dict] = {}
@@ -346,7 +356,10 @@ def save(project_root: Path, rows: list[dict]) -> Path:
         if kind not in KINDS:
             raise ValueError(f"{mode}: kind {kind!r} is none of {sorted(KINDS)}")
         previous = raw.get(mode)
-        entry: dict[str, Any] = {"kind": kind}
+        unset = not (isinstance(previous, dict) and previous.get("kind"))
+        entry: dict[str, Any] = {}
+        if not (unset and kind == str(row.get("default_kind") or "").lower()):
+            entry["kind"] = kind
         entry.update(
             (k, v)
             for k, v in (previous if isinstance(previous, dict) else {}).items()
@@ -361,7 +374,8 @@ def save(project_root: Path, rows: list[dict]) -> Path:
             raise ValueError(f"{mode}: give both ends of the range, or neither")
         if low is not None and high is not None:
             entry["range"] = [min(low, high), max(low, high)]
-        out[mode] = entry
+        if entry or mode in raw:  # a mode only found, as found: not written
+            out[mode] = entry
     header = []
     for line in text.splitlines():
         if line.strip() and not line.lstrip().startswith("#"):
@@ -370,17 +384,17 @@ def save(project_root: Path, rows: list[dict]) -> Path:
     while header and not header[-1].strip():
         header.pop()
     head = "\n".join(header) + "\n" if header else _HEADER
-    path.write_text(
-        head
-        + (
-            yaml.safe_dump(
-                dict(sorted(out.items())), sort_keys=False, default_flow_style=None
-            )
-            if out
-            else ""
-        ),
-        encoding="utf-8",
+    new = head + (
+        yaml.safe_dump(
+            dict(sorted(out.items())),
+            sort_keys=False,
+            default_flow_style=None,
+            allow_unicode=True,
+        )
+        if out
+        else ""
     )
+    st.write_text(path, new.replace("\n", "\r\n") if windows else new)
     return path
 
 

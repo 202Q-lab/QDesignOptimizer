@@ -298,11 +298,16 @@ def run(
             if value is not None and not _number(value):
                 problems.append(f"{name} is not a number: {value!r}")
                 continue
+        known = _number(error) and math.isfinite(error)
         values[name] = {
             "value": value,
             "unit": unit,
-            "error": error if _number(error) else None,
+            "error": error if known else None,
         }
+        if spec.get("error") and not known:
+            # Declared with an error and given none (a fit whose
+            # covariance is not finite, say): never taken as resolved.
+            values[name]["error_unknown"] = True
     folder = Path(folder)
     pictures: list[str] = []
     notes: list[str] = []
@@ -362,6 +367,11 @@ def judge(
         if name not in params or name not in tolerances:
             continue
         value, error = item.get("value"), item.get("error")
+        unknown = bool(item.get("error_unknown")) or (
+            _number(error) and not math.isfinite(error)
+        )
+        if unknown:
+            error = None
         wanted = params[name]
         if not (_number(value) and _number(wanted)):
             continue
@@ -389,6 +399,8 @@ def judge(
             "tolerance": limit,
             "ok": abs(deviation) <= limit,
         }
+        if unknown:
+            out[name]["error_unknown"] = True
     return out
 
 
@@ -400,12 +412,16 @@ def judged_line(judged: dict[str, dict], values: dict[str, dict]) -> str:
             text = f"{name} {j['deviation'] * 100:+.1f}%"
             if j["error"] is not None:
                 text += f" ± {j['error'] * 100:.1f}%"
+            elif j.get("error_unknown"):
+                text += " ± unknown"
             text += f" (tol {j['tolerance'] * 100:g}%)"
         else:
             unit = (values.get(name) or {}).get("unit") or ""
             text = f"{name} {j['deviation']:+.4g} {unit}".rstrip()
             if j["error"] is not None:
                 text += f" ± {j['error']:.3g}"
+            elif j.get("error_unknown"):
+                text += " ± unknown"
             text += f" (tol {j['tolerance']:.3g} {unit})".replace(" )", ")")
         parts.append(text + ("" if j["ok"] else " (off)"))
     return ", ".join(parts)

@@ -123,15 +123,18 @@ class ANModOptimizer:
         scale = [x if x else 1.0 for x in init_design_var]
         min_result = scipy.optimize.minimize(
             lambda relative: cost_function([r * s for r, s in zip(relative, scale)]),
-            [1.0] * len(scale),
+            # 1 is the current value; a variable at 0 starts there (scale 1)
+            [1.0 if x else 0.0 for x in init_design_var],
             tol=self.minimization_tol,
             bounds=[
                 tuple(sorted((low / s, high / s)))
                 for (low, high), s in zip(bounds_for_targets, scale)
             ],
         )
+        # As before, the result's x is in the design variables' own units.
+        min_result.x = min_result.x * scale
         for idx, name in enumerate(design_var_names_to_minimize):
-            all_design_var_updated[name] = min_result.x[idx] * scale[idx]
+            all_design_var_updated[name] = min_result.x[idx]
 
         for idx, name in enumerate(design_var_names_to_minimize):
             # close, not equal: the value was divided by its scale and back

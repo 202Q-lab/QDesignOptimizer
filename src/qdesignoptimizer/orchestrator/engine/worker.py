@@ -12,7 +12,10 @@ are open, each backend lives in a worker process and is called through
 The worker is ``python -m qdesignoptimizer.orchestrator.engine.worker``; it connects
 back over a local socket (``multiprocessing.connection``, an auth key in
 its environment) and exits when that connection closes, so it never
-outlives the GUI or the runner that started it.
+outlives the GUI or the runner that started it. A closed connection is
+only seen between calls, so the worker also watches the process that
+started it and ends when that one is gone -- also in the middle of a
+solve, which would otherwise go on beside the next runner's.
 """
 
 from __future__ import annotations
@@ -54,6 +57,11 @@ _STATIC = (
     "params_file",
 )
 _AUTH_ENV = "QDO_ORCHESTRATOR_WORKER_KEY"
+_PARENT_ENV = "QDO_ORCHESTRATOR_WORKER_PARENT"
+#: Seconds a worker may take to load its project before it is given up
+#: (importing qiskit-metal and the chip's code takes a while).
+_START_TIMEOUT_ENV = "QDO_WORKER_START_TIMEOUT"
+_START_TIMEOUT = 900.0
 
 
 class WorkerError(RuntimeError):
@@ -85,7 +93,7 @@ class RemoteBackend:
     def _start(self) -> None:
         key = secrets.token_bytes(16)
         listener = Listener(("127.0.0.1", 0), authkey=key)
-        env = {**os.environ, _AUTH_ENV: key.hex()}
+        env = {**os.environ, _AUTH_ENV: key.hex(), _PARENT_ENV: str(os.getpid())}
         port = listener.address[1]
         flags = 0
         if os.name == "nt":
@@ -136,7 +144,30 @@ class RemoteBackend:
             raise WorkerError(f"the worker for {self.ref} did not start{why}")
         conn: Connection = box["conn"]
         self._conn = conn
-        status, value = conn.recv()
+        # The worker loads the project before it answers: one that ends
+        # or hangs meanwhile must not hang the GUI or the runner.
+        try:
+            limit = float(os.environ.get(_START_TIMEOUT_ENV) or _START_TIMEOUT)
+        except ValueError:
+            limit = _START_TIMEOUT
+        until = time.monotonic() + limit
+        try:
+            while not conn.poll(0.5):
+                code = self._proc.poll()
+                if code is not None and not conn.poll(0):
+                    raise EOFError(f"it ended, exit code {code}")
+                if time.monotonic() > until:
+                    self._proc.kill()
+                    raise EOFError(
+                        f"it did not load the project within {limit:g} s "
+                        f"(set {_START_TIMEOUT_ENV} for longer)"
+                    )
+            status, value = conn.recv()
+        except (EOFError, OSError) as exc:
+            self._kill()
+            raise WorkerError(
+                f"the worker for {self.ref} did not start: {exc or type(exc).__name__}"
+            ) from exc
         if status != "ok":
             self._kill()
             raise WorkerError(f"{self.ref}: {value}")
@@ -364,11 +395,78 @@ def _portable(exc: BaseException) -> BaseException:
         return RuntimeError(f"{type(exc).__name__}: {exc}")
 
 
+def _wait_for(pid: int) -> None:
+    """Return when process ``pid`` has ended (at once when there is no
+    such process). Raise OSError when it cannot be watched for another
+    reason (access denied, say): the caller must not read that as gone."""
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        kernel32.WaitForSingleObject.restype = wintypes.DWORD
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        synchronize, infinite = 0x00100000, 0xFFFFFFFF
+        error_invalid_parameter, wait_object_0 = 87, 0
+        handle = kernel32.OpenProcess(synchronize, False, pid)
+        if not handle:
+            error = ctypes.get_last_error()  # type: ignore[attr-defined]
+            if error == error_invalid_parameter:
+                return  # no such process: gone already
+            raise ctypes.WinError(error)  # type: ignore[attr-defined]
+        try:
+            result = kernel32.WaitForSingleObject(handle, infinite)
+            if result != wait_object_0:
+                raise OSError(
+                    f"waiting for process {pid} failed ({result:#x}, "
+                    f"error {ctypes.get_last_error()})"  # type: ignore[attr-defined]
+                )
+        finally:
+            kernel32.CloseHandle(handle)
+        return
+    while True:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return
+        except OSError:
+            pass  # there, and not ours to signal
+        time.sleep(1.0)
+
+
+def _end_with_parent() -> None:
+    """End this worker when the process that started it ends, whatever
+    the worker is doing. Only the worker: a solver it started (Ansys) is
+    left alone, as when the runner stops a study at once."""
+    try:
+        parent = int(os.environ.get(_PARENT_ENV) or 0)
+    except ValueError:
+        parent = 0
+    if not parent:
+        return
+
+    def watch():
+        try:
+            _wait_for(parent)
+        except Exception:  # noqa: BLE001 -- not watched: ends between calls
+            return
+        log.error("the process that started this worker (%s) is gone: ending", parent)
+        logging.shutdown()
+        os._exit(1)
+
+    threading.Thread(target=watch, name="worker-parent-watch", daemon=True).start()
+
+
 def serve(port: int, ref: str) -> None:
     """The worker's loop: load the backend, answer calls until closed."""
     from .packages import note_loaded
     from .project import open_project
 
+    _end_with_parent()
     conn = Client(("127.0.0.1", port), authkey=bytes.fromhex(os.environ[_AUTH_ENV]))
     try:
         backend = open_project(ref).backend
@@ -418,6 +516,13 @@ def serve(port: int, ref: str) -> None:
                 if name == "run":
                     note_loaded()  # the packages the run loaded first
             reply: tuple[str, Any] = ("ok", value)
+        except SystemExit as exc:
+            # The project's code called sys.exit(): the call failed. Sent
+            # back as it is, it would end the runner instead.
+            reply = (
+                "err",
+                RuntimeError(f"the project's code ended with SystemExit({exc})"),
+            )
         except BaseException as exc:  # noqa: BLE001 -- sent back
             reply = ("err", _portable(exc))
         try:

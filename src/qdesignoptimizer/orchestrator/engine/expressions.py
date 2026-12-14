@@ -69,6 +69,16 @@ FUNCTIONS: dict[str, Callable] = {
     "min": min,
     "max": max,
 }
+#: How many arguments each function takes: ``(fewest, most)``.
+ARITY: dict[str, tuple[int, float]] = {
+    "abs": (1, 1),
+    "sqrt": (1, 1),
+    "exp": (1, 1),
+    "log": (1, 2),
+    "log10": (1, 1),
+    "min": (2, math.inf),
+    "max": (2, math.inf),
+}
 CONSTANTS = {"pi": math.pi, "e": math.e}
 MAPPINGS = ("p", "v")
 
@@ -170,6 +180,21 @@ class Expression:
             and node.func.id in FUNCTIONS
             and not node.keywords
         ):
+            fewest, most = ARITY[node.func.id]
+            if not fewest <= len(node.args) <= most:
+                takes = (
+                    f"{fewest}"
+                    if most == fewest
+                    else (
+                        f"{fewest} or more"
+                        if most == math.inf
+                        else f"{fewest} to {most}"
+                    )
+                )
+                raise ExpressionError(
+                    f"{node.func.id} takes {takes} argument(s), not "
+                    f"{len(node.args)}, in {self.text!r}"
+                )
             for arg in node.args:
                 self._check(arg)
             return

@@ -1,4 +1,6 @@
-"""Engine and backend: what a review found after the third round."""
+"""Engine and backend regressions: folders that move, ids and files, the
+command line, reports and reused points, the QDO backend and the
+anticrossing fit."""
 
 from __future__ import annotations
 

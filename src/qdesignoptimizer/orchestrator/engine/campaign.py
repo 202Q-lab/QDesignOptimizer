@@ -395,7 +395,7 @@ def set_targets(  # pylint: disable=too-many-arguments,too-many-positional-argum
             f"# Parameter targets of campaign {key}, on top of the project's\n"
             "# (and its parent campaigns'). Its studies run against them.\n"
             '# Set with: campaign target <key> NAME=VALUE --why "..."\n'
-            + yaml.safe_dump(own, sort_keys=True),
+            + yaml.safe_dump(own, sort_keys=True, allow_unicode=True),
         )
     elif path.exists():
         try:

@@ -42,7 +42,9 @@ def _load(text: str) -> Any:
 
 def _dump(value: Any) -> str:
     """As ``queue_state._loop_fields`` writes a block."""
-    return yaml.safe_dump(value, sort_keys=False, width=100).strip() if value else ""
+    if not value:
+        return ""
+    return yaml.safe_dump(value, sort_keys=False, width=100, allow_unicode=True).strip()
 
 
 def show(value: Any) -> str:
@@ -52,7 +54,9 @@ def show(value: Any) -> str:
         return ""
     if isinstance(value, str):
         return value
-    text = yaml.safe_dump(value, default_flow_style=True, width=10**6).strip()
+    text = yaml.safe_dump(
+        value, default_flow_style=True, width=10**6, allow_unicode=True
+    ).strip()
     return text[: -len("...")].strip() if text.endswith("...") else text
 
 

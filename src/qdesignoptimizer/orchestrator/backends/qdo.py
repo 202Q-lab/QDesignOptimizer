@@ -52,9 +52,10 @@ MiniStudy, and the orchestrator has no setting of its own that overrides
 them. What a project's ``solve`` does with them is the project's.
 
 What a step writes back: the design variables its OptTargets tune and
-the optimizer moved, compared with the project's file at the end. A
-variable you set in the folder that no target tunes is used for this
-study only and never written back.
+the optimizer moved, compared with the values the study started from
+(and only those the project's file has). A variable you set in the
+folder that no target tunes is used for this study only and never
+written back.
 
 Nothing here imports QDO or qiskit-metal at module scope; the project
 hooks and ``qdo_files`` do, when a study is generated, checked or run.
@@ -96,6 +97,7 @@ from ..engine.expressions import Expression
 from ..engine.imports import imported
 from ..engine.job import ON_TARGET, dump_yaml, is_custom, numbers
 from ..engine.packages import versions
+from ..engine.queue import INPUTS
 from ..engine.sequence import load_sequence_dir
 from . import qdo_conductors, qdo_record
 from ._store import (
@@ -867,7 +869,11 @@ class QDOBackend(SwitchableStore):
         folder = Path(folder)
         if job.subject and job.subject in self.subjects():
             name = f"{job.subject}_{name}" if name else name
-        ministudy = yaml.safe_load((folder / MINISTUDY).read_text(encoding="utf-8"))
+        # A study that started has its "=" values filled in; as it was
+        # queued, with them, it is in inputs/.
+        queued = folder / INPUTS / MINISTUDY
+        source = queued if queued.is_file() else folder / MINISTUDY
+        ministudy = yaml.safe_load(source.read_text(encoding="utf-8"))
         entries = (
             yaml.safe_load((folder / TARGETS).read_text(encoding="utf-8")) or {}
         ).get("targets") or []
@@ -1192,7 +1198,7 @@ class QDOBackend(SwitchableStore):
         for picture in qdo_preview.pictures(
             design, study, bonds=hook, scattering=scattering, design_of=design_of
         ):
-            used, said = drawn.get(picture.get("folder"), (design, where))
+            used, said = drawn.get(picture.get("folder") or "", (design, where))
             note = qdo_preview.unbridged_note(used, picture["components"])
             picture["caption"] = "; ".join(
                 n
@@ -1482,11 +1488,10 @@ class QDOBackend(SwitchableStore):
         build = getattr(self.project, "design", None)
         try:
             if kwargs:
-                takes = build is not None and any(
+                if build is None or not any(
                     p.kind is inspect.Parameter.VAR_KEYWORD
                     for p in inspect.signature(build).parameters.values()
-                )
-                if not takes:
+                ):
                     # Not known: the render arguments may turn them off.
                     return []
                 design = build({**self.store_values(), **variables}, **kwargs)
@@ -2464,15 +2469,11 @@ class QDOBackend(SwitchableStore):
                 in (None, getattr(analysis, "output_folder", None))
             ]
             # Once each: a project may hand the earlier results on.
-            seen: set[int] = set()
-            iterations = SimpleNamespace(
-                optimization_results=[
-                    r
-                    for a in same
-                    for r in getattr(a, "optimization_results", None) or []
-                    if id(r) not in seen and not seen.add(id(r))
-                ]
-            )
+            once: dict[int, Any] = {}
+            for a in same:
+                for r in getattr(a, "optimization_results", None) or []:
+                    once.setdefault(id(r), r)
+            iterations = SimpleNamespace(optimization_results=list(once.values()))
             kept += self._keep_convergence(folder, iterations, targets, params)
             kept += self._keep_layout(folder, getattr(analysis, "design", None))
             for each in analyses:
@@ -2497,9 +2498,14 @@ class QDOBackend(SwitchableStore):
         own = Path(getattr(analysis, "output_folder", None) or folder)
         prefix = "" if own == folder else own.relative_to(folder).as_posix() + "/"
         _write_iterations(folder, results, entries, prefix)
+        # The number the returned analysis's last finished iteration's files
+        # carry: an abandoned iteration after it numbered its files higher.
+        last_files = _last_output_iteration(analysis)
         solves = {
             prefix + where: verdict
-            for where, verdict in qdo_record.convergence_of_solves(own).items()
+            for where, verdict in _bookkeeping(
+                qdo_record.convergence_of_solves, own, last_files
+            ).items()
         }
         measured = results[-1].get("system_optimized_params") or {} if results else {}
         outputs = {k: v for k, v in measured.items() if v is not None}
@@ -2521,7 +2527,9 @@ class QDOBackend(SwitchableStore):
             outputs.setdefault(name, value)
         # A capacitance study's kappa, kept when another (the scattering
         # fit's) is the iteration's, to compare.
-        for name, value in qdo_record.capacitance_kappas(own).items():
+        for name, value in _bookkeeping(
+            qdo_record.capacitance_kappas, own, last_files
+        ).items():
             if outputs.get(name.replace("_capacitance_kappa", "_kappa")) != value:
                 outputs.setdefault(name, value)
         # Whether the solved modes are the ones they are named, for the
@@ -2556,6 +2564,24 @@ class QDOBackend(SwitchableStore):
         caveats = (
             "; not converged: " + "; ".join(unconverged) if unconverged else ""
         ) + (f"; {iterations_note}" if iterations_note else "")
+        # A scattering study whose fit gave no kappa in the last iteration:
+        # QDO keeps the earlier simulations' (the eigenmode's), which is
+        # the number the study was to replace.
+        unfitted = sorted(
+            name
+            for name, kappa in (results[-1] if results else {}).get(
+                "scattering_parameters_kappa"
+            )
+            or []
+            if kappa is None
+        )
+        if unfitted:
+            outputs["scattering_unfitted"] = unfitted
+            caveats += (
+                "; no resonance fitted for "
+                + ", ".join(unfitted)
+                + ": not the scattering study's kappa, and not judged"
+            )
         if not targets:
             # Simulation only: what it measured, nothing tuned, judged or
             # written back.
@@ -2584,6 +2610,10 @@ class QDOBackend(SwitchableStore):
         off.update(
             judge_targets(entries, outputs, params, absolute, self.parameter_specs())
         )
+        for name in unfitted:
+            # Not known to be on target: the study is not, and nothing of
+            # it is written back.
+            off.pop(name, None)
         chased = {_target_parameter(t) for t in targets} - {None}
         outputs["unjudged"] = sorted(chased - set(off))
         # Iterations in the DesignAnalysis that finished. After an Ansys
@@ -3599,6 +3629,26 @@ def _mode_identity(analysis, study) -> tuple[bool, list[str]] | None:
     except Exception:  # noqa: BLE001 -- a check is not the study
         log.warning("the modes could not be checked", exc_info=True)
         return None
+
+
+def _last_output_iteration(analysis) -> int | None:
+    """The number the files of ``analysis``'s last finished iteration
+    carry (its ``output_iteration``); None when it does not say."""
+    results = getattr(analysis, "optimization_results", None) or []
+    last = results[-1] if results else None
+    number = last.get("output_iteration") if isinstance(last, dict) else None
+    return number if isinstance(number, int) and not isinstance(number, bool) else None
+
+
+def _bookkeeping(read, folder: Path, iteration: int | None) -> dict:
+    """``read(folder, iteration)``, a reader of the solves' own files after
+    the solve; never fails the study ({} then, logged): hours of solving
+    are not lost to a file it did not expect."""
+    try:
+        return dict(read(folder, iteration))
+    except Exception:  # noqa: BLE001 -- the study has its results
+        log.warning("%s of %s failed", read.__name__, folder, exc_info=True)
+        return {}
 
 
 def _output_names_about(outputs: dict, last: dict) -> dict[str, str]:

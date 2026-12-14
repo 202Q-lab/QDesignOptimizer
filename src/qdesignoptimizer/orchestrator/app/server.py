@@ -21,6 +21,7 @@ import argparse
 import logging
 import os
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import flask
 from dash import Dash
@@ -93,6 +94,20 @@ def build_app(
     study_fields.register(app)
     app.qdo_bridge = bridge  # type: ignore[attr-defined]
 
+    @app.server.before_request
+    def _local_only():
+        # The GUI edits files and starts the runner, and has no login: it
+        # answers this computer's own pages only. A page elsewhere that
+        # points its name at 127.0.0.1 (DNS rebinding) still sends its
+        # own name as Host, and its address as Origin.
+        if not getattr(app, "qdo_local_only", True):
+            return None
+        if not _is_local(flask.request.host) or not _is_local(
+            flask.request.headers.get("Origin"), origin=True
+        ):
+            flask.abort(403)
+        return None
+
     @app.server.route(f"{REPORT_URL}/<token>/<path:name>")
     def _report_file(token: str, name: str):  # the report's pictures
         path = bridge.report_file(token, name)
@@ -113,6 +128,21 @@ def build_app(
         )
 
     return app
+
+
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+
+
+def _is_local(value: str | None, origin: bool = False) -> bool:
+    """Whether a request's ``Host`` (or its ``Origin``, which may be
+    absent) names this computer itself."""
+    if not value:
+        return origin  # no Origin: not sent by a page elsewhere
+    try:
+        host = urlsplit(value if origin else f"//{value}").hostname
+    except ValueError:
+        return False
+    return (host or "").lower() in LOCAL_HOSTS
 
 
 def _gone(ref: str) -> bool:
@@ -156,7 +186,16 @@ def main(argv: list[str] | None = None) -> None:
         print(f"not connected (not there any more): {ref}")
     refs = [r for r in refs if r not in missing]
     app = build_app(refs, remember=remember)
+    # This computer only, unless HOST says otherwise (Dash reads it too):
+    # then whoever reaches the port can edit the projects and run code.
+    host = os.environ.get("HOST") or "127.0.0.1"
+    if host not in LOCAL_HOSTS:
+        app.qdo_local_only = False  # type: ignore[attr-defined]
+        print(
+            f"WARNING: HOST={host}: the GUI has no login, and anyone who "
+            "reaches this port can change the projects and start the runner"
+        )
     try:
-        app.run(debug=debug, port=args.port)
+        app.run(debug=debug, host=host, port=args.port)
     finally:
         app.qdo_bridge.close()

@@ -228,3 +228,55 @@ def test_a_capacitance_target_of_no_conductor_is_told(bridge):
     found = project.problems(job_id, deep=True, folder=folder)
     assert any("no conductor 'second_cpww_tee_1'" in p for p in found)
     assert not any("no conductor 'prime_cpw_tee_1'" in p for p in found)
+
+
+_OFF = """\
+  - active: false
+    class: qdesignoptimizer.sim_capacitance_matrix:ResonatorDecayIntoWaveguideStudy
+    args:
+      mode: "resonator_{n}"
+      mode_freq_GHz: "=p['resonator_{n}_freq'] / 1e9"
+      resonator_name: "second_cpw_tee_{n}"
+      waveguide_name: "prime_cpw_tee_{n}"
+      impedance_ohm: 75
+      qiskit_component_names: ["res_{n}", "tee_{n}"]
+      open_pins:
+      - ["res_{n}", end]
+      - ["tee_{n}", prime_start]
+      - ["tee_{n}", prime_end]
+"""
+
+
+def test_a_chained_study_switched_off_stays_in_its_template(bridge):
+    """A template with a chained study switched off keeps it, its
+    placeholders and its ``=`` values, in the study queued from it and
+    when its page is saved."""
+    import yaml
+
+    root = bridge.project.backend.project.root
+    path = root / "ministudies" / "linewidth.yaml"
+    text = path.read_text("utf-8").replace(
+        "mode_freq_GHz: 6.5", "mode_freq_GHz: \"=p['resonator_{n}_freq'] / 1e9\""
+    )
+    path.write_text(text.rstrip("\n") + "\n" + _OFF, "utf-8")
+
+    bridge.make_study("R1.linewidth", {"": "R1"})
+    (job_id,) = bridge.project.hold.ids()
+    queued = yaml.safe_load(
+        (bridge.project.hold.folder(job_id) / MINISTUDY).read_text("utf-8")
+    )
+    on, off = queued["args"]["capacitance_matrix_studies"]
+    assert on["args"]["mode_freq_GHz"] == "=p['resonator_1_freq'] / 1e9"
+    assert off["active"] is False and off["args"]["impedance_ohm"] == 75
+
+    page = bridge.template_page("R1.linewidth")
+    assert page["stopped"] == ""
+    drafts = template_edit.drafts(page)
+    typed = _fields(MINI, drafts[MINI], nbr_passes=9)
+    _save(bridge, "R1.linewidth", drafts[MINI], typed)
+    saved = yaml.safe_load(path.read_text("utf-8"))
+    on, off = saved["args"]["capacitance_matrix_studies"]
+    assert on["args"]["mode"] == "resonator_{n}"
+    assert on["args"]["mode_freq_GHz"] == "=p['resonator_{n}_freq'] / 1e9"
+    assert on["args"]["resonator_name"] == "second_cpw_tee_{n}"
+    assert off["active"] is False and off["args"]["mode"] == "resonator_{n}"
