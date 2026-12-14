@@ -7,7 +7,6 @@ import numpy as np
 from pyEPR.ansys import HfssSetup
 from qiskit_metal.analyses.simulation.scattering_impedance import ScatteringImpedanceSim
 from qiskit_metal.designs.design_base import QDesign
-from resonator_tools import circuit
 
 from qdesignoptimizer.logger import log
 from qdesignoptimizer.utils.names_parameters import Mode
@@ -251,6 +250,10 @@ class ScatteringParametersStudy:
             dict | None: Fit results from resonator_tools, where kappa = fr / Ql with fr in GHz.
             None if the fit failed or does not describe a resonance within the sweep.
         """
+        # Imported here, so that qdesignoptimizer (e.g. OptTarget and ANModOptimizer) can be
+        # imported without resonator_tools, which only this fit needs.
+        from resonator_tools import circuit  # pylint: disable=import-outside-toplevel
+
         if len(ports) == 1:
             Sij = "S11"
             port = circuit.reflection_port()
