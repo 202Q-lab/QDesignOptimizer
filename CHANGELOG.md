@@ -44,6 +44,8 @@ All notable changes to this project will be documented in this file.
   `design_variables_file`, instead of always `design_variables.json`
 - `close_ansys` closes the Ansys sessions opened by pyaedt properly before it kills the remaining
   Ansys processes
+- `resonator_tools` is imported only when a scattering study fits a resonator, so importing
+  `qdesignoptimizer` (e.g. for `OptTarget` and `ANModOptimizer` alone) works without it
 
 ### Fixed
 - `pywin32` is a dependency on Windows. pyEPR needs it to connect to Ansys, but it was only installed
