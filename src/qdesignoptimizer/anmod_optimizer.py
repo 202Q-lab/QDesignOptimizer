@@ -23,7 +23,18 @@ class ANModOptimizer:
     """
     Approximate Nonlinear Model-driven Optimizer (ANModOptimizer)
 
-
+    Args:
+        opt_targets (List[OptTarget]): The targets to optimize. Each needs its own design_var.
+        system_target_params (dict): Target value of each system parameter.
+        adjustment_rate (float): Each design variable moves this fraction of the way to the
+            optimum found in a step. Values below 1 slow down the changes. Applied after the
+            minimization, so it does not limit where the minimization searches.
+        minimization_tol (float): Tolerance used to terminate the minimization of a step.
+        max_step_fraction (float | None): Limits the search of each step, per design variable, to
+            ``current +/- max_step_fraction * (larger_than - smaller_than)``, within the
+            constraint of the design variable. Use it if the approximate model is only valid close
+            to the current design, since one joint solve can otherwise propose a design far away
+            from it. Must be in (0, 1]. None (default) searches the full constraint.
     """
 
     def __init__(
@@ -32,6 +43,7 @@ class ANModOptimizer:
         system_target_params: dict[Parameter, float | int],
         adjustment_rate: float = 1,
         minimization_tol: float = 1e-17,
+        max_step_fraction: float | None = None,
     ):
         design_vars = [target.design_var for target in opt_targets]
         duplicates = sorted({dv for dv in design_vars if design_vars.count(dv) > 1})
@@ -40,11 +52,32 @@ class ANModOptimizer:
                 f"Each OptTarget must have a unique design_var, but {duplicates} "
                 "are used by more than one target."
             )
+        if max_step_fraction is not None and not 0.0 < max_step_fraction <= 1.0:
+            raise ValueError(
+                f"max_step_fraction must be in (0, 1] if set, got {max_step_fraction!r}."
+            )
         self.opt_targets = opt_targets
         self.system_target_params = system_target_params
         self.adjustment_rate = adjustment_rate
         self.minimization_tol = minimization_tol
+        self.max_step_fraction = max_step_fraction
         self.anmod_version = qdesignoptimizer.__version__
+
+    @staticmethod
+    def _trust_region_bounds(
+        current: float, absolute: tuple[float, float], max_step_fraction: float
+    ) -> tuple[float, float]:
+        """The window which one step may search: current +/- that fraction of the absolute range,
+        never outside the absolute range.
+
+        A current value outside the absolute range (e.g. a seeded or resumed one) is first clamped
+        into it. Otherwise the window of a value more than one window outside the range would be
+        inverted (lower > upper), which scipy rejects.
+        """
+        abs_lo, abs_hi = absolute
+        current = min(max(current, abs_lo), abs_hi)
+        half_window = max_step_fraction * (abs_hi - abs_lo)
+        return max(abs_lo, current - half_window), min(abs_hi, current + half_window)
 
     def _minimize_for_design_vars(
         self,
@@ -67,6 +100,18 @@ class ANModOptimizer:
             )
             for target in targets_to_minimize_for
         ]
+
+        if self.max_step_fraction is None:
+            search_bounds = bounds_for_targets
+        else:
+            search_bounds = [
+                self._trust_region_bounds(
+                    all_design_var_current[name], bounds, self.max_step_fraction
+                )
+                for name, bounds in zip(
+                    design_var_names_to_minimize, bounds_for_targets
+                )
+            ]
 
         init_design_var = []
         init_design_var = [
@@ -118,7 +163,7 @@ class ANModOptimizer:
             cost_function,
             init_design_var,
             tol=self.minimization_tol,
-            bounds=bounds_for_targets,
+            bounds=search_bounds,
         )
 
         for idx, name in enumerate(design_var_names_to_minimize):
@@ -128,6 +173,12 @@ class ANModOptimizer:
             ):
                 log.warning(
                     f"The optimized value for the design variable {name}: {all_design_var_updated[name]} is at the bounds. Consider changing the bounds or making the initial design closer to the optimal one."
+                )
+            elif all_design_var_updated[name] in search_bounds[idx]:
+                log.info(
+                    f"The optimized value for the design variable {name}: {all_design_var_updated[name]} "
+                    f"is at the limit {search_bounds[idx]} of this step (max_step_fraction="
+                    f"{self.max_step_fraction}). If this happens in every step, the limit is too tight."
                 )
 
         final_cost = cost_function(

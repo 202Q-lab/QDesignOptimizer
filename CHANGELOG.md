@@ -6,6 +6,9 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- `max_step_fraction` for `ANModOptimizer` and `DesignAnalysis`, which limits how far a design
+  variable can move in one optimization step, as a fraction of its allowed range. It keeps one step
+  inside the region where the approximate model is valid. The default `None` changes nothing.
 - Scattering parameter studies, which extract the kappa of a resonator by fitting a driven-modal
   simulation (`ScatteringParametersStudy`, set through `MiniStudy.scattering_parameters_studies`).
   `MiniStudy` raises an error if they are combined with `surface_properties`, or if their

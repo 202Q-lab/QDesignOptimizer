@@ -253,6 +253,8 @@ class DesignAnalysis:
         minimization_tol (float): tolerance used to terminate the solution of an optimization step.
         is_part_of_partitioned_optimization (bool): Whether the optimization is a partition of part of
         a larger system. True: will disable automatic checks for which modes are required.
+        max_step_fraction (float | None): limits how far each design variable can move in one
+            optimization step, as a fraction of its allowed range. See ANModOptimizer.
 
     """
 
@@ -270,6 +272,7 @@ class DesignAnalysis:
         meshing_map: Optional[List[MeshingMap]] = None,
         minimization_tol: float = 1e-17,
         is_part_of_partitioned_optimization: bool = False,
+        max_step_fraction: Optional[float] = None,
     ):
         self.design_analysis_version = qdesignoptimizer.__version__
         self.state = (
@@ -312,6 +315,7 @@ class DesignAnalysis:
             system_target_params=self.system_target_params,
             adjustment_rate=self.mini_study.adjustment_rate,
             minimization_tol=self.minimization_tol,
+            max_step_fraction=max_step_fraction,
         )
 
         self.optimization_results: list[dict] = []
