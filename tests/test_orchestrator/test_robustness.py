@@ -414,3 +414,57 @@ def _alive(pid: int) -> bool:
     except OSError:
         return True
     return True
+
+
+# -- a study class of the user's, written before the output arguments ---------
+
+
+def test_a_simulate_override_without_the_output_arguments_still_runs():
+    from qdesignoptimizer.design_analysis import _accepted
+
+    class Old:
+        def simulate_capacitance_matrix(self, design):
+            return design
+
+    class New:
+        def simulate_capacitance_matrix(self, design, picture=None):
+            return picture
+
+    class Open:
+        def simulate_scattering_parameters(self, design, **kwargs):
+            return kwargs
+
+    assert _accepted(Old().simulate_capacitance_matrix, {"picture": "m.png"}) == {}
+    assert _accepted(New().simulate_capacitance_matrix, {"picture": "m.png"}) == {
+        "picture": "m.png"
+    }
+    assert _accepted(New().simulate_capacitance_matrix, {"picture": None}) == {}
+    given = {"passes_plot": "p.svg", "picture": "m.png", "passes_title": "t"}
+    assert _accepted(Open().simulate_scattering_parameters, given) == given
+
+
+def test_the_report_table_gets_plain_data_for_a_worker(tmp_path):
+    """A project's backend runs in a worker process: what the report
+    table is asked with is pickled, without the project and its locks."""
+    import pickle
+    from types import SimpleNamespace
+
+    from qdesignoptimizer.orchestrator.engine import report as rp
+
+    asked = []
+
+    def report_table(runs, fabrication):
+        asked.append(pickle.loads(pickle.dumps((runs, fabrication))))
+        return {"rows": [{"mode": "q"}], "columns": ["mode"]}
+
+    run = {
+        "project": "p",
+        "campaign": "",
+        "folder": tmp_path,
+        "_backend": SimpleNamespace(report_table=report_table),
+        "_project": SimpleNamespace(lock=threading.RLock()),
+        "_loop_state": {"status": "done"},
+    }
+    rp.table([run], {"p": {}})
+    ((runs, _),) = asked
+    assert runs == [{"project": "p", "campaign": "", "folder": str(tmp_path)}]

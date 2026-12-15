@@ -1,5 +1,6 @@
 """Core class for managing, optimizing and analyzing quantum circuit designs using electromagnetic simulations."""
 
+import inspect
 import io
 import json
 import os
@@ -252,6 +253,31 @@ class _ComGeometryModeler:
             ]
         )
         return objects
+
+
+def _accepted(method, outputs: Dict[str, Any]) -> Dict[str, Any]:
+    """Of the output arguments (``picture=``, ``passes_plot=``, ...) for a
+    study's ``simulate_*`` method, those it takes and that are set. A study
+    class of the user's that overrides the method without them still runs;
+    its outputs are then not saved, which is logged."""
+    given = {k: v for k, v in outputs.items() if v is not None}
+    if not given:
+        return {}
+    try:
+        parameters = inspect.signature(method).parameters.values()
+    except (TypeError, ValueError):
+        return given
+    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters):
+        return given
+    names = {p.name for p in parameters}
+    dropped = sorted(set(given) - names)
+    if dropped:
+        log.warning(
+            "%s takes no %s: not saved for it",
+            getattr(method, "__qualname__", method),
+            ", ".join(dropped),
+        )
+    return {k: v for k, v in given.items() if k in names}
 
 
 def _decay_type(study) -> Optional[str]:
@@ -1037,12 +1063,13 @@ class DesignAnalysis:
             if passes or picture
             else {}
         )
-        Sij = scattering_study.simulate_scattering_parameters(
+        simulate = scattering_study.simulate_scattering_parameters
+        Sij = simulate(
             design=self.design,
             eigenmode_setup=self.setup,
             hfss_design_name=self.mini_study.design_name + "_scattering",
             center_frequency=eig_freq,
-            **outputs,
+            **_accepted(simulate, outputs),
         )
         study_outputs.note_missing(
             [picture, passes, passes and passes[: -len(".svg")] + ".json"], iteration
@@ -1234,12 +1261,9 @@ class DesignAnalysis:
                     str(number),
                     f"model_{self._output_iteration()}.png",
                 )
-                capacitance_matrix = (
-                    capacitance_study.simulate_capacitance_matrix(
-                        self.design, picture=picture
-                    )
-                    if picture
-                    else capacitance_study.simulate_capacitance_matrix(self.design)
+                simulate = capacitance_study.simulate_capacitance_matrix
+                capacitance_matrix = simulate(
+                    self.design, **_accepted(simulate, {"picture": picture})
                 )
                 log.info("CAPACITANCE MATRIX\n%s", capacitance_matrix.to_string())
                 self._update_optimized_params_capacitance_simulation(

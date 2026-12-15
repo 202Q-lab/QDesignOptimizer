@@ -594,10 +594,12 @@ def table(runs: list[dict], fabrications: dict[str, dict[str, str]]) -> dict | N
         hook = getattr(chosen[0]["_backend"], "report_table", None)
         if hook is None:
             continue
-        # Plain data: the backend may be in a worker process.
+        # Plain data: the backend may be in a worker process. The keys
+        # starting with "_" are this process's own (the backend, the
+        # project and its locks) and do not travel.
         own = [
             {
-                **{k: v for k, v in r.items() if k != "_backend"},
+                **{k: v for k, v in r.items() if not str(k).startswith("_")},
                 "folder": str(r["folder"]),
             }
             for r in chosen
