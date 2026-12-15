@@ -1551,7 +1551,9 @@ class DesignAnalysis:
     def _record_eigenmode_setup(self):
         """The eigenmode setup as Ansys has it just before the solve, read
         back: in study.log (qiskit-metal logs only its default) and, with an
-        output folder, ``eigenmode/solver_setup_<n>.json``."""
+        output folder, ``eigenmode/solver_setup_<n>.json``. Each value QDO
+        set from the MiniStudy is checked against it: one Ansys does not
+        hold is a warning, and a line in ``notes.txt``."""
         setup = {}
         for name in (
             "n_modes",
@@ -1566,6 +1568,19 @@ class DesignAnalysis:
             except Exception:  # noqa: BLE001 -- not the simulation
                 continue
         log.info("Eigenmode setup solved with (read back from Ansys): %s", setup)
+        fed = {
+            "n_modes": len(self.mini_study.modes),
+            "passes": self.mini_study.nbr_passes,
+            "delta_f": self.mini_study.delta_f,
+        }
+        differs = _setup_differences(setup, fed)
+        for line in differs:
+            log.warning("The eigenmode setup in Ansys is not as set: %s", line)
+            self._note(
+                (EIGENMODE_FOLDER,),
+                f"iteration {self._output_iteration()}: Ansys's setup is not as "
+                f"set: {line}",
+            )
         if self.output_folder:
             study_outputs.write_json(
                 self.output_path(
@@ -1580,6 +1595,8 @@ class DesignAnalysis:
                         for k, v in setup.items()
                         if isinstance(v, (int, float, str))
                     },
+                    "set_by_qdo": fed,
+                    "not_as_set": differs,
                 },
             )
 
@@ -2104,6 +2121,28 @@ def merge_partitioned_simulation(
         optimization_results_to_update[-1]["system_optimized_params"][p] = value
     for design_var, value in all_design_vars_to_update.items():
         optimization_results_to_update[-1]["design_variables"][design_var] = value
+
+
+def _setup_differences(read: dict, fed: dict) -> list[str]:
+    """Each value of ``fed`` (as QDO set the setup) that ``read`` (as Ansys
+    gives it back) does not hold, as ``"name: set 8, Ansys has 10"``; also
+    one Ansys did not give back."""
+    import math
+
+    differs = []
+    for name, wanted in fed.items():
+        if wanted is None:
+            continue
+        got = read.get(name)
+        same = (
+            isinstance(got, (int, float))
+            and isinstance(wanted, (int, float))
+            and math.isclose(got, wanted, rel_tol=1e-9, abs_tol=1e-12)
+        )
+        if not same:
+            shown = "nothing" if got is None else repr(got)
+            differs.append(f"{name}: set {wanted!r}, Ansys has {shown}")
+    return differs
 
 
 def _setup_number(value, name: str = ""):

@@ -6,6 +6,7 @@ import base64
 import io
 import json
 import logging
+from types import SimpleNamespace
 
 from qdesignoptimizer.orchestrator.backends import qdo, qdo_record
 from qdesignoptimizer.pass_convergence import save_passes, verdict
@@ -225,3 +226,59 @@ def test_a_field_label_is_written_at_the_top_middle(tmp_path):
     assert dark, "no label"
     assert min(x for x, _ in dark) > 160 and max(x for x, _ in dark) < 1440
     assert max(y for _, y in dark) < 60
+
+
+def test_a_setup_value_ansys_does_not_hold_is_named():
+    from qdesignoptimizer.design_analysis import _setup_differences
+
+    fed = {"n_modes": 2, "passes": 8, "delta_f": 0.1}
+    assert _setup_differences({"n_modes": 2, "passes": 8, "delta_f": 0.1}, fed) == []
+    assert _setup_differences({"n_modes": 2, "passes": 10, "delta_f": 0.1}, fed) == [
+        "passes: set 8, Ansys has 10"
+    ]
+    # A value Ansys did not give back, or gave as text, is not as set.
+    assert _setup_differences({"n_modes": 2, "delta_f": "0.1%"}, fed) == [
+        "passes: set 8, Ansys has nothing",
+        "delta_f: set 0.1, Ansys has '0.1%'",
+    ]
+    # A value QDO did not set is not checked.
+    assert _setup_differences({}, {"delta_f": None}) == []
+
+
+def _with_setup(tmp_path, **ansys):
+    from qdesignoptimizer.design_analysis import DesignAnalysis
+
+    analysis = object.__new__(DesignAnalysis)
+    analysis.optimization_results = []
+    analysis.output_folder = str(tmp_path)
+    analysis._started_folders = None
+    analysis.mini_study = SimpleNamespace(
+        modes=["qubit_1", "resonator_1"], nbr_passes=8, delta_f=0.1
+    )
+    # As pyEPR reads them off Ansys: text.
+    analysis.setup = SimpleNamespace(
+        **{"n_modes": "2", "passes": "8", "delta_f": "0.1", **ansys}
+    )
+    return analysis
+
+
+def test_the_setup_ansys_solves_with_is_checked_against_the_one_set(tmp_path):
+    analysis = _with_setup(tmp_path)
+    analysis._record_eigenmode_setup()
+    saved = json.loads((tmp_path / "eigenmode" / "solver_setup_1.json").read_text())
+    assert saved["passes"] == 8 and saved["n_modes"] == 2 and saved["delta_f"] == 0.1
+    assert saved["set_by_qdo"] == {"n_modes": 2, "passes": 8, "delta_f": 0.1}
+    assert saved["not_as_set"] == []
+    assert not (tmp_path / "eigenmode" / "notes.txt").exists()
+
+
+def test_a_setup_ansys_changed_is_noted_and_warned(tmp_path, caplog):
+    analysis = _with_setup(tmp_path, passes="12")
+    with caplog.at_level("WARNING"):
+        analysis._record_eigenmode_setup()
+    saved = json.loads((tmp_path / "eigenmode" / "solver_setup_1.json").read_text())
+    assert saved["not_as_set"] == ["passes: set 8, Ansys has 12"]
+    assert (tmp_path / "eigenmode" / "notes.txt").read_text() == (
+        "iteration 1: Ansys's setup is not as set: passes: set 8, Ansys has 12\n"
+    )
+    assert "passes: set 8, Ansys has 12" in caplog.text
