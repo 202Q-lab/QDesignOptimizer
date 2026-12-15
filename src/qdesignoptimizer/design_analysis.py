@@ -1,5 +1,6 @@
 """Core class for managing, optimizing and analyzing quantum circuit designs using electromagnetic simulations."""
 
+import inspect
 import io
 import json
 import os
@@ -8,7 +9,7 @@ from contextlib import redirect_stdout
 from copy import deepcopy
 from dataclasses import asdict
 from functools import partial
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
@@ -17,6 +18,7 @@ from pyEPR._config_default import config
 from qiskit_metal.analyses.quantization import EPRanalysis
 
 import qdesignoptimizer
+from qdesignoptimizer import study_outputs
 from qdesignoptimizer.anmod_optimizer import ANModOptimizer
 from qdesignoptimizer.design_analysis_types import (
     DesignAnalysisState,
@@ -31,13 +33,21 @@ from qdesignoptimizer.mode_identification import (
     get_energy_shares,
     get_mode_shares,
 )
+from qdesignoptimizer.pass_convergence import eigenmode_passes, save_passes
 from qdesignoptimizer.sim_capacitance_matrix import (
     CapacitanceMatrixStudy,
     ModeDecayStudy,
     ResonatorDecayIntoWaveguideStudy,
+    save_ansys_picture,
+    save_field_pictures,
 )
 from qdesignoptimizer.sim_plot_progress import plot_progress  # type: ignore
 from qdesignoptimizer.sim_scattering_parameters import ScatteringParametersStudy
+from qdesignoptimizer.study_outputs import (
+    CAPACITANCE_FOLDER,
+    EIGENMODE_FOLDER,
+    SCATTERING_FOLDER,
+)
 from qdesignoptimizer.utils.names_design_variables import design_var_lj
 from qdesignoptimizer.utils.names_parameters import (
     CAPACITANCE,
@@ -56,6 +66,23 @@ from qdesignoptimizer.utils.utils import draw_air_bridges, sort_ground_cutouts
 MAX_KAPPA_RATIO = 5
 """Warn if the kappa of a scattering study differs by more than this factor from the kappa of the
 previous simulations. Correct fits have differed from the eigenmode kappa by a factor of 2."""
+
+
+def activate_eigenmode_design(renderer, design_name: str):
+    """Make ``design_name`` the active eigenmode design; return its pinfo.
+
+    When the design already exists in the Ansys project, qiskit-metal
+    reconnects the design but keeps the setup of the design active before
+    it, so a study would solve (and read the fields of) the wrong design.
+    Partitioned studies take turns in one project, so connect the setup
+    of the design now active (its first setup: the last design's setup
+    name may not exist in it).
+    """
+    renderer.activate_ansys_design(design_name, "eigenmode")
+    pinfo = renderer.pinfo
+    pinfo.setup_name = None
+    pinfo.connect_setup()
+    return pinfo
 
 
 class _ComGeometryModeler:
@@ -228,6 +255,58 @@ class _ComGeometryModeler:
         return objects
 
 
+def _accepted(method, outputs: Dict[str, Any]) -> Dict[str, Any]:
+    """Of the output arguments (``picture=``, ``passes_plot=``, ...) for a
+    study's ``simulate_*`` method, those it takes and that are set. A study
+    class of the user's that overrides the method without them still runs;
+    its outputs are then not saved, which is logged."""
+    given = {k: v for k, v in outputs.items() if v is not None}
+    if not given:
+        return {}
+    try:
+        parameters = inspect.signature(method).parameters.values()
+    except (TypeError, ValueError):
+        return given
+    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters):
+        return given
+    names = {p.name for p in parameters}
+    dropped = sorted(set(given) - names)
+    if dropped:
+        log.warning(
+            "%s takes no %s: not saved for it",
+            getattr(method, "__qualname__", method),
+            ", ".join(dropped),
+        )
+    return {k: v for k, v in given.items() if k in names}
+
+
+def _decay_type(study) -> Optional[str]:
+    """The decay parameter a chained study gives (``KAPPA``, say), None
+    for a study that gives none."""
+    get = getattr(study, "get_decay_parameter_type", None)
+    return get() if callable(get) else None
+
+
+def _ministudy_kind(mini_study) -> tuple:
+    """What tells two MiniStudies apart in an output folder: their modes,
+    components, and chained studies (kind and components)."""
+
+    def chained(studies):
+        return tuple(
+            (type(s).__name__, tuple(getattr(s, "qiskit_component_names", None) or []))
+            for s in studies or []
+        )
+
+    if mini_study is None:
+        return ()
+    return (
+        tuple(str(m) for m in getattr(mini_study, "modes", None) or []),
+        tuple(getattr(mini_study, "qiskit_component_names", None) or []),
+        chained(getattr(mini_study, "capacitance_matrix_studies", None)),
+        chained(getattr(mini_study, "scattering_parameters_studies", None)),
+    )
+
+
 class DesignAnalysis:
     """Manager for quantum circuit design optimization and electromagnetic simulation.
 
@@ -251,10 +330,50 @@ class DesignAnalysis:
             are created at all, e.g. for automatic optimizations.
         meshing_map (List[MeshingMap]): Custom mesh refinement configurations for specific components.
         minimization_tol (float): tolerance used to terminate the solution of an optimization step.
+        output_folder (str, optional): A folder for what each solve leaves besides its
+            results, one subfolder per simulation of the MiniStudy, numbered as its
+            lists number them (from 1); ``<n>`` is the iteration:
+
+            * ``eigenmode/``: ``model_<n>.png``, the model as rendered in Ansys;
+              ``<mode>_field_<n>.png``, each simulated mode's electric field;
+              ``passes_<n>.svg`` (numbers in ``.json``), how the solve converged,
+              pass by pass; ``results_<n>.csv``, ``chi_MHz_<n>.csv``,
+              ``participation_<n>.csv``, ``surface_participation_<n>.csv``;
+            * ``capacitance/<study>/``: ``model_<n>.png``, ``passes_<n>.svg``,
+              ``matrix_fF_<n>.csv`` and ``result_<n>.json`` of each of
+              ``capacitance_matrix_studies``;
+            * ``scattering/<study>/``: ``model_<n>.png``, ``passes_<n>.svg`` and
+              ``result_<n>.json`` (QDO's fit) of each of
+              ``scattering_parameters_studies``;
+            * in each: ``study.yaml`` (which simulation, its settings) and
+              ``notes.txt`` (each iteration started and done; files not saved).
+
+            See ``qdesignoptimizer.study_outputs``. None (the default) saves none, unless ``DesignAnalysis.output_folder_default``
+            names a folder. Give each MiniStudy a folder of its own: two DesignAnalyses given
+            the same folder write into the same subfolders (numbered in turn, ``study.yaml``
+            of the first). Only with ``output_folder_default`` (as the orchestrator runs a
+            study) does a different MiniStudy get a ``ministudy_<k>/`` of its own.
         is_part_of_partitioned_optimization (bool): Whether the optimization is a partition of part of
         a larger system. True: will disable automatic checks for which modes are required.
 
     """
+
+    #: The output folder when a DesignAnalysis is not given one (see
+    #: ``output_folder``); the simulation orchestrator sets it while a study runs.
+    output_folder_default: Optional[str] = None
+    #: While a list (the orchestrator's, as a study runs), every
+    #: DesignAnalysis that takes ``output_folder_default`` is added to it, so
+    #: what is kept of a study covers one a project built again after Ansys
+    #: dropped. One of another MiniStudy (a partitioned optimization) keeps
+    #: its files in ``<folder>/ministudy_<k>/`` instead (``_shared_folder``).
+    made_with_output_folder: Optional[List["DesignAnalysis"]] = None
+    #: This analysis's output folder (set in ``__init__``).
+    output_folder: Optional[str] = None
+
+    #: The number each iteration's output files carry (see ``_output_iteration``).
+    _output_numbers: Optional[Dict[int, int]] = None
+    #: The simulations' folders the iteration being run has started in.
+    _started_folders: Optional[List[tuple]] = None
 
     _identified_modes: Optional[Dict[Mode, int]] = None
     """Eigenmode index of each mode in the latest eigenmode simulation, if it could be identified."""
@@ -270,7 +389,13 @@ class DesignAnalysis:
         meshing_map: Optional[List[MeshingMap]] = None,
         minimization_tol: float = 1e-17,
         is_part_of_partitioned_optimization: bool = False,
+        output_folder: Optional[str] = None,
     ):
+        self.output_folder = output_folder or DesignAnalysis.output_folder_default
+        made = DesignAnalysis.made_with_output_folder
+        if not output_folder and self.output_folder and made is not None:
+            self.output_folder = self._shared_folder(made, mini_study)
+            made.append(self)
         self.design_analysis_version = qdesignoptimizer.__version__
         self.state = (
             state  # the system_optimized_params will be synced with the injected state
@@ -493,14 +618,9 @@ class DesignAnalysis:
 
         Scattering studies share this connection and leave it at their own design.
         """
-        self.renderer.activate_ansys_design(
-            self.mini_study.design_name,
-            "eigenmode",
+        self.pinfo = activate_eigenmode_design(
+            self.renderer, self.mini_study.design_name
         )
-        self.pinfo = self.renderer.pinfo
-        # activate_ansys_design switches the design but keeps the setup of the previous one
-        self.pinfo.setup_name = None
-        self.pinfo.connect_setup()
         self.setup = self.pinfo.setup
 
     def setup_eigenmode(self):
@@ -583,6 +703,12 @@ class DesignAnalysis:
                     RefineInside=True,
                 )
 
+        save_ansys_picture(
+            self.renderer,
+            self.output_path(EIGENMODE_FOLDER, f"model_{self._output_iteration()}.png"),
+        )
+        self._record_eigenmode_setup()
+
         # run eigenmode analysis
         self.setup.analyze()
         eig_results = self.eig_solver.get_frequencies()
@@ -593,6 +719,8 @@ class DesignAnalysis:
         eig_results["Kappas (Hz)"] = eig_results["Kappas (kHz)"] * 1e3
 
         self._identify_modes(eig_results)
+        self._save_passes()
+        self._save_field_pictures(eig_results)
         self._update_optimized_params(eig_results)
 
         return eig_results
@@ -895,9 +1023,14 @@ class DesignAnalysis:
         return self.eig_result.iloc[self._get_mode_idx_map()[mode]]
 
     def _run_scattering_study(
-        self, mode: Mode, scattering_study: ScatteringParametersStudy
+        self,
+        mode: Mode,
+        scattering_study: ScatteringParametersStudy,
+        number: int = 1,
     ):
-        """Run a scattering study around the eigenmode frequency of the mode.
+        """Run a scattering study around the eigenmode frequency of the mode;
+        ``number`` is its place in the MiniStudy's scattering studies (from 1),
+        and its output folder ``scattering/<number>/``.
 
         Returns:
             tuple: Kappa in Hz and the simulated S-parameters. Kappa is None if no resonance
@@ -913,14 +1046,47 @@ class DesignAnalysis:
                 **self.mini_study.render_qiskit_metal_eigenmode_kw_args,
             )
         )
-        Sij = scattering_study.simulate_scattering_parameters(
+        iteration = self._output_iteration()
+        folder = (SCATTERING_FOLDER, str(number))
+        passes = self.output_path(*folder, f"passes_{iteration}.svg")
+        picture = self.output_path(*folder, f"model_{iteration}.png")
+        self._note(folder, f"iteration {iteration}: started")
+        # The output arguments only with an output folder: a study class
+        # of the user's that overrides the method without them still runs.
+        outputs: Dict[str, Any] = (
+            {
+                "passes_plot": passes,
+                "picture": picture,
+                "passes_title": f"HFSS driven-modal solve, scattering study "
+                f"{number} ({mode}), iteration {iteration}",
+            }
+            if passes or picture
+            else {}
+        )
+        simulate = scattering_study.simulate_scattering_parameters
+        Sij = simulate(
             design=self.design,
             eigenmode_setup=self.setup,
             hfss_design_name=self.mini_study.design_name + "_scattering",
             center_frequency=eig_freq,
+            **_accepted(simulate, outputs),
         )
+        study_outputs.note_missing(
+            [picture, passes, passes and passes[: -len(".svg")] + ".json"], iteration
+        )
+        eigenmode_picture = self.output_path(EIGENMODE_FOLDER, f"model_{iteration}.png")
+        if study_outputs.same_file(picture, eigenmode_picture):
+            self._note(
+                folder,
+                f"iteration {iteration}: model_{iteration}.png is the same picture "
+                "as the eigenmode's: the same components, ports and buffers, "
+                "seen from above (the driven-modal design is a design of its own)",
+            )
         fit_result = scattering_study.fit_resonator(
             scattering_study.port_list, eig_freq
+        )
+        self._save_scattering_result(
+            number, mode, scattering_study, eig_freq, fit_result
         )
         previous_kappa = self.system_optimized_params[param(mode, KAPPA)]
         if fit_result is None:
@@ -980,6 +1146,39 @@ class DesignAnalysis:
             of ``junction_setup(mode)``. Modes which have neither of them are named in the order of
             their target frequencies.
         """
+        done = len(self.optimization_results)
+        self._started_folders = []
+        try:
+            self._optimize_target(
+                updated_design_vars_input, system_optimized_params, save_figures
+            )
+        except BaseException as error:
+            if len(self.optimization_results) == done:
+                try:
+                    self._note_abandoned(error)
+                except Exception as noting:  # pylint: disable=broad-exception-caught
+                    # The note is not the error: the simulation's is raised.
+                    log.warning("The abandoned iteration was not noted: %s", noting)
+            raise
+
+    def _note_abandoned(self, error: BaseException):
+        """In ``notes.txt`` of each simulation the failed iteration started:
+        that it is abandoned, in no results (a retry numbers its files anew),
+        even a simulation that it finished."""
+        line = (
+            f"iteration {self._output_iteration()}: abandoned, not in the results "
+            f"({type(error).__name__}: {error})"
+        )
+        for folder in self._started_folders or []:
+            self._note(folder, line)
+
+    def _optimize_target(
+        self,
+        updated_design_vars_input: dict,
+        system_optimized_params: dict,
+        save_figures: bool = False,
+    ):
+        """One iteration (``optimize_target``)."""
         if not system_optimized_params == {}:
             self.is_system_optimized_params_initialized = True
         self.update_var(updated_design_vars_input, system_optimized_params)
@@ -1006,14 +1205,23 @@ class DesignAnalysis:
         log.info("Updated_design_vars%s", dict_log_format(updated_design_vars))
         self.update_var(updated_design_vars, {})
 
-        iteration_result = {}
+        iteration_result: Dict[str, Any] = {}
         simulate_eigenmodes = (
             self.mini_study is not None
             and len(self.mini_study.modes) > 0
             and not self.mini_study.run_capacitance_studies_only
         )
+        if self.output_folder:
+            # A new number for each call, also a second call for the same
+            # iteration after the first failed: its files stay.
+            (self._output_numbers or {}).pop(len(self.optimization_results), None)
+            iteration_result["output_iteration"] = self._output_iteration()
+            self._describe_outputs(simulate_eigenmodes)
         if simulate_eigenmodes:
             # Eigenmode analysis for frequencies
+            self._note(
+                (EIGENMODE_FOLDER,), f"iteration {self._output_iteration()}: started"
+            )
             self.eig_result = self.run_eigenmodes()
             iteration_result["eig_results"] = deepcopy(self.eig_result)
             log.info("Eigenmode simulation results\n%s", self.eig_result.to_string())
@@ -1035,18 +1243,34 @@ class DesignAnalysis:
                 self.surface_p_ratio = self.get_surface_p_ratio()
             else:
                 self.surface_p_ratio = None
+            self._save_eigenmode_tables()
 
         if self.mini_study.capacitance_matrix_studies is not None:
             iteration_result["capacitance_matrix"] = []
-            for capacitance_study in self.mini_study.capacitance_matrix_studies:
+            for number, capacitance_study in enumerate(
+                self.mini_study.capacitance_matrix_studies, 1
+            ):
                 capacitance_study.set_render_qiskit_metal(self.render_qiskit_metal)
                 log.info("Simulating capacitance matrix study.")
-                capacitance_matrix = capacitance_study.simulate_capacitance_matrix(
-                    self.design
+                self._note(
+                    (CAPACITANCE_FOLDER, str(number)),
+                    f"iteration {self._output_iteration()}: started",
+                )
+                picture = self.output_path(
+                    CAPACITANCE_FOLDER,
+                    str(number),
+                    f"model_{self._output_iteration()}.png",
+                )
+                simulate = capacitance_study.simulate_capacitance_matrix
+                capacitance_matrix = simulate(
+                    self.design, **_accepted(simulate, {"picture": picture})
                 )
                 log.info("CAPACITANCE MATRIX\n%s", capacitance_matrix.to_string())
                 self._update_optimized_params_capacitance_simulation(
                     capacitance_matrix, capacitance_study
+                )
+                self._save_capacitance_outputs(
+                    number, capacitance_matrix, capacitance_study
                 )
 
                 iteration_result["capacitance_matrix"].append(
@@ -1059,13 +1283,30 @@ class DesignAnalysis:
             log.warning(
                 "Scattering studies are skipped, since they need the eigenmode simulation."
             )
+            for number in range(
+                1, len(self.mini_study.scattering_parameters_studies) + 1
+            ):
+                self._note(
+                    (SCATTERING_FOLDER, str(number)),
+                    f"iteration {self._output_iteration()}: skipped, it needs the "
+                    "eigenmode solve",
+                )
         elif self.mini_study.scattering_parameters_studies:
-            for scattering_study in self.mini_study.scattering_parameters_studies:
+            for number, scattering_study in enumerate(
+                self.mini_study.scattering_parameters_studies, 1
+            ):
                 mode = scattering_study.component_of_interest
                 assert mode is not None  # ensured by MiniStudy
-                kappa, Sij = self._run_scattering_study(mode, scattering_study)
+                kappa, Sij = self._run_scattering_study(mode, scattering_study, number)
                 # None if no resonance was fitted, then the earlier kappa is kept
                 if kappa is not None:
+                    before = self.system_optimized_params.get(param(mode, KAPPA))
+                    log.info(
+                        "Kappa of %s: the scattering fit's %.4g Hz replaces %s",
+                        mode,
+                        kappa,
+                        f"{before:.4g} Hz" if isinstance(before, float) else before,
+                    )
                     self.system_optimized_params[param(mode, KAPPA)] = kappa
                 iteration_result["scattering_parameters_kappa"].append(
                     (param(mode, KAPPA), kappa)
@@ -1191,6 +1432,518 @@ class DesignAnalysis:
                 return capacitance_matrices[capacitance_study_number - 1]
 
         return None
+
+    def _iteration(self) -> int:
+        """The number of the iteration being simulated (1 for the first)."""
+        return len(self.optimization_results) + 1
+
+    def _output_iteration(self) -> int:
+        """The number the output files of the iteration being simulated carry:
+        its number, or past every file already in the output folder. Another
+        DesignAnalysis may have written there for the same study (a project
+        may build a new one after Ansys dropped), counting from 1 too: its
+        files are kept, not overwritten. Fixed at an iteration's first file."""
+        done = len(self.optimization_results)
+        if self._output_numbers is None:
+            self._output_numbers = {}
+        if done not in self._output_numbers:
+            self._output_numbers[done] = max(
+                done + 1, study_outputs.highest_number(self.output_folder) + 1
+            )
+        return self._output_numbers[done]
+
+    def _shared_folder(self, made: list, mini_study) -> str:
+        """The output folder in ``output_folder_default`` of an analysis of
+        ``mini_study``, after the DesignAnalyses ``made`` there before: the
+        folder itself for the first MiniStudy and one rebuilt alike (the
+        same modes, components and chained studies), ``ministudy_<k>/``
+        for the k-th other one, so two MiniStudies never mix."""
+        mine = _ministudy_kind(mini_study)
+        base = self.output_folder or ""
+        folders: list = []
+        for other in made:
+            if other.output_folder not in folders:
+                folders.append(other.output_folder)
+            if _ministudy_kind(other.mini_study) == mine:
+                return other.output_folder
+        if not folders:
+            return base
+        return os.path.join(base, f"ministudy_{len(folders) + 1}")
+
+    def _note(self, folder: tuple, line: str):
+        """With an output folder: ``line`` in the ``notes.txt`` of the
+        simulation's ``folder`` (``("capacitance", "2")``)."""
+        if self.output_folder:
+            study_outputs.note(os.path.join(self.output_folder, *folder), line)
+            if line.endswith(": started") and self._started_folders is not None:
+                self._started_folders.append(folder)
+
+    def _describe_outputs(self, simulate_eigenmodes: bool):
+        """``study.yaml`` in the folder of each simulation the MiniStudy
+        lists, also of one it does not run, saying why (see
+        ``study_outputs``), with the settings the study began with. Called
+        each iteration: a setting changed since (``update_nbr_passes``, say,
+        or by this or an earlier DesignAnalysis) is noted in ``notes.txt``
+        for each iteration it is solved with."""
+        study = self.mini_study
+        iteration = self._output_iteration()
+        folder = self.output_folder or ""
+        if study.modes:
+            study_outputs.write_study(
+                os.path.join(folder, EIGENMODE_FOLDER),
+                "eigenmode",
+                study,
+                why_not=(
+                    "" if simulate_eigenmodes else "run_capacitance_studies_only is set"
+                ),
+                iteration=iteration,
+                # The chained studies have folders of their own.
+                skip=("capacitance_matrix_studies", "scattering_parameters_studies"),
+                chained={
+                    kind: [f"{kind}/{k}" for k in range(1, len(studies or []) + 1)]
+                    for kind, studies in (
+                        (CAPACITANCE_FOLDER, study.capacitance_matrix_studies),
+                        (SCATTERING_FOLDER, study.scattering_parameters_studies),
+                    )
+                    if studies
+                },
+                also={
+                    **self._fine_mesh_record(),
+                    "tables": {
+                        "chi_MHz_<n>.csv": "pyEPR's cross-Kerr chi between two "
+                        "modes, MHz; on the diagonal each mode's anharmonicity "
+                        "(self-Kerr)",
+                    },
+                },
+            )
+        for number, chained in enumerate(study.capacitance_matrix_studies or [], 1):
+            study_outputs.write_study(
+                os.path.join(folder, CAPACITANCE_FOLDER, str(number)),
+                "capacitance",
+                chained,
+                number,
+                iteration=iteration,
+                rendered_with=getattr(chained, "render_qiskit_metal_kwargs", None)
+                or {},
+            )
+        for number, chained in enumerate(study.scattering_parameters_studies or [], 1):
+            study_outputs.write_study(
+                os.path.join(folder, SCATTERING_FOLDER, str(number)),
+                "scattering",
+                chained,
+                number,
+                why_not=(
+                    ""
+                    if simulate_eigenmodes
+                    else "it needs the eigenmode solve, which this MiniStudy skips"
+                ),
+                iteration=iteration,
+                # As ``_run_scattering_study`` renders it.
+                rendered_with={
+                    **(
+                        getattr(study, "render_qiskit_metal_eigenmode_kw_args", None)
+                        or {}
+                    ),
+                    **(getattr(chained, "render_qiskit_metal_kwargs", None) or {}),
+                },
+            )
+
+    def _record_eigenmode_setup(self):
+        """The eigenmode setup as Ansys has it just before the solve, read
+        back: in study.log (qiskit-metal logs only its default) and, with an
+        output folder, ``eigenmode/solver_setup_<n>.json``. Each value QDO
+        set from the MiniStudy is checked against it: one Ansys does not
+        hold is a warning, and a line in ``notes.txt``."""
+        setup = {}
+        for name in (
+            "n_modes",
+            "passes",
+            "delta_f",
+            "pct_refinement",
+            "min_freq",
+            "basis_order",
+        ):
+            try:
+                setup[name] = _setup_number(getattr(self.setup, name), name)
+            except Exception:  # noqa: BLE001 -- not the simulation
+                continue
+        log.info("Eigenmode setup solved with (read back from Ansys): %s", setup)
+        fed = {
+            "n_modes": len(self.mini_study.modes),
+            "passes": self.mini_study.nbr_passes,
+            "delta_f": self.mini_study.delta_f,
+        }
+        differs = _setup_differences(setup, fed)
+        for line in differs:
+            log.warning("The eigenmode setup in Ansys is not as set: %s", line)
+            self._note(
+                (EIGENMODE_FOLDER,),
+                f"iteration {self._output_iteration()}: Ansys's setup is not as "
+                f"set: {line}",
+            )
+        if self.output_folder:
+            study_outputs.write_json(
+                self.output_path(
+                    EIGENMODE_FOLDER, f"solver_setup_{self._output_iteration()}.json"
+                ),
+                {
+                    "about": "the HFSS eigenmode setup read back from Ansys just "
+                    "before the solve; delta_f and pct_refinement in %, min_freq "
+                    "in GHz (as Ansys wrote it when it is not a number)",
+                    **{
+                        k: v
+                        for k, v in setup.items()
+                        if isinstance(v, (int, float, str))
+                    },
+                    "set_by_qdo": fed,
+                    "not_as_set": differs,
+                },
+            )
+
+    def _fine_mesh_record(self) -> dict:
+        """The eigenmode model's fine mesh for its ``study.yaml``: the
+        objects meshed finer (``get_fine_mesh_names``, from the components
+        or the ``meshing_map``) and how fine -- when ``build_fine_mesh``
+        meshes them, as ``run_eigenmodes`` does."""
+        study = self.mini_study
+        if not (
+            getattr(study, "build_fine_mesh", False)
+            and getattr(study, "port_list", None)
+        ) or getattr(study, "surface_properties", None):
+            return {}
+        try:
+            names = self.get_fine_mesh_names()
+        except Exception as error:  # noqa: BLE001 -- not the simulation
+            return {"fine_mesh": f"not known: {type(error).__name__}: {error}"}
+        if not names:
+            return {}
+        return {
+            "fine_mesh": {
+                "objects": list(names),
+                "max_length": getattr(study, "max_mesh_length_lines_to_ports", None),
+            }
+        }
+
+    def _save_eigenmode_tables(self):
+        """With an output folder: the eigenmode solve's numbers beside its
+        pictures, the modes by name: ``eigenmode/results_<n>.csv`` (each
+        mode's frequency, quality factor and kappa), the EPR's
+        ``chi_MHz_<n>.csv`` and ``participation_<n>.csv``, and
+        ``surface_participation_<n>.csv``; a note for each file not saved
+        or not made, then that the iteration is done."""
+        if not self.output_folder:
+            return
+        iteration = self._output_iteration()
+
+        def path(name):
+            return self.output_path(EIGENMODE_FOLDER, f"{name}_{iteration}.csv")
+
+        try:
+            names = {
+                index: str(mode) for mode, index in self._get_mode_idx_map().items()
+            }
+        except Exception:  # noqa: BLE001 -- the tables by eigenmode number
+            names = {}
+
+        def named(table, index=True, columns=True, by_place=True, column_names=None):
+            """``table`` with the modes' names for its eigenmodes: by their
+            place (pyEPR labels them ``(variation, mode)``) or, not
+            ``by_place``, by their label; ``column_names`` for columns
+            that are not modes (the junctions)."""
+
+            def label(i, key):
+                return names.get(i if by_place else key, key)
+
+            try:
+                table = table.copy()
+                if index:
+                    table.index = [label(i, k) for i, k in enumerate(table.index)]
+                if column_names is not None:
+                    table.columns = [
+                        column_names[i] if i < len(column_names) else c
+                        for i, c in enumerate(table.columns)
+                    ]
+                elif columns:
+                    table.columns = [label(i, c) for i, c in enumerate(table.columns)]
+            except Exception:  # noqa: BLE001 -- as it is
+                pass
+            return table
+
+        expected = [
+            self.output_path(EIGENMODE_FOLDER, f"model_{iteration}.png"),
+            self.output_path(EIGENMODE_FOLDER, f"passes_{iteration}.svg"),
+            self.output_path(EIGENMODE_FOLDER, f"passes_{iteration}.json"),
+            path("results"),
+            *self._field_paths(iteration).values(),
+        ]
+        try:
+            # One column of mode names, first (mode identification adds a
+            # "Mode" column of its own).
+            # pyEPR's index is (variation, mode number): one row per
+            # eigenmode, by its number, then its name.
+            results = self.eig_result.drop(columns="Mode", errors="ignore")
+            results = results.reset_index(drop=True).rename_axis("eigenmode")
+            results.insert(0, "mode", [names.get(i, "") for i in range(len(results))])
+        except Exception:  # noqa: BLE001 -- the table without the names
+            results = self.eig_result
+        study_outputs.write_table(path("results"), results)
+        if isinstance(self.cross_kerrs, tuple) and len(self.cross_kerrs) == 2:
+            study_outputs.write_table(path("chi_MHz"), named(self.cross_kerrs[0]))
+            study_outputs.write_table(
+                path("participation"),
+                named(
+                    self.cross_kerrs[1],
+                    column_names=[
+                        str(j)
+                        for j in getattr(self, "jj_setups_to_include_in_epr", None)
+                        or {}
+                    ],
+                ),
+            )
+            expected += [path("chi_MHz"), path("participation")]
+        else:
+            self._note(
+                (EIGENMODE_FOLDER,),
+                f"iteration {iteration}: no EPR analysis (no junction of jj_setup "
+                f"in it), so no chi_MHz_{iteration}.csv or "
+                f"participation_{iteration}.csv",
+            )
+        if self.surface_p_ratio:
+            try:
+                study_outputs.write_table(
+                    path("surface_participation"),
+                    named(
+                        pd.DataFrame(self.surface_p_ratio).T,
+                        index=False,
+                        by_place=False,
+                    ),
+                )
+            except Exception as error:  # noqa: BLE001 -- not the simulation
+                log.warning("No surface participation table saved: %s", error)
+            expected.append(path("surface_participation"))
+        study_outputs.note_missing(expected, iteration)
+        self._note((EIGENMODE_FOLDER,), f"iteration {iteration}: done")
+
+    def _save_capacitance_outputs(self, number: int, matrix, study):
+        """With an output folder: capacitance study ``number``'s matrix
+        (``matrix_fF_<n>.csv``) and what it worked out from it
+        (``result_<n>.json``, ``{}`` for none); a note for each file not
+        saved, then that the iteration is done."""
+        if not self.output_folder:
+            return
+        iteration = self._output_iteration()
+        folder = (CAPACITANCE_FOLDER, str(number))
+        files = [
+            study_outputs.write_table(
+                self.output_path(*folder, f"matrix_fF_{iteration}.csv"), matrix
+            )
+            or self.output_path(*folder, f"matrix_fF_{iteration}.csv"),
+            study_outputs.write_json(
+                self.output_path(*folder, f"result_{iteration}.json"),
+                {
+                    **study_outputs.capacitance_result(study),
+                    **self._capacitance_context(study),
+                },
+            )
+            or self.output_path(*folder, f"result_{iteration}.json"),
+            self.output_path(*folder, f"model_{iteration}.png"),
+            self.output_path(*folder, f"passes_{iteration}.svg"),
+            self.output_path(*folder, f"passes_{iteration}.json"),
+        ]
+        study_outputs.note_missing(files, iteration)
+        self._note(folder, f"iteration {iteration}: done")
+
+    def _capacitance_context(self, study) -> dict:
+        """What a reader of a capacitance study's ``result_<n>.json`` needs
+        beside its numbers: the mode they belong to, the frequency they
+        were worked out at (the study's ``mode_freq_GHz``) beside the one
+        this iteration's eigenmode solve found for that mode, and the
+        scattering study whose fitted kappa replaces this one."""
+        out: dict = {}
+        mode = getattr(study, "mode", None)
+        if mode is None:
+            return out
+        out["mode"] = str(mode)
+        used = getattr(study, "mode_freq_GHz", None)
+        if isinstance(used, (int, float)):
+            out["mode_freq_GHz"] = float(used)
+            out["mode_freq_from"] = "the study's mode_freq_GHz"
+        try:
+            if self.eig_result is not None:
+                simulated = float(self._get_eigenmode_result(mode)["Freq. (GHz)"])
+                out["simulated_mode_freq_GHz"] = simulated
+        except Exception:  # noqa: BLE001 -- no eigenmode result of it
+            pass
+        if "mode_freq_GHz" in out and "simulated_mode_freq_GHz" in out:
+            off = out["mode_freq_GHz"] / out["simulated_mode_freq_GHz"] - 1
+            if abs(off) > 0.02:
+                out["note"] = (
+                    f"worked out at {out['mode_freq_GHz']:.4g} GHz, "
+                    f"{off:+.0%} from the {out['simulated_mode_freq_GHz']:.4g} "
+                    "GHz this iteration's eigenmode solve found"
+                )
+        # The scattering studies run only after an eigenmode solve
+        # (``optimize_target``'s ``simulate_eigenmodes``).
+        scattering_runs = len(self.mini_study.modes) > 0 and not getattr(
+            self.mini_study, "run_capacitance_studies_only", False
+        )
+        if _decay_type(study) == KAPPA:
+            for number, scattering in enumerate(
+                (
+                    (self.mini_study.scattering_parameters_studies or [])
+                    if scattering_runs
+                    else []
+                ),
+                1,
+            ):
+                if scattering.component_of_interest == mode:
+                    out["replaced_by"] = f"scattering/{number}"
+                    out["used"] = (
+                        f"no, if scattering/{number} fits a resonance: its "
+                        "kappa replaces this one (its result_<n>.json says)"
+                    )
+                    break
+            else:
+                # A later capacitance study of the same mode's kappa
+                # overwrites this one (_update_optimized_params_capacitance_simulation).
+                studies = list(self.mini_study.capacitance_matrix_studies or [])
+                later = [
+                    number
+                    for number, other in enumerate(studies, 1)
+                    if number
+                    > next((k for k, s in enumerate(studies, 1) if s is study), 0)
+                    and getattr(other, "mode", None) == mode
+                    and _decay_type(other) == KAPPA
+                ]
+                if later:
+                    out["replaced_by"] = f"capacitance/{later[-1]}"
+                    out["used"] = (
+                        f"no: capacitance/{later[-1]} works out this mode's "
+                        "kappa after this one, and its kappa is the one kept"
+                    )
+                else:
+                    out["used"] = "yes: the iteration's kappa of this mode"
+        return out
+
+    def _save_scattering_result(self, number, mode, study, center_ghz, fit):
+        """With an output folder: scattering study ``number``'s
+        ``result_<n>.json``: its sweep, and QDO's fit of it -- the kappa the
+        iteration takes from it, or why none (the S curve the orchestrator
+        draws re-fits it, to draw the fitted curve); then that the
+        iteration is done."""
+        if not self.output_folder:
+            return
+        iteration = self._output_iteration()
+        folder = (SCATTERING_FOLDER, str(number))
+        bandwidth = getattr(study, "bandwidth", None)
+        points = getattr(study, "counts", None)
+        data = {
+            "mode": str(mode),
+            "center_frequency_GHz": center_ghz,
+            "center_from": "this iteration's eigenmode frequency of the mode",
+            "bandwidth_GHz": bandwidth,
+            "points": points,
+        }
+        step_kHz = None
+        if (
+            isinstance(bandwidth, (int, float))
+            and isinstance(points, int)
+            and points > 1
+        ):
+            step_kHz = bandwidth * 1e6 / (points - 1)
+            data["step_kHz"] = step_kHz
+        data["solver_setup"] = getattr(study, "_solver_setup", None)
+        if fit is None:
+            data["fit"] = None
+            data["kappa_Hz"] = None
+            data["why_no_kappa"] = (
+                "no resonance fitted (see study.log); the iteration keeps the "
+                "kappa of its earlier simulations"
+            )
+        else:
+            data["fit"] = {
+                k: v
+                for k, v in fit.items()
+                if isinstance(v, (int, float)) and not isinstance(v, bool)
+            }
+            data["kappa_Hz"] = fit["fr"] * 1e9 / fit["Ql"]
+            if step_kHz is not None and step_kHz > data["kappa_Hz"] / 1e3 / 3:
+                data["warning"] = (
+                    f"the sweep's step, {step_kHz:.3g} kHz, is more than a third "
+                    f"of the fitted linewidth, {data['kappa_Hz'] / 1e3:.3g} kHz: "
+                    "few points lie in the resonance; more points or a narrower "
+                    "bandwidth fit it better"
+                )
+                self._note(folder, f"iteration {iteration}: {data['warning']}")
+        path = self.output_path(*folder, f"result_{iteration}.json")
+        study_outputs.write_json(path, data)
+        study_outputs.note_missing([path], iteration)
+        self._note(folder, f"iteration {iteration}: done")
+
+    def _save_passes(self):
+        """With an output folder: how the eigenmode solve converged, pass
+        by pass, ``eigenmode/passes_<iteration>.svg``."""
+        iteration = self._output_iteration()
+        save_passes(
+            lambda: eigenmode_passes(
+                self.setup, self._get_mode_idx_map(), self.mini_study.delta_f
+            ),
+            self.output_path(EIGENMODE_FOLDER, f"passes_{iteration}.svg"),
+            f"HFSS eigenmode solve, iteration {iteration}",
+        )
+
+    def _field_paths(self, iteration: int) -> Dict[str, Optional[str]]:
+        """Each mode's field picture, ``eigenmode/<mode>_field_<iteration>.png``
+        ({} when the modes are not known)."""
+        try:
+            modes = self._get_mode_idx_map()
+        except Exception:  # noqa: BLE001 -- no modes, no pictures
+            return {}
+        return {
+            mode: self.output_path(
+                EIGENMODE_FOLDER,
+                f"{study_outputs.file_name(mode)}_field_{iteration}.png",
+            )
+            for mode in modes
+        }
+
+    def _save_field_pictures(self, eig_results=None):
+        """With an output folder: each simulated mode's electric field,
+        ``eigenmode/<mode>_field_<iteration>.png``, labelled with its mode,
+        eigenmode number and frequency."""
+        if not self.output_folder:
+            return
+        paths = self._field_paths(self._output_iteration())
+        try:
+            setup_name, modes = self.setup.name, self._get_mode_idx_map()
+        except Exception as error:  # noqa: BLE001 -- a picture is not the study
+            log.warning("No field pictures saved: %s", error)
+            return
+        labels = {}
+        for mode, index in modes.items():
+            label = f"{mode}: |E| of eigenmode {int(index) + 1}"
+            try:
+                freq = float(eig_results["Freq. (GHz)"].iloc[int(index)])
+                label += f", {freq:.4f} GHz"
+            except Exception:  # noqa: BLE001 -- the label without it
+                pass
+            labels[mode] = label + f", iteration {self._output_iteration()}"
+        save_field_pictures(self.renderer, setup_name, modes, paths.get, labels)
+
+    def output_path(self, *parts: str) -> Optional[str]:
+        """Where the file ``parts`` (under the output folder, e.g.
+        ``"eigenmode", "model_1.png"``) goes, its folder made; None without
+        an output folder, or when the folder cannot be made (a file not kept
+        must not fail the simulation)."""
+        if not self.output_folder:
+            return None
+        path = os.path.join(self.output_folder, *parts)
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+        except OSError as error:
+            log.warning("No folder for %s: %s", path, error)
+            return None
+        return path
 
     def screenshot(self, gui, run=None):
         """Take and save a screenshot of the current qiskit-metal design.
@@ -1368,3 +2121,43 @@ def merge_partitioned_simulation(
         optimization_results_to_update[-1]["system_optimized_params"][p] = value
     for design_var, value in all_design_vars_to_update.items():
         optimization_results_to_update[-1]["design_variables"][design_var] = value
+
+
+def _setup_differences(read: dict, fed: dict) -> list[str]:
+    """Each value of ``fed`` (as QDO set the setup) that ``read`` (as Ansys
+    gives it back) does not hold, as ``"name: set 8, Ansys has 10"``; also
+    one Ansys did not give back."""
+    import math
+
+    differs = []
+    for name, wanted in fed.items():
+        if wanted is None:
+            continue
+        got = read.get(name)
+        same = (
+            isinstance(got, (int, float))
+            and isinstance(wanted, (int, float))
+            and math.isclose(got, wanted, rel_tol=1e-9, abs_tol=1e-12)
+        )
+        if not same:
+            shown = "nothing" if got is None else repr(got)
+            differs.append(f"{name}: set {wanted!r}, Ansys has {shown}")
+    return differs
+
+
+def _setup_number(value, name: str = ""):
+    """A setup property as Ansys gives it (text: ``"2"``, ``"1GHz"``) as a
+    number: a frequency in GHz; the text itself when it is not one."""
+    import re
+
+    text = str(value).strip()
+    try:
+        number = float(text)
+        return int(number) if number.is_integer() and name != "delta_f" else number
+    except ValueError:
+        pass
+    found = re.fullmatch(r"([-+0-9.eE]+)\s*([kMG]?)Hz", text)
+    if found:
+        scale = {"": 1e-9, "k": 1e-6, "M": 1e-3, "G": 1.0}[found.group(2)]
+        return float(found.group(1)) * scale
+    return text

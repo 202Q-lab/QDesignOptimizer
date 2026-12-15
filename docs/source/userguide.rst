@@ -8,4 +8,6 @@ User Guide
 
    quickstart
    tutorials
+   orchestrator
+   orchestrator_demo
    videos

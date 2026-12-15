@@ -1,0 +1,3232 @@
+{
+ "optimization_results": [
+  {
+   "capacitance_matrix": [],
+   "cross_kerrs": [
+    {
+     "0": {
+      "('0', 0)": 231.6508777343837,
+      "('0', 1)": 0.5,
+      "('0', 2)": 3.707527607478216
+     },
+     "1": {
+      "('0', 0)": 0.5,
+      "('0', 1)": 201.52330824753045,
+      "('0', 2)": 3.644499176294756
+     },
+     "2": {
+      "('0', 0)": 3.707527607478216,
+      "('0', 1)": 3.644499176294756,
+      "('0', 2)": 87.24015609811023
+     }
+    },
+    {
+     "0": {
+      "('0', 0)": 0.113,
+      "('0', 1)": 0.21300000000000002,
+      "('0', 2)": 0.31300000000000006
+     },
+     "1": {
+      "('0', 0)": 0.152,
+      "('0', 1)": 0.252,
+      "('0', 2)": 0.35200000000000004
+     },
+     "2": {
+      "('0', 0)": 0.217,
+      "('0', 1)": 0.317,
+      "('0', 2)": 0.41700000000000004
+     }
+    }
+   ],
+   "design_variables": {
+    "cpw_gap": "6 um",
+    "cpw_width": "10 um",
+    "design_var_cj_coupler_1to2": "0fF",
+    "design_var_cj_qubit_1": "0fF",
+    "design_var_cj_qubit_2": "0fF",
+    "design_var_coupl_length_coupler_1to2_qubit_1": "13um",
+    "design_var_coupl_length_coupler_1to2_qubit_2": "15um",
+    "design_var_coupl_length_qubit_1_resonator_1": "30um",
+    "design_var_coupl_length_qubit_2_resonator_2": "30um",
+    "design_var_coupl_length_resonator_1_tee": "400um",
+    "design_var_coupl_length_resonator_2_tee": "160um",
+    "design_var_length_coupler_1to2": "250um",
+    "design_var_length_resonator_1": "4200um",
+    "design_var_length_resonator_1_capacitance": "15um",
+    "design_var_length_resonator_2": "4200um",
+    "design_var_length_resonator_2_capacitance": "15um",
+    "design_var_lj_coupler_1to2": "2.0nH",
+    "design_var_lj_qubit_1": "10nH",
+    "design_var_lj_qubit_2": "12nH",
+    "design_var_width_qubit_1": "170um",
+    "design_var_width_qubit_2": "170um"
+   },
+   "eig_results": {
+    "Freq. (GHz)": {
+     "0": 4.212599999999999,
+     "1": 4.381104,
+     "2": 5.7396674999999995
+    },
+    "Freq. (Hz)": {
+     "0": 4212599999.999999,
+     "1": 4381104000.0,
+     "2": 5739667499.999999
+    },
+    "Kappas (Hz)": {
+     "0": 100000.0,
+     "1": 100000.0,
+     "2": 100000.0
+    },
+    "Kappas (kHz)": {
+     "0": 100.0,
+     "1": 100.0,
+     "2": 100.0
+    },
+    "Mode": {
+     "0": "qubit_2",
+     "1": "qubit_1",
+     "2": "coupler_1to2"
+    },
+    "Quality Factor": {
+     "0": 42125.99999999999,
+     "1": 43811.04,
+     "2": 57396.67499999999
+    }
+   },
+   "minimization_groups": [],
+   "system_optimized_params": {
+    "coupler_1to2_freq": 5722500000.0,
+    "coupler_1to2_in_jj_name_coupler_1to2__participation_ratio": 0.41700000000000004,
+    "coupler_1to2_in_jj_name_qubit_1__participation_ratio": 0.31300000000000006,
+    "coupler_1to2_in_jj_name_qubit_2__participation_ratio": 0.35200000000000004,
+    "coupler_1to2_to_coupler_1to2_nonlin": 87240156.09811023,
+    "coupler_1to2_to_qubit_1_nonlin": 3644499.1762947557,
+    "coupler_1to2_to_qubit_2_nonlin": 3707527.607478216,
+    "qubit_1_freq": 4368000000.0,
+    "qubit_1_in_jj_name_coupler_1to2__participation_ratio": 0.317,
+    "qubit_1_in_jj_name_qubit_1__participation_ratio": 0.21300000000000002,
+    "qubit_1_in_jj_name_qubit_2__participation_ratio": 0.252,
+    "qubit_1_to_qubit_1_nonlin": 201523308.24753046,
+    "qubit_1_to_qubit_2_nonlin": 500000.0,
+    "qubit_1_to_resonator_1_nonlin": null,
+    "qubit_2_freq": 4200000000.0,
+    "qubit_2_in_jj_name_coupler_1to2__participation_ratio": 0.217,
+    "qubit_2_in_jj_name_qubit_1__participation_ratio": 0.113,
+    "qubit_2_in_jj_name_qubit_2__participation_ratio": 0.152,
+    "qubit_2_to_qubit_2_nonlin": 231650877.7343837,
+    "qubit_2_to_resonator_2_nonlin": null,
+    "resonator_1_freq": null,
+    "resonator_2_freq": null
+   }
+  },
+  {
+   "capacitance_matrix": [],
+   "cross_kerrs": [
+    {
+     "0": {
+      "('0', 0)": 210.000000947713,
+      "('0', 1)": 0.5,
+      "('0', 2)": 3.333333347882929
+     },
+     "1": {
+      "('0', 0)": 0.5,
+      "('0', 1)": 220.00000120080261,
+      "('0', 2)": 3.9047619256799533
+     },
+     "2": {
+      "('0', 0)": 3.333333347882929,
+      "('0', 1)": 3.9047619256799533,
+      "('0', 2)": 90.0000002891696
+     }
+    },
+    {
+     "0": {
+      "('0', 0)": 0.113,
+      "('0', 1)": 0.21300000000000002,
+      "('0', 2)": 0.31300000000000006
+     },
+     "1": {
+      "('0', 0)": 0.152,
+      "('0', 1)": 0.252,
+      "('0', 2)": 0.35200000000000004
+     },
+     "2": {
+      "('0', 0)": 0.217,
+      "('0', 1)": 0.317,
+      "('0', 2)": 0.41700000000000004
+     }
+    }
+   ],
+   "design_variables": {
+    "cpw_gap": "6 um",
+    "cpw_width": "10 um",
+    "design_var_cj_coupler_1to2": "0fF",
+    "design_var_cj_qubit_1": "0fF",
+    "design_var_cj_qubit_2": "0fF",
+    "design_var_coupl_length_coupler_1to2_qubit_1": "12.133515485347191 um",
+    "design_var_coupl_length_coupler_1to2_qubit_2": "16.683874160828886 um",
+    "design_var_coupl_length_qubit_1_resonator_1": "30um",
+    "design_var_coupl_length_qubit_2_resonator_2": "30um",
+    "design_var_coupl_length_resonator_1_tee": "400um",
+    "design_var_coupl_length_resonator_2_tee": "160um",
+    "design_var_length_coupler_1to2": "242.33376616057774 um",
+    "design_var_length_resonator_1": "4200um",
+    "design_var_length_resonator_1_capacitance": "15um",
+    "design_var_length_resonator_2": "4200um",
+    "design_var_length_resonator_2_capacitance": "15um",
+    "design_var_lj_coupler_1to2": "2.2747552150647903 nH",
+    "design_var_lj_qubit_1": "12.03582861882887 nH",
+    "design_var_lj_qubit_2": "11.993479266443464 nH",
+    "design_var_width_qubit_1": "155.72255552312785 um",
+    "design_var_width_qubit_2": "187.52690017677878 um"
+   },
+   "eig_results": {
+    "Freq. (GHz)": {
+     "0": 4.012000009658867,
+     "1": 4.172480010727642,
+     "2": 5.466350008131024
+    },
+    "Freq. (Hz)": {
+     "0": 4012000009.658867,
+     "1": 4172480010.727642,
+     "2": 5466350008.131024
+    },
+    "Kappas (Hz)": {
+     "0": 99999.99999999999,
+     "1": 99999.99999999999,
+     "2": 100000.0
+    },
+    "Kappas (kHz)": {
+     "0": 99.99999999999999,
+     "1": 99.99999999999999,
+     "2": 100.0
+    },
+    "Mode": {
+     "0": "qubit_2",
+     "1": "qubit_1",
+     "2": "coupler_1to2"
+    },
+    "Quality Factor": {
+     "0": 40120.00009658867,
+     "1": 41724.800107276424,
+     "2": 54663.500081310245
+    }
+   },
+   "minimization_groups": [
+    [
+     "design_var_length_coupler_1to2"
+    ],
+    [
+     "design_var_width_qubit_1"
+    ],
+    [
+     "design_var_coupl_length_coupler_1to2_qubit_1"
+    ],
+    [
+     "design_var_width_qubit_2"
+    ],
+    [
+     "design_var_coupl_length_coupler_1to2_qubit_2"
+    ],
+    [
+     "design_var_lj_coupler_1to2",
+     "design_var_lj_qubit_1",
+     "design_var_lj_qubit_2"
+    ]
+   ],
+   "system_optimized_params": {
+    "coupler_1to2_freq": 5450000008.106705,
+    "coupler_1to2_in_jj_name_coupler_1to2__participation_ratio": 0.41700000000000004,
+    "coupler_1to2_in_jj_name_qubit_1__participation_ratio": 0.31300000000000006,
+    "coupler_1to2_in_jj_name_qubit_2__participation_ratio": 0.35200000000000004,
+    "coupler_1to2_to_coupler_1to2_nonlin": 90000000.28916961,
+    "coupler_1to2_to_qubit_1_nonlin": 3904761.9256799533,
+    "coupler_1to2_to_qubit_2_nonlin": 3333333.347882929,
+    "qubit_1_freq": 4160000010.6955557,
+    "qubit_1_in_jj_name_coupler_1to2__participation_ratio": 0.317,
+    "qubit_1_in_jj_name_qubit_1__participation_ratio": 0.21300000000000002,
+    "qubit_1_in_jj_name_qubit_2__participation_ratio": 0.252,
+    "qubit_1_to_qubit_1_nonlin": 220000001.20080262,
+    "qubit_1_to_qubit_2_nonlin": 500000.0,
+    "qubit_1_to_resonator_1_nonlin": null,
+    "qubit_2_freq": 4000000009.629977,
+    "qubit_2_in_jj_name_coupler_1to2__participation_ratio": 0.217,
+    "qubit_2_in_jj_name_qubit_1__participation_ratio": 0.113,
+    "qubit_2_in_jj_name_qubit_2__participation_ratio": 0.152,
+    "qubit_2_to_qubit_2_nonlin": 210000000.94771302,
+    "qubit_2_to_resonator_2_nonlin": null,
+    "resonator_1_freq": null,
+    "resonator_2_freq": null
+   }
+  },
+  {
+   "capacitance_matrix": [],
+   "cross_kerrs": [
+    {
+     "0": {
+      "('0', 0)": 210.000000947713,
+      "('0', 1)": 0.5,
+      "('0', 2)": 3.500000022051865
+     },
+     "1": {
+      "('0', 0)": 0.5,
+      "('0', 1)": 220.00000110000002,
+      "('0', 2)": 4.10000002975313
+     },
+     "2": {
+      "('0', 0)": 3.500000022051865,
+      "('0', 1)": 4.10000002975313,
+      "('0', 2)": 90.0000002891696
+     }
+    },
+    {
+     "0": {
+      "('0', 0)": 0.113,
+      "('0', 1)": 0.21300000000000002,
+      "('0', 2)": 0.31300000000000006
+     },
+     "1": {
+      "('0', 0)": 0.152,
+      "('0', 1)": 0.252,
+      "('0', 2)": 0.35200000000000004
+     },
+     "2": {
+      "('0', 0)": 0.217,
+      "('0', 1)": 0.317,
+      "('0', 2)": 0.41700000000000004
+     }
+    }
+   ],
+   "design_variables": {
+    "cpw_gap": "6 um",
+    "cpw_width": "10 um",
+    "design_var_cj_coupler_1to2": "0fF",
+    "design_var_cj_qubit_1": "0fF",
+    "design_var_cj_qubit_2": "0fF",
+    "design_var_coupl_length_coupler_1to2_qubit_1": "11.555729011710417 um",
+    "design_var_coupl_length_coupler_1to2_qubit_2": "15.889403931937785 um",
+    "design_var_coupl_length_qubit_1_resonator_1": "30um",
+    "design_var_coupl_length_qubit_2_resonator_2": "30um",
+    "design_var_coupl_length_resonator_1_tee": "400um",
+    "design_var_coupl_length_resonator_2_tee": "160um",
+    "design_var_length_coupler_1to2": "242.33376616057774 um",
+    "design_var_length_resonator_1": "4200um",
+    "design_var_length_resonator_1_capacitance": "15um",
+    "design_var_length_resonator_2": "4200um",
+    "design_var_length_resonator_2_capacitance": "15um",
+    "design_var_lj_coupler_1to2": "2.2747552150647903 nH",
+    "design_var_lj_qubit_1": "12.03582861882887 nH",
+    "design_var_lj_qubit_2": "11.993479266443464 nH",
+    "design_var_width_qubit_1": "155.72255559447893 um",
+    "design_var_width_qubit_2": "187.52690017677878 um"
+   },
+   "eig_results": {
+    "Freq. (GHz)": {
+     "0": 4.012000009658867,
+     "1": 4.172480009771741,
+     "2": 5.466350008131024
+    },
+    "Freq. (Hz)": {
+     "0": 4012000009.658867,
+     "1": 4172480009.771741,
+     "2": 5466350008.131024
+    },
+    "Kappas (Hz)": {
+     "0": 99999.99999999999,
+     "1": 100000.0,
+     "2": 100000.0
+    },
+    "Kappas (kHz)": {
+     "0": 99.99999999999999,
+     "1": 100.0,
+     "2": 100.0
+    },
+    "Mode": {
+     "0": "qubit_2",
+     "1": "qubit_1",
+     "2": "coupler_1to2"
+    },
+    "Quality Factor": {
+     "0": 40120.00009658867,
+     "1": 41724.80009771741,
+     "2": 54663.500081310245
+    }
+   },
+   "minimization_groups": [
+    [
+     "design_var_length_coupler_1to2"
+    ],
+    [
+     "design_var_width_qubit_1"
+    ],
+    [
+     "design_var_coupl_length_coupler_1to2_qubit_1"
+    ],
+    [
+     "design_var_width_qubit_2"
+    ],
+    [
+     "design_var_coupl_length_coupler_1to2_qubit_2"
+    ],
+    [
+     "design_var_lj_coupler_1to2",
+     "design_var_lj_qubit_1",
+     "design_var_lj_qubit_2"
+    ]
+   ],
+   "system_optimized_params": {
+    "coupler_1to2_freq": 5450000008.106705,
+    "coupler_1to2_in_jj_name_coupler_1to2__participation_ratio": 0.41700000000000004,
+    "coupler_1to2_in_jj_name_qubit_1__participation_ratio": 0.31300000000000006,
+    "coupler_1to2_in_jj_name_qubit_2__participation_ratio": 0.35200000000000004,
+    "coupler_1to2_to_coupler_1to2_nonlin": 90000000.28916961,
+    "coupler_1to2_to_qubit_1_nonlin": 4100000.0297531304,
+    "coupler_1to2_to_qubit_2_nonlin": 3500000.022051865,
+    "qubit_1_freq": 4160000009.7425137,
+    "qubit_1_in_jj_name_coupler_1to2__participation_ratio": 0.317,
+    "qubit_1_in_jj_name_qubit_1__participation_ratio": 0.21300000000000002,
+    "qubit_1_in_jj_name_qubit_2__participation_ratio": 0.252,
+    "qubit_1_to_qubit_1_nonlin": 220000001.10000002,
+    "qubit_1_to_qubit_2_nonlin": 500000.0,
+    "qubit_1_to_resonator_1_nonlin": null,
+    "qubit_2_freq": 4000000009.629977,
+    "qubit_2_in_jj_name_coupler_1to2__participation_ratio": 0.217,
+    "qubit_2_in_jj_name_qubit_1__participation_ratio": 0.113,
+    "qubit_2_in_jj_name_qubit_2__participation_ratio": 0.152,
+    "qubit_2_to_qubit_2_nonlin": 210000000.94771302,
+    "qubit_2_to_resonator_2_nonlin": null,
+    "resonator_1_freq": null,
+    "resonator_2_freq": null
+   }
+  },
+  {
+   "capacitance_matrix": [],
+   "cross_kerrs": [
+    {
+     "0": {
+      "('0', 0)": 210.000000947713,
+      "('0', 1)": 0.5,
+      "('0', 2)": 3.500000021176864
+     },
+     "1": {
+      "('0', 0)": 0.5,
+      "('0', 1)": 220.00000109999996,
+      "('0', 2)": 4.1000000256990825
+     },
+     "2": {
+      "('0', 0)": 3.500000021176864,
+      "('0', 1)": 4.1000000256990825,
+      "('0', 2)": 90.0000002891696
+     }
+    },
+    {
+     "0": {
+      "('0', 0)": 0.113,
+      "('0', 1)": 0.21300000000000002,
+      "('0', 2)": 0.31300000000000006
+     },
+     "1": {
+      "('0', 0)": 0.152,
+      "('0', 1)": 0.252,
+      "('0', 2)": 0.35200000000000004
+     },
+     "2": {
+      "('0', 0)": 0.217,
+      "('0', 1)": 0.317,
+      "('0', 2)": 0.41700000000000004
+     }
+    }
+   ],
+   "design_variables": {
+    "cpw_gap": "6 um",
+    "cpw_width": "10 um",
+    "design_var_cj_coupler_1to2": "0fF",
+    "design_var_cj_qubit_1": "0fF",
+    "design_var_cj_qubit_2": "0fF",
+    "design_var_coupl_length_coupler_1to2_qubit_1": "11.555729023136632 um",
+    "design_var_coupl_length_coupler_1to2_qubit_2": "15.88940393591014 um",
+    "design_var_coupl_length_qubit_1_resonator_1": "30um",
+    "design_var_coupl_length_qubit_2_resonator_2": "30um",
+    "design_var_coupl_length_resonator_1_tee": "400um",
+    "design_var_coupl_length_resonator_2_tee": "160um",
+    "design_var_length_coupler_1to2": "242.33376616057774 um",
+    "design_var_length_resonator_1": "4200um",
+    "design_var_length_resonator_1_capacitance": "15um",
+    "design_var_length_resonator_2": "4200um",
+    "design_var_length_resonator_2_capacitance": "15um",
+    "design_var_lj_coupler_1to2": "2.2747552150647903 nH",
+    "design_var_lj_qubit_1": "12.03582861882887 nH",
+    "design_var_lj_qubit_2": "11.993479266443464 nH",
+    "design_var_width_qubit_1": "155.72255559447896 um",
+    "design_var_width_qubit_2": "187.52690017677878 um"
+   },
+   "eig_results": {
+    "Freq. (GHz)": {
+     "0": 4.012000009658867,
+     "1": 4.17248000977174,
+     "2": 5.466350008131024
+    },
+    "Freq. (Hz)": {
+     "0": 4012000009.658867,
+     "1": 4172480009.77174,
+     "2": 5466350008.131024
+    },
+    "Kappas (Hz)": {
+     "0": 99999.99999999999,
+     "1": 100000.0,
+     "2": 100000.0
+    },
+    "Kappas (kHz)": {
+     "0": 99.99999999999999,
+     "1": 100.0,
+     "2": 100.0
+    },
+    "Mode": {
+     "0": "qubit_2",
+     "1": "qubit_1",
+     "2": "coupler_1to2"
+    },
+    "Quality Factor": {
+     "0": 40120.00009658867,
+     "1": 41724.8000977174,
+     "2": 54663.500081310245
+    }
+   },
+   "minimization_groups": [
+    [
+     "design_var_length_coupler_1to2"
+    ],
+    [
+     "design_var_width_qubit_1"
+    ],
+    [
+     "design_var_coupl_length_coupler_1to2_qubit_1"
+    ],
+    [
+     "design_var_width_qubit_2"
+    ],
+    [
+     "design_var_coupl_length_coupler_1to2_qubit_2"
+    ],
+    [
+     "design_var_lj_coupler_1to2",
+     "design_var_lj_qubit_1",
+     "design_var_lj_qubit_2"
+    ]
+   ],
+   "system_optimized_params": {
+    "coupler_1to2_freq": 5450000008.106705,
+    "coupler_1to2_in_jj_name_coupler_1to2__participation_ratio": 0.41700000000000004,
+    "coupler_1to2_in_jj_name_qubit_1__participation_ratio": 0.31300000000000006,
+    "coupler_1to2_in_jj_name_qubit_2__participation_ratio": 0.35200000000000004,
+    "coupler_1to2_to_coupler_1to2_nonlin": 90000000.28916961,
+    "coupler_1to2_to_qubit_1_nonlin": 4100000.0256990823,
+    "coupler_1to2_to_qubit_2_nonlin": 3500000.021176864,
+    "qubit_1_freq": 4160000009.7425137,
+    "qubit_1_in_jj_name_coupler_1to2__participation_ratio": 0.317,
+    "qubit_1_in_jj_name_qubit_1__participation_ratio": 0.21300000000000002,
+    "qubit_1_in_jj_name_qubit_2__participation_ratio": 0.252,
+    "qubit_1_to_qubit_1_nonlin": 220000001.09999996,
+    "qubit_1_to_qubit_2_nonlin": 500000.0,
+    "qubit_1_to_resonator_1_nonlin": null,
+    "qubit_2_freq": 4000000009.629977,
+    "qubit_2_in_jj_name_coupler_1to2__participation_ratio": 0.217,
+    "qubit_2_in_jj_name_qubit_1__participation_ratio": 0.113,
+    "qubit_2_in_jj_name_qubit_2__participation_ratio": 0.152,
+    "qubit_2_to_qubit_2_nonlin": 210000000.94771302,
+    "qubit_2_to_resonator_2_nonlin": null,
+    "resonator_1_freq": null,
+    "resonator_2_freq": null
+   }
+  },
+  {
+   "capacitance_matrix": [],
+   "cross_kerrs": [
+    {
+     "0": {
+      "('0', 0)": 210.000000947713,
+      "('0', 1)": 0.5,
+      "('0', 2)": 3.500000021176864
+     },
+     "1": {
+      "('0', 0)": 0.5,
+      "('0', 1)": 220.00000109999996,
+      "('0', 2)": 4.1000000256990825
+     },
+     "2": {
+      "('0', 0)": 3.500000021176864,
+      "('0', 1)": 4.1000000256990825,
+      "('0', 2)": 90.0000002891696
+     }
+    },
+    {
+     "0": {
+      "('0', 0)": 0.113,
+      "('0', 1)": 0.21300000000000002,
+      "('0', 2)": 0.31300000000000006
+     },
+     "1": {
+      "('0', 0)": 0.152,
+      "('0', 1)": 0.252,
+      "('0', 2)": 0.35200000000000004
+     },
+     "2": {
+      "('0', 0)": 0.217,
+      "('0', 1)": 0.317,
+      "('0', 2)": 0.41700000000000004
+     }
+    }
+   ],
+   "design_variables": {
+    "cpw_gap": "6 um",
+    "cpw_width": "10 um",
+    "design_var_cj_coupler_1to2": "0fF",
+    "design_var_cj_qubit_1": "0fF",
+    "design_var_cj_qubit_2": "0fF",
+    "design_var_coupl_length_coupler_1to2_qubit_1": "11.555729023136632 um",
+    "design_var_coupl_length_coupler_1to2_qubit_2": "15.88940393591014 um",
+    "design_var_coupl_length_qubit_1_resonator_1": "30um",
+    "design_var_coupl_length_qubit_2_resonator_2": "30um",
+    "design_var_coupl_length_resonator_1_tee": "400um",
+    "design_var_coupl_length_resonator_2_tee": "160um",
+    "design_var_length_coupler_1to2": "242.33376616057774 um",
+    "design_var_length_resonator_1": "4200um",
+    "design_var_length_resonator_1_capacitance": "15um",
+    "design_var_length_resonator_2": "4200um",
+    "design_var_length_resonator_2_capacitance": "15um",
+    "design_var_lj_coupler_1to2": "2.2747552150647903 nH",
+    "design_var_lj_qubit_1": "12.03582861882887 nH",
+    "design_var_lj_qubit_2": "11.993479266443464 nH",
+    "design_var_width_qubit_1": "155.72255559447896 um",
+    "design_var_width_qubit_2": "187.52690017677878 um"
+   },
+   "eig_results": {
+    "Freq. (GHz)": {
+     "0": 4.012000009658867,
+     "1": 4.17248000977174,
+     "2": 5.466350008131024
+    },
+    "Freq. (Hz)": {
+     "0": 4012000009.658867,
+     "1": 4172480009.77174,
+     "2": 5466350008.131024
+    },
+    "Kappas (Hz)": {
+     "0": 99999.99999999999,
+     "1": 100000.0,
+     "2": 100000.0
+    },
+    "Kappas (kHz)": {
+     "0": 99.99999999999999,
+     "1": 100.0,
+     "2": 100.0
+    },
+    "Mode": {
+     "0": "qubit_2",
+     "1": "qubit_1",
+     "2": "coupler_1to2"
+    },
+    "Quality Factor": {
+     "0": 40120.00009658867,
+     "1": 41724.8000977174,
+     "2": 54663.500081310245
+    }
+   },
+   "minimization_groups": [
+    [
+     "design_var_length_coupler_1to2"
+    ],
+    [
+     "design_var_width_qubit_1"
+    ],
+    [
+     "design_var_coupl_length_coupler_1to2_qubit_1"
+    ],
+    [
+     "design_var_width_qubit_2"
+    ],
+    [
+     "design_var_coupl_length_coupler_1to2_qubit_2"
+    ],
+    [
+     "design_var_lj_coupler_1to2",
+     "design_var_lj_qubit_1",
+     "design_var_lj_qubit_2"
+    ]
+   ],
+   "system_optimized_params": {
+    "coupler_1to2_freq": 5450000008.106705,
+    "coupler_1to2_in_jj_name_coupler_1to2__participation_ratio": 0.41700000000000004,
+    "coupler_1to2_in_jj_name_qubit_1__participation_ratio": 0.31300000000000006,
+    "coupler_1to2_in_jj_name_qubit_2__participation_ratio": 0.35200000000000004,
+    "coupler_1to2_to_coupler_1to2_nonlin": 90000000.28916961,
+    "coupler_1to2_to_qubit_1_nonlin": 4100000.0256990823,
+    "coupler_1to2_to_qubit_2_nonlin": 3500000.021176864,
+    "qubit_1_freq": 4160000009.7425137,
+    "qubit_1_in_jj_name_coupler_1to2__participation_ratio": 0.317,
+    "qubit_1_in_jj_name_qubit_1__participation_ratio": 0.21300000000000002,
+    "qubit_1_in_jj_name_qubit_2__participation_ratio": 0.252,
+    "qubit_1_to_qubit_1_nonlin": 220000001.09999996,
+    "qubit_1_to_qubit_2_nonlin": 500000.0,
+    "qubit_1_to_resonator_1_nonlin": null,
+    "qubit_2_freq": 4000000009.629977,
+    "qubit_2_in_jj_name_coupler_1to2__participation_ratio": 0.217,
+    "qubit_2_in_jj_name_qubit_1__participation_ratio": 0.113,
+    "qubit_2_in_jj_name_qubit_2__participation_ratio": 0.152,
+    "qubit_2_to_qubit_2_nonlin": 210000000.94771302,
+    "qubit_2_to_resonator_2_nonlin": null,
+    "resonator_1_freq": null,
+    "resonator_2_freq": null
+   }
+  },
+  {
+   "capacitance_matrix": [],
+   "cross_kerrs": [
+    {
+     "0": {
+      "('0', 0)": 210.000000947713,
+      "('0', 1)": 0.5,
+      "('0', 2)": 3.500000021176864
+     },
+     "1": {
+      "('0', 0)": 0.5,
+      "('0', 1)": 220.00000109999996,
+      "('0', 2)": 4.1000000256990825
+     },
+     "2": {
+      "('0', 0)": 3.500000021176864,
+      "('0', 1)": 4.1000000256990825,
+      "('0', 2)": 90.0000002891696
+     }
+    },
+    {
+     "0": {
+      "('0', 0)": 0.113,
+      "('0', 1)": 0.21300000000000002,
+      "('0', 2)": 0.31300000000000006
+     },
+     "1": {
+      "('0', 0)": 0.152,
+      "('0', 1)": 0.252,
+      "('0', 2)": 0.35200000000000004
+     },
+     "2": {
+      "('0', 0)": 0.217,
+      "('0', 1)": 0.317,
+      "('0', 2)": 0.41700000000000004
+     }
+    }
+   ],
+   "design_variables": {
+    "cpw_gap": "6 um",
+    "cpw_width": "10 um",
+    "design_var_cj_coupler_1to2": "0fF",
+    "design_var_cj_qubit_1": "0fF",
+    "design_var_cj_qubit_2": "0fF",
+    "design_var_coupl_length_coupler_1to2_qubit_1": "11.555729023136632 um",
+    "design_var_coupl_length_coupler_1to2_qubit_2": "15.88940393591014 um",
+    "design_var_coupl_length_qubit_1_resonator_1": "30um",
+    "design_var_coupl_length_qubit_2_resonator_2": "30um",
+    "design_var_coupl_length_resonator_1_tee": "400um",
+    "design_var_coupl_length_resonator_2_tee": "160um",
+    "design_var_length_coupler_1to2": "242.33376616057774 um",
+    "design_var_length_resonator_1": "4200um",
+    "design_var_length_resonator_1_capacitance": "15um",
+    "design_var_length_resonator_2": "4200um",
+    "design_var_length_resonator_2_capacitance": "15um",
+    "design_var_lj_coupler_1to2": "2.2747552150647903 nH",
+    "design_var_lj_qubit_1": "12.03582861882887 nH",
+    "design_var_lj_qubit_2": "11.993479266443464 nH",
+    "design_var_width_qubit_1": "155.72255559447896 um",
+    "design_var_width_qubit_2": "187.52690017677878 um"
+   },
+   "eig_results": {
+    "Freq. (GHz)": {
+     "0": 4.012000009658867,
+     "1": 4.17248000977174,
+     "2": 5.466350008131024
+    },
+    "Freq. (Hz)": {
+     "0": 4012000009.658867,
+     "1": 4172480009.77174,
+     "2": 5466350008.131024
+    },
+    "Kappas (Hz)": {
+     "0": 99999.99999999999,
+     "1": 100000.0,
+     "2": 100000.0
+    },
+    "Kappas (kHz)": {
+     "0": 99.99999999999999,
+     "1": 100.0,
+     "2": 100.0
+    },
+    "Mode": {
+     "0": "qubit_2",
+     "1": "qubit_1",
+     "2": "coupler_1to2"
+    },
+    "Quality Factor": {
+     "0": 40120.00009658867,
+     "1": 41724.8000977174,
+     "2": 54663.500081310245
+    }
+   },
+   "minimization_groups": [
+    [
+     "design_var_length_coupler_1to2"
+    ],
+    [
+     "design_var_width_qubit_1"
+    ],
+    [
+     "design_var_coupl_length_coupler_1to2_qubit_1"
+    ],
+    [
+     "design_var_width_qubit_2"
+    ],
+    [
+     "design_var_coupl_length_coupler_1to2_qubit_2"
+    ],
+    [
+     "design_var_lj_coupler_1to2",
+     "design_var_lj_qubit_1",
+     "design_var_lj_qubit_2"
+    ]
+   ],
+   "system_optimized_params": {
+    "coupler_1to2_freq": 5450000008.106705,
+    "coupler_1to2_in_jj_name_coupler_1to2__participation_ratio": 0.41700000000000004,
+    "coupler_1to2_in_jj_name_qubit_1__participation_ratio": 0.31300000000000006,
+    "coupler_1to2_in_jj_name_qubit_2__participation_ratio": 0.35200000000000004,
+    "coupler_1to2_to_coupler_1to2_nonlin": 90000000.28916961,
+    "coupler_1to2_to_qubit_1_nonlin": 4100000.0256990823,
+    "coupler_1to2_to_qubit_2_nonlin": 3500000.021176864,
+    "qubit_1_freq": 4160000009.7425137,
+    "qubit_1_in_jj_name_coupler_1to2__participation_ratio": 0.317,
+    "qubit_1_in_jj_name_qubit_1__participation_ratio": 0.21300000000000002,
+    "qubit_1_in_jj_name_qubit_2__participation_ratio": 0.252,
+    "qubit_1_to_qubit_1_nonlin": 220000001.09999996,
+    "qubit_1_to_qubit_2_nonlin": 500000.0,
+    "qubit_1_to_resonator_1_nonlin": null,
+    "qubit_2_freq": 4000000009.629977,
+    "qubit_2_in_jj_name_coupler_1to2__participation_ratio": 0.217,
+    "qubit_2_in_jj_name_qubit_1__participation_ratio": 0.113,
+    "qubit_2_in_jj_name_qubit_2__participation_ratio": 0.152,
+    "qubit_2_to_qubit_2_nonlin": 210000000.94771302,
+    "qubit_2_to_resonator_2_nonlin": null,
+    "resonator_1_freq": null,
+    "resonator_2_freq": null
+   }
+  },
+  {
+   "capacitance_matrix": [],
+   "cross_kerrs": [
+    {
+     "0": {
+      "('0', 0)": 210.000000947713,
+      "('0', 1)": 0.5,
+      "('0', 2)": 3.500000021176864
+     },
+     "1": {
+      "('0', 0)": 0.5,
+      "('0', 1)": 220.00000109999996,
+      "('0', 2)": 4.1000000256990825
+     },
+     "2": {
+      "('0', 0)": 3.500000021176864,
+      "('0', 1)": 4.1000000256990825,
+      "('0', 2)": 90.0000002891696
+     }
+    },
+    {
+     "0": {
+      "('0', 0)": 0.113,
+      "('0', 1)": 0.21300000000000002,
+      "('0', 2)": 0.31300000000000006
+     },
+     "1": {
+      "('0', 0)": 0.152,
+      "('0', 1)": 0.252,
+      "('0', 2)": 0.35200000000000004
+     },
+     "2": {
+      "('0', 0)": 0.217,
+      "('0', 1)": 0.317,
+      "('0', 2)": 0.41700000000000004
+     }
+    }
+   ],
+   "design_variables": {
+    "cpw_gap": "6 um",
+    "cpw_width": "10 um",
+    "design_var_cj_coupler_1to2": "0fF",
+    "design_var_cj_qubit_1": "0fF",
+    "design_var_cj_qubit_2": "0fF",
+    "design_var_coupl_length_coupler_1to2_qubit_1": "11.555729023136632 um",
+    "design_var_coupl_length_coupler_1to2_qubit_2": "15.88940393591014 um",
+    "design_var_coupl_length_qubit_1_resonator_1": "30um",
+    "design_var_coupl_length_qubit_2_resonator_2": "30um",
+    "design_var_coupl_length_resonator_1_tee": "400um",
+    "design_var_coupl_length_resonator_2_tee": "160um",
+    "design_var_length_coupler_1to2": "242.33376616057774 um",
+    "design_var_length_resonator_1": "4200um",
+    "design_var_length_resonator_1_capacitance": "15um",
+    "design_var_length_resonator_2": "4200um",
+    "design_var_length_resonator_2_capacitance": "15um",
+    "design_var_lj_coupler_1to2": "2.2747552150647903 nH",
+    "design_var_lj_qubit_1": "12.03582861882887 nH",
+    "design_var_lj_qubit_2": "11.993479266443464 nH",
+    "design_var_width_qubit_1": "155.72255559447896 um",
+    "design_var_width_qubit_2": "187.52690017677878 um"
+   },
+   "eig_results": {
+    "Freq. (GHz)": {
+     "0": 4.012000009658867,
+     "1": 4.17248000977174,
+     "2": 5.466350008131024
+    },
+    "Freq. (Hz)": {
+     "0": 4012000009.658867,
+     "1": 4172480009.77174,
+     "2": 5466350008.131024
+    },
+    "Kappas (Hz)": {
+     "0": 99999.99999999999,
+     "1": 100000.0,
+     "2": 100000.0
+    },
+    "Kappas (kHz)": {
+     "0": 99.99999999999999,
+     "1": 100.0,
+     "2": 100.0
+    },
+    "Mode": {
+     "0": "qubit_2",
+     "1": "qubit_1",
+     "2": "coupler_1to2"
+    },
+    "Quality Factor": {
+     "0": 40120.00009658867,
+     "1": 41724.8000977174,
+     "2": 54663.500081310245
+    }
+   },
+   "minimization_groups": [
+    [
+     "design_var_length_coupler_1to2"
+    ],
+    [
+     "design_var_width_qubit_1"
+    ],
+    [
+     "design_var_coupl_length_coupler_1to2_qubit_1"
+    ],
+    [
+     "design_var_width_qubit_2"
+    ],
+    [
+     "design_var_coupl_length_coupler_1to2_qubit_2"
+    ],
+    [
+     "design_var_lj_coupler_1to2",
+     "design_var_lj_qubit_1",
+     "design_var_lj_qubit_2"
+    ]
+   ],
+   "system_optimized_params": {
+    "coupler_1to2_freq": 5450000008.106705,
+    "coupler_1to2_in_jj_name_coupler_1to2__participation_ratio": 0.41700000000000004,
+    "coupler_1to2_in_jj_name_qubit_1__participation_ratio": 0.31300000000000006,
+    "coupler_1to2_in_jj_name_qubit_2__participation_ratio": 0.35200000000000004,
+    "coupler_1to2_to_coupler_1to2_nonlin": 90000000.28916961,
+    "coupler_1to2_to_qubit_1_nonlin": 4100000.0256990823,
+    "coupler_1to2_to_qubit_2_nonlin": 3500000.021176864,
+    "qubit_1_freq": 4160000009.7425137,
+    "qubit_1_in_jj_name_coupler_1to2__participation_ratio": 0.317,
+    "qubit_1_in_jj_name_qubit_1__participation_ratio": 0.21300000000000002,
+    "qubit_1_in_jj_name_qubit_2__participation_ratio": 0.252,
+    "qubit_1_to_qubit_1_nonlin": 220000001.09999996,
+    "qubit_1_to_qubit_2_nonlin": 500000.0,
+    "qubit_1_to_resonator_1_nonlin": null,
+    "qubit_2_freq": 4000000009.629977,
+    "qubit_2_in_jj_name_coupler_1to2__participation_ratio": 0.217,
+    "qubit_2_in_jj_name_qubit_1__participation_ratio": 0.113,
+    "qubit_2_in_jj_name_qubit_2__participation_ratio": 0.152,
+    "qubit_2_to_qubit_2_nonlin": 210000000.94771302,
+    "qubit_2_to_resonator_2_nonlin": null,
+    "resonator_1_freq": null,
+    "resonator_2_freq": null
+   }
+  },
+  {
+   "capacitance_matrix": [],
+   "cross_kerrs": [
+    {
+     "0": {
+      "('0', 0)": 210.000000947713,
+      "('0', 1)": 0.5,
+      "('0', 2)": 3.500000021176864
+     },
+     "1": {
+      "('0', 0)": 0.5,
+      "('0', 1)": 220.00000109999996,
+      "('0', 2)": 4.1000000256990825
+     },
+     "2": {
+      "('0', 0)": 3.500000021176864,
+      "('0', 1)": 4.1000000256990825,
+      "('0', 2)": 90.0000002891696
+     }
+    },
+    {
+     "0": {
+      "('0', 0)": 0.113,
+      "('0', 1)": 0.21300000000000002,
+      "('0', 2)": 0.31300000000000006
+     },
+     "1": {
+      "('0', 0)": 0.152,
+      "('0', 1)": 0.252,
+      "('0', 2)": 0.35200000000000004
+     },
+     "2": {
+      "('0', 0)": 0.217,
+      "('0', 1)": 0.317,
+      "('0', 2)": 0.41700000000000004
+     }
+    }
+   ],
+   "design_variables": {
+    "cpw_gap": "6 um",
+    "cpw_width": "10 um",
+    "design_var_cj_coupler_1to2": "0fF",
+    "design_var_cj_qubit_1": "0fF",
+    "design_var_cj_qubit_2": "0fF",
+    "design_var_coupl_length_coupler_1to2_qubit_1": "11.555729023136632 um",
+    "design_var_coupl_length_coupler_1to2_qubit_2": "15.88940393591014 um",
+    "design_var_coupl_length_qubit_1_resonator_1": "30um",
+    "design_var_coupl_length_qubit_2_resonator_2": "30um",
+    "design_var_coupl_length_resonator_1_tee": "400um",
+    "design_var_coupl_length_resonator_2_tee": "160um",
+    "design_var_length_coupler_1to2": "242.33376616057774 um",
+    "design_var_length_resonator_1": "4200um",
+    "design_var_length_resonator_1_capacitance": "15um",
+    "design_var_length_resonator_2": "4200um",
+    "design_var_length_resonator_2_capacitance": "15um",
+    "design_var_lj_coupler_1to2": "2.2747552150647903 nH",
+    "design_var_lj_qubit_1": "12.03582861882887 nH",
+    "design_var_lj_qubit_2": "11.993479266443464 nH",
+    "design_var_width_qubit_1": "155.72255559447896 um",
+    "design_var_width_qubit_2": "187.52690017677878 um"
+   },
+   "eig_results": {
+    "Freq. (GHz)": {
+     "0": 4.012000009658867,
+     "1": 4.17248000977174,
+     "2": 5.466350008131024
+    },
+    "Freq. (Hz)": {
+     "0": 4012000009.658867,
+     "1": 4172480009.77174,
+     "2": 5466350008.131024
+    },
+    "Kappas (Hz)": {
+     "0": 99999.99999999999,
+     "1": 100000.0,
+     "2": 100000.0
+    },
+    "Kappas (kHz)": {
+     "0": 99.99999999999999,
+     "1": 100.0,
+     "2": 100.0
+    },
+    "Mode": {
+     "0": "qubit_2",
+     "1": "qubit_1",
+     "2": "coupler_1to2"
+    },
+    "Quality Factor": {
+     "0": 40120.00009658867,
+     "1": 41724.8000977174,
+     "2": 54663.500081310245
+    }
+   },
+   "minimization_groups": [
+    [
+     "design_var_length_coupler_1to2"
+    ],
+    [
+     "design_var_width_qubit_1"
+    ],
+    [
+     "design_var_coupl_length_coupler_1to2_qubit_1"
+    ],
+    [
+     "design_var_width_qubit_2"
+    ],
+    [
+     "design_var_coupl_length_coupler_1to2_qubit_2"
+    ],
+    [
+     "design_var_lj_coupler_1to2",
+     "design_var_lj_qubit_1",
+     "design_var_lj_qubit_2"
+    ]
+   ],
+   "system_optimized_params": {
+    "coupler_1to2_freq": 5450000008.106705,
+    "coupler_1to2_in_jj_name_coupler_1to2__participation_ratio": 0.41700000000000004,
+    "coupler_1to2_in_jj_name_qubit_1__participation_ratio": 0.31300000000000006,
+    "coupler_1to2_in_jj_name_qubit_2__participation_ratio": 0.35200000000000004,
+    "coupler_1to2_to_coupler_1to2_nonlin": 90000000.28916961,
+    "coupler_1to2_to_qubit_1_nonlin": 4100000.0256990823,
+    "coupler_1to2_to_qubit_2_nonlin": 3500000.021176864,
+    "qubit_1_freq": 4160000009.7425137,
+    "qubit_1_in_jj_name_coupler_1to2__participation_ratio": 0.317,
+    "qubit_1_in_jj_name_qubit_1__participation_ratio": 0.21300000000000002,
+    "qubit_1_in_jj_name_qubit_2__participation_ratio": 0.252,
+    "qubit_1_to_qubit_1_nonlin": 220000001.09999996,
+    "qubit_1_to_qubit_2_nonlin": 500000.0,
+    "qubit_1_to_resonator_1_nonlin": null,
+    "qubit_2_freq": 4000000009.629977,
+    "qubit_2_in_jj_name_coupler_1to2__participation_ratio": 0.217,
+    "qubit_2_in_jj_name_qubit_1__participation_ratio": 0.113,
+    "qubit_2_in_jj_name_qubit_2__participation_ratio": 0.152,
+    "qubit_2_to_qubit_2_nonlin": 210000000.94771302,
+    "qubit_2_to_resonator_2_nonlin": null,
+    "resonator_1_freq": null,
+    "resonator_2_freq": null
+   }
+  },
+  {
+   "capacitance_matrix": [],
+   "cross_kerrs": [
+    {
+     "0": {
+      "('0', 0)": 210.000000947713,
+      "('0', 1)": 0.5,
+      "('0', 2)": 3.500000021176864
+     },
+     "1": {
+      "('0', 0)": 0.5,
+      "('0', 1)": 220.00000109999996,
+      "('0', 2)": 4.1000000256990825
+     },
+     "2": {
+      "('0', 0)": 3.500000021176864,
+      "('0', 1)": 4.1000000256990825,
+      "('0', 2)": 90.0000002891696
+     }
+    },
+    {
+     "0": {
+      "('0', 0)": 0.113,
+      "('0', 1)": 0.21300000000000002,
+      "('0', 2)": 0.31300000000000006
+     },
+     "1": {
+      "('0', 0)": 0.152,
+      "('0', 1)": 0.252,
+      "('0', 2)": 0.35200000000000004
+     },
+     "2": {
+      "('0', 0)": 0.217,
+      "('0', 1)": 0.317,
+      "('0', 2)": 0.41700000000000004
+     }
+    }
+   ],
+   "design_variables": {
+    "cpw_gap": "6 um",
+    "cpw_width": "10 um",
+    "design_var_cj_coupler_1to2": "0fF",
+    "design_var_cj_qubit_1": "0fF",
+    "design_var_cj_qubit_2": "0fF",
+    "design_var_coupl_length_coupler_1to2_qubit_1": "11.555729023136632 um",
+    "design_var_coupl_length_coupler_1to2_qubit_2": "15.88940393591014 um",
+    "design_var_coupl_length_qubit_1_resonator_1": "30um",
+    "design_var_coupl_length_qubit_2_resonator_2": "30um",
+    "design_var_coupl_length_resonator_1_tee": "400um",
+    "design_var_coupl_length_resonator_2_tee": "160um",
+    "design_var_length_coupler_1to2": "242.33376616057774 um",
+    "design_var_length_resonator_1": "4200um",
+    "design_var_length_resonator_1_capacitance": "15um",
+    "design_var_length_resonator_2": "4200um",
+    "design_var_length_resonator_2_capacitance": "15um",
+    "design_var_lj_coupler_1to2": "2.2747552150647903 nH",
+    "design_var_lj_qubit_1": "12.03582861882887 nH",
+    "design_var_lj_qubit_2": "11.993479266443464 nH",
+    "design_var_width_qubit_1": "155.72255559447896 um",
+    "design_var_width_qubit_2": "187.52690017677878 um"
+   },
+   "eig_results": {
+    "Freq. (GHz)": {
+     "0": 4.012000009658867,
+     "1": 4.17248000977174,
+     "2": 5.466350008131024
+    },
+    "Freq. (Hz)": {
+     "0": 4012000009.658867,
+     "1": 4172480009.77174,
+     "2": 5466350008.131024
+    },
+    "Kappas (Hz)": {
+     "0": 99999.99999999999,
+     "1": 100000.0,
+     "2": 100000.0
+    },
+    "Kappas (kHz)": {
+     "0": 99.99999999999999,
+     "1": 100.0,
+     "2": 100.0
+    },
+    "Mode": {
+     "0": "qubit_2",
+     "1": "qubit_1",
+     "2": "coupler_1to2"
+    },
+    "Quality Factor": {
+     "0": 40120.00009658867,
+     "1": 41724.8000977174,
+     "2": 54663.500081310245
+    }
+   },
+   "minimization_groups": [
+    [
+     "design_var_length_coupler_1to2"
+    ],
+    [
+     "design_var_width_qubit_1"
+    ],
+    [
+     "design_var_coupl_length_coupler_1to2_qubit_1"
+    ],
+    [
+     "design_var_width_qubit_2"
+    ],
+    [
+     "design_var_coupl_length_coupler_1to2_qubit_2"
+    ],
+    [
+     "design_var_lj_coupler_1to2",
+     "design_var_lj_qubit_1",
+     "design_var_lj_qubit_2"
+    ]
+   ],
+   "system_optimized_params": {
+    "coupler_1to2_freq": 5450000008.106705,
+    "coupler_1to2_in_jj_name_coupler_1to2__participation_ratio": 0.41700000000000004,
+    "coupler_1to2_in_jj_name_qubit_1__participation_ratio": 0.31300000000000006,
+    "coupler_1to2_in_jj_name_qubit_2__participation_ratio": 0.35200000000000004,
+    "coupler_1to2_to_coupler_1to2_nonlin": 90000000.28916961,
+    "coupler_1to2_to_qubit_1_nonlin": 4100000.0256990823,
+    "coupler_1to2_to_qubit_2_nonlin": 3500000.021176864,
+    "qubit_1_freq": 4160000009.7425137,
+    "qubit_1_in_jj_name_coupler_1to2__participation_ratio": 0.317,
+    "qubit_1_in_jj_name_qubit_1__participation_ratio": 0.21300000000000002,
+    "qubit_1_in_jj_name_qubit_2__participation_ratio": 0.252,
+    "qubit_1_to_qubit_1_nonlin": 220000001.09999996,
+    "qubit_1_to_qubit_2_nonlin": 500000.0,
+    "qubit_1_to_resonator_1_nonlin": null,
+    "qubit_2_freq": 4000000009.629977,
+    "qubit_2_in_jj_name_coupler_1to2__participation_ratio": 0.217,
+    "qubit_2_in_jj_name_qubit_1__participation_ratio": 0.113,
+    "qubit_2_in_jj_name_qubit_2__participation_ratio": 0.152,
+    "qubit_2_to_qubit_2_nonlin": 210000000.94771302,
+    "qubit_2_to_resonator_2_nonlin": null,
+    "resonator_1_freq": null,
+    "resonator_2_freq": null
+   }
+  },
+  {
+   "capacitance_matrix": [],
+   "cross_kerrs": [
+    {
+     "0": {
+      "('0', 0)": 210.000000947713,
+      "('0', 1)": 0.5,
+      "('0', 2)": 3.500000021176864
+     },
+     "1": {
+      "('0', 0)": 0.5,
+      "('0', 1)": 220.00000109999996,
+      "('0', 2)": 4.1000000256990825
+     },
+     "2": {
+      "('0', 0)": 3.500000021176864,
+      "('0', 1)": 4.1000000256990825,
+      "('0', 2)": 90.0000002891696
+     }
+    },
+    {
+     "0": {
+      "('0', 0)": 0.113,
+      "('0', 1)": 0.21300000000000002,
+      "('0', 2)": 0.31300000000000006
+     },
+     "1": {
+      "('0', 0)": 0.152,
+      "('0', 1)": 0.252,
+      "('0', 2)": 0.35200000000000004
+     },
+     "2": {
+      "('0', 0)": 0.217,
+      "('0', 1)": 0.317,
+      "('0', 2)": 0.41700000000000004
+     }
+    }
+   ],
+   "design_variables": {
+    "cpw_gap": "6 um",
+    "cpw_width": "10 um",
+    "design_var_cj_coupler_1to2": "0fF",
+    "design_var_cj_qubit_1": "0fF",
+    "design_var_cj_qubit_2": "0fF",
+    "design_var_coupl_length_coupler_1to2_qubit_1": "11.555729023136632 um",
+    "design_var_coupl_length_coupler_1to2_qubit_2": "15.88940393591014 um",
+    "design_var_coupl_length_qubit_1_resonator_1": "30um",
+    "design_var_coupl_length_qubit_2_resonator_2": "30um",
+    "design_var_coupl_length_resonator_1_tee": "400um",
+    "design_var_coupl_length_resonator_2_tee": "160um",
+    "design_var_length_coupler_1to2": "242.33376616057774 um",
+    "design_var_length_resonator_1": "4200um",
+    "design_var_length_resonator_1_capacitance": "15um",
+    "design_var_length_resonator_2": "4200um",
+    "design_var_length_resonator_2_capacitance": "15um",
+    "design_var_lj_coupler_1to2": "2.2747552150647903 nH",
+    "design_var_lj_qubit_1": "12.03582861882887 nH",
+    "design_var_lj_qubit_2": "11.993479266443464 nH",
+    "design_var_width_qubit_1": "155.72255559447896 um",
+    "design_var_width_qubit_2": "187.52690017677878 um"
+   },
+   "eig_results": {
+    "Freq. (GHz)": {
+     "0": 4.012000009658867,
+     "1": 4.17248000977174,
+     "2": 5.466350008131024
+    },
+    "Freq. (Hz)": {
+     "0": 4012000009.658867,
+     "1": 4172480009.77174,
+     "2": 5466350008.131024
+    },
+    "Kappas (Hz)": {
+     "0": 99999.99999999999,
+     "1": 100000.0,
+     "2": 100000.0
+    },
+    "Kappas (kHz)": {
+     "0": 99.99999999999999,
+     "1": 100.0,
+     "2": 100.0
+    },
+    "Mode": {
+     "0": "qubit_2",
+     "1": "qubit_1",
+     "2": "coupler_1to2"
+    },
+    "Quality Factor": {
+     "0": 40120.00009658867,
+     "1": 41724.8000977174,
+     "2": 54663.500081310245
+    }
+   },
+   "minimization_groups": [
+    [
+     "design_var_length_coupler_1to2"
+    ],
+    [
+     "design_var_width_qubit_1"
+    ],
+    [
+     "design_var_coupl_length_coupler_1to2_qubit_1"
+    ],
+    [
+     "design_var_width_qubit_2"
+    ],
+    [
+     "design_var_coupl_length_coupler_1to2_qubit_2"
+    ],
+    [
+     "design_var_lj_coupler_1to2",
+     "design_var_lj_qubit_1",
+     "design_var_lj_qubit_2"
+    ]
+   ],
+   "system_optimized_params": {
+    "coupler_1to2_freq": 5450000008.106705,
+    "coupler_1to2_in_jj_name_coupler_1to2__participation_ratio": 0.41700000000000004,
+    "coupler_1to2_in_jj_name_qubit_1__participation_ratio": 0.31300000000000006,
+    "coupler_1to2_in_jj_name_qubit_2__participation_ratio": 0.35200000000000004,
+    "coupler_1to2_to_coupler_1to2_nonlin": 90000000.28916961,
+    "coupler_1to2_to_qubit_1_nonlin": 4100000.0256990823,
+    "coupler_1to2_to_qubit_2_nonlin": 3500000.021176864,
+    "qubit_1_freq": 4160000009.7425137,
+    "qubit_1_in_jj_name_coupler_1to2__participation_ratio": 0.317,
+    "qubit_1_in_jj_name_qubit_1__participation_ratio": 0.21300000000000002,
+    "qubit_1_in_jj_name_qubit_2__participation_ratio": 0.252,
+    "qubit_1_to_qubit_1_nonlin": 220000001.09999996,
+    "qubit_1_to_qubit_2_nonlin": 500000.0,
+    "qubit_1_to_resonator_1_nonlin": null,
+    "qubit_2_freq": 4000000009.629977,
+    "qubit_2_in_jj_name_coupler_1to2__participation_ratio": 0.217,
+    "qubit_2_in_jj_name_qubit_1__participation_ratio": 0.113,
+    "qubit_2_in_jj_name_qubit_2__participation_ratio": 0.152,
+    "qubit_2_to_qubit_2_nonlin": 210000000.94771302,
+    "qubit_2_to_resonator_2_nonlin": null,
+    "resonator_1_freq": null,
+    "resonator_2_freq": null
+   }
+  }
+ ],
+ "simulator_calls": [
+  [
+   "qiskit_metal.EPRanalysis",
+   {
+    "solver": "hfss"
+   }
+  ],
+  [
+   "hfss.renderer.start",
+   {}
+  ],
+  [
+   "hfss.renderer.activate_ansys_design",
+   {
+    "design_name": "get_mini_study_2qb_coupler",
+    "solution_type": "eigenmode"
+   }
+  ],
+  [
+   "hfss.renderer.activate_ansys_design",
+   {
+    "design_name": "get_mini_study_2qb_coupler",
+    "solution_type": "eigenmode"
+   }
+  ],
+  [
+   "hfss.pinfo.validate_junction_info",
+   {}
+  ],
+  [
+   "hfss.oEditor.GetModelUnits",
+   {
+    "args": []
+   }
+  ],
+  [
+   "hfss.renderer.clean_active_design",
+   {}
+  ],
+  [
+   "render_qiskit_metal",
+   {
+    "kwargs": {}
+   }
+  ],
+  [
+   "hfss.renderer.render_design",
+   {
+    "design_variables": {
+     "cpw_gap": "6 um",
+     "cpw_width": "10 um",
+     "design_var_cj_coupler_1to2": "0fF",
+     "design_var_cj_qubit_1": "0fF",
+     "design_var_cj_qubit_2": "0fF",
+     "design_var_coupl_length_coupler_1to2_qubit_1": "13um",
+     "design_var_coupl_length_coupler_1to2_qubit_2": "15um",
+     "design_var_coupl_length_qubit_1_resonator_1": "30um",
+     "design_var_coupl_length_qubit_2_resonator_2": "30um",
+     "design_var_coupl_length_resonator_1_tee": "400um",
+     "design_var_coupl_length_resonator_2_tee": "160um",
+     "design_var_length_coupler_1to2": "250um",
+     "design_var_length_resonator_1": "4200um",
+     "design_var_length_resonator_1_capacitance": "15um",
+     "design_var_length_resonator_2": "4200um",
+     "design_var_length_resonator_2_capacitance": "15um",
+     "design_var_lj_coupler_1to2": "2.0nH",
+     "design_var_lj_qubit_1": "10nH",
+     "design_var_lj_qubit_2": "12nH",
+     "design_var_width_qubit_1": "170um",
+     "design_var_width_qubit_2": "170um"
+    },
+    "open_pins": [],
+    "port_list": [],
+    "selection": [
+     "name_qubit_1_",
+     "name_tee_1_",
+     "name_qubit_2_",
+     "name_tee_2_",
+     "name_coupler_1to2_"
+    ],
+    "wire_bonds": {
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um"
+    }
+   }
+  ],
+  [
+   "hfss.eigenmode.analyze",
+   {
+    "delta_f": 0.001,
+    "dissipative": {},
+    "hfss_variables": {
+     "cpw_gap": "6 um",
+     "cpw_width": "10 um",
+     "design_var_cj_coupler_1to2": "0fF",
+     "design_var_cj_qubit_1": "0fF",
+     "design_var_cj_qubit_2": "0fF",
+     "design_var_coupl_length_coupler_1to2_qubit_1": "13um",
+     "design_var_coupl_length_coupler_1to2_qubit_2": "15um",
+     "design_var_coupl_length_qubit_1_resonator_1": "30um",
+     "design_var_coupl_length_qubit_2_resonator_2": "30um",
+     "design_var_coupl_length_resonator_1_tee": "400um",
+     "design_var_coupl_length_resonator_2_tee": "160um",
+     "design_var_length_coupler_1to2": "250um",
+     "design_var_length_resonator_1": "4200um",
+     "design_var_length_resonator_1_capacitance": "15um",
+     "design_var_length_resonator_2": "4200um",
+     "design_var_length_resonator_2_capacitance": "15um",
+     "design_var_lj_coupler_1to2": "2.0nH",
+     "design_var_lj_qubit_1": "10nH",
+     "design_var_lj_qubit_2": "12nH",
+     "design_var_width_qubit_1": "170um",
+     "design_var_width_qubit_2": "170um"
+    },
+    "junctions": {
+     "jj_name_coupler_1to2_": {
+      "Cj_variable": "design_var_cj_coupler_1to2",
+      "Lj_variable": "design_var_lj_coupler_1to2",
+      "line": "JJ_Lj_name_coupler_1to2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_coupler_1to2__rect_jj"
+     },
+     "jj_name_qubit_1_": {
+      "Cj_variable": "design_var_cj_qubit_1",
+      "Lj_variable": "design_var_lj_qubit_1",
+      "line": "JJ_Lj_name_qubit_1__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_1__rect_jj"
+     },
+     "jj_name_qubit_2_": {
+      "Cj_variable": "design_var_cj_qubit_2",
+      "Lj_variable": "design_var_lj_qubit_2",
+      "line": "JJ_Lj_name_qubit_2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_2__rect_jj"
+     }
+    },
+    "n_modes": 3,
+    "passes": 12,
+    "renderer_options": {
+     "max_mesh_length_port": "3um",
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um",
+     "x_buffer_width_mm": 0.5,
+     "y_buffer_width_mm": 0.5
+    },
+    "setup_name": "Resonator_setup",
+    "sweep_variable": "dummy"
+   }
+  ],
+  [
+   "hfss.eigenmode.get_frequencies",
+   {}
+  ],
+  [
+   "epr.eig_solver.clear_data",
+   {}
+  ],
+  [
+   "epr.eig_solver.get_stored_energy",
+   {
+    "no_junctions": false
+   }
+  ],
+  [
+   "epr.do_EPR_analysis",
+   {
+    "junctions": {
+     "jj_name_coupler_1to2_": {
+      "Cj_variable": "design_var_cj_coupler_1to2",
+      "Lj_variable": "design_var_lj_coupler_1to2",
+      "line": "JJ_Lj_name_coupler_1to2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_coupler_1to2__rect_jj"
+     },
+     "jj_name_qubit_1_": {
+      "Cj_variable": "design_var_cj_qubit_1",
+      "Lj_variable": "design_var_lj_qubit_1",
+      "line": "JJ_Lj_name_qubit_1__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_1__rect_jj"
+     },
+     "jj_name_qubit_2_": {
+      "Cj_variable": "design_var_cj_qubit_2",
+      "Lj_variable": "design_var_lj_qubit_2",
+      "line": "JJ_Lj_name_qubit_2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_2__rect_jj"
+     }
+    }
+   }
+  ],
+  [
+   "epr.QuantumAnalysis",
+   {
+    "data_filename": "fake_epr_data.npz"
+   }
+  ],
+  [
+   "epr.analyze_all_variations",
+   {
+    "cos_trunc": 6,
+    "fock_trunc": 5
+   }
+  ],
+  [
+   "hfss.renderer.activate_ansys_design",
+   {
+    "design_name": "get_mini_study_2qb_coupler",
+    "solution_type": "eigenmode"
+   }
+  ],
+  [
+   "hfss.pinfo.validate_junction_info",
+   {}
+  ],
+  [
+   "hfss.oEditor.GetModelUnits",
+   {
+    "args": []
+   }
+  ],
+  [
+   "hfss.renderer.clean_active_design",
+   {}
+  ],
+  [
+   "render_qiskit_metal",
+   {
+    "kwargs": {}
+   }
+  ],
+  [
+   "hfss.renderer.render_design",
+   {
+    "design_variables": {
+     "cpw_gap": "6 um",
+     "cpw_width": "10 um",
+     "design_var_cj_coupler_1to2": "0fF",
+     "design_var_cj_qubit_1": "0fF",
+     "design_var_cj_qubit_2": "0fF",
+     "design_var_coupl_length_coupler_1to2_qubit_1": "12.133515485347191 um",
+     "design_var_coupl_length_coupler_1to2_qubit_2": "16.683874160828886 um",
+     "design_var_coupl_length_qubit_1_resonator_1": "30um",
+     "design_var_coupl_length_qubit_2_resonator_2": "30um",
+     "design_var_coupl_length_resonator_1_tee": "400um",
+     "design_var_coupl_length_resonator_2_tee": "160um",
+     "design_var_length_coupler_1to2": "242.33376616057774 um",
+     "design_var_length_resonator_1": "4200um",
+     "design_var_length_resonator_1_capacitance": "15um",
+     "design_var_length_resonator_2": "4200um",
+     "design_var_length_resonator_2_capacitance": "15um",
+     "design_var_lj_coupler_1to2": "2.2747552150647903 nH",
+     "design_var_lj_qubit_1": "12.03582861882887 nH",
+     "design_var_lj_qubit_2": "11.993479266443464 nH",
+     "design_var_width_qubit_1": "155.72255552312785 um",
+     "design_var_width_qubit_2": "187.52690017677878 um"
+    },
+    "open_pins": [],
+    "port_list": [],
+    "selection": [
+     "name_qubit_1_",
+     "name_tee_1_",
+     "name_qubit_2_",
+     "name_tee_2_",
+     "name_coupler_1to2_"
+    ],
+    "wire_bonds": {
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um"
+    }
+   }
+  ],
+  [
+   "hfss.eigenmode.analyze",
+   {
+    "delta_f": 0.001,
+    "dissipative": {},
+    "hfss_variables": {
+     "cpw_gap": "6 um",
+     "cpw_width": "10 um",
+     "design_var_cj_coupler_1to2": "0fF",
+     "design_var_cj_qubit_1": "0fF",
+     "design_var_cj_qubit_2": "0fF",
+     "design_var_coupl_length_coupler_1to2_qubit_1": "12.133515485347191 um",
+     "design_var_coupl_length_coupler_1to2_qubit_2": "16.683874160828886 um",
+     "design_var_coupl_length_qubit_1_resonator_1": "30um",
+     "design_var_coupl_length_qubit_2_resonator_2": "30um",
+     "design_var_coupl_length_resonator_1_tee": "400um",
+     "design_var_coupl_length_resonator_2_tee": "160um",
+     "design_var_length_coupler_1to2": "242.33376616057774 um",
+     "design_var_length_resonator_1": "4200um",
+     "design_var_length_resonator_1_capacitance": "15um",
+     "design_var_length_resonator_2": "4200um",
+     "design_var_length_resonator_2_capacitance": "15um",
+     "design_var_lj_coupler_1to2": "2.2747552150647903 nH",
+     "design_var_lj_qubit_1": "12.03582861882887 nH",
+     "design_var_lj_qubit_2": "11.993479266443464 nH",
+     "design_var_width_qubit_1": "155.72255552312785 um",
+     "design_var_width_qubit_2": "187.52690017677878 um"
+    },
+    "junctions": {
+     "jj_name_coupler_1to2_": {
+      "Cj_variable": "design_var_cj_coupler_1to2",
+      "Lj_variable": "design_var_lj_coupler_1to2",
+      "line": "JJ_Lj_name_coupler_1to2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_coupler_1to2__rect_jj"
+     },
+     "jj_name_qubit_1_": {
+      "Cj_variable": "design_var_cj_qubit_1",
+      "Lj_variable": "design_var_lj_qubit_1",
+      "line": "JJ_Lj_name_qubit_1__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_1__rect_jj"
+     },
+     "jj_name_qubit_2_": {
+      "Cj_variable": "design_var_cj_qubit_2",
+      "Lj_variable": "design_var_lj_qubit_2",
+      "line": "JJ_Lj_name_qubit_2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_2__rect_jj"
+     }
+    },
+    "n_modes": 3,
+    "passes": 12,
+    "renderer_options": {
+     "max_mesh_length_port": "3um",
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um",
+     "x_buffer_width_mm": 0.5,
+     "y_buffer_width_mm": 0.5
+    },
+    "setup_name": "Resonator_setup",
+    "sweep_variable": "dummy"
+   }
+  ],
+  [
+   "hfss.eigenmode.get_frequencies",
+   {}
+  ],
+  [
+   "epr.eig_solver.clear_data",
+   {}
+  ],
+  [
+   "epr.eig_solver.get_stored_energy",
+   {
+    "no_junctions": false
+   }
+  ],
+  [
+   "epr.do_EPR_analysis",
+   {
+    "junctions": {
+     "jj_name_coupler_1to2_": {
+      "Cj_variable": "design_var_cj_coupler_1to2",
+      "Lj_variable": "design_var_lj_coupler_1to2",
+      "line": "JJ_Lj_name_coupler_1to2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_coupler_1to2__rect_jj"
+     },
+     "jj_name_qubit_1_": {
+      "Cj_variable": "design_var_cj_qubit_1",
+      "Lj_variable": "design_var_lj_qubit_1",
+      "line": "JJ_Lj_name_qubit_1__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_1__rect_jj"
+     },
+     "jj_name_qubit_2_": {
+      "Cj_variable": "design_var_cj_qubit_2",
+      "Lj_variable": "design_var_lj_qubit_2",
+      "line": "JJ_Lj_name_qubit_2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_2__rect_jj"
+     }
+    }
+   }
+  ],
+  [
+   "epr.QuantumAnalysis",
+   {
+    "data_filename": "fake_epr_data.npz"
+   }
+  ],
+  [
+   "epr.analyze_all_variations",
+   {
+    "cos_trunc": 6,
+    "fock_trunc": 5
+   }
+  ],
+  [
+   "hfss.renderer.activate_ansys_design",
+   {
+    "design_name": "get_mini_study_2qb_coupler",
+    "solution_type": "eigenmode"
+   }
+  ],
+  [
+   "hfss.pinfo.validate_junction_info",
+   {}
+  ],
+  [
+   "hfss.oEditor.GetModelUnits",
+   {
+    "args": []
+   }
+  ],
+  [
+   "hfss.renderer.clean_active_design",
+   {}
+  ],
+  [
+   "render_qiskit_metal",
+   {
+    "kwargs": {}
+   }
+  ],
+  [
+   "hfss.renderer.render_design",
+   {
+    "design_variables": {
+     "cpw_gap": "6 um",
+     "cpw_width": "10 um",
+     "design_var_cj_coupler_1to2": "0fF",
+     "design_var_cj_qubit_1": "0fF",
+     "design_var_cj_qubit_2": "0fF",
+     "design_var_coupl_length_coupler_1to2_qubit_1": "11.555729011710417 um",
+     "design_var_coupl_length_coupler_1to2_qubit_2": "15.889403931937785 um",
+     "design_var_coupl_length_qubit_1_resonator_1": "30um",
+     "design_var_coupl_length_qubit_2_resonator_2": "30um",
+     "design_var_coupl_length_resonator_1_tee": "400um",
+     "design_var_coupl_length_resonator_2_tee": "160um",
+     "design_var_length_coupler_1to2": "242.33376616057774 um",
+     "design_var_length_resonator_1": "4200um",
+     "design_var_length_resonator_1_capacitance": "15um",
+     "design_var_length_resonator_2": "4200um",
+     "design_var_length_resonator_2_capacitance": "15um",
+     "design_var_lj_coupler_1to2": "2.2747552150647903 nH",
+     "design_var_lj_qubit_1": "12.03582861882887 nH",
+     "design_var_lj_qubit_2": "11.993479266443464 nH",
+     "design_var_width_qubit_1": "155.72255559447893 um",
+     "design_var_width_qubit_2": "187.52690017677878 um"
+    },
+    "open_pins": [],
+    "port_list": [],
+    "selection": [
+     "name_qubit_1_",
+     "name_tee_1_",
+     "name_qubit_2_",
+     "name_tee_2_",
+     "name_coupler_1to2_"
+    ],
+    "wire_bonds": {
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um"
+    }
+   }
+  ],
+  [
+   "hfss.eigenmode.analyze",
+   {
+    "delta_f": 0.001,
+    "dissipative": {},
+    "hfss_variables": {
+     "cpw_gap": "6 um",
+     "cpw_width": "10 um",
+     "design_var_cj_coupler_1to2": "0fF",
+     "design_var_cj_qubit_1": "0fF",
+     "design_var_cj_qubit_2": "0fF",
+     "design_var_coupl_length_coupler_1to2_qubit_1": "11.555729011710417 um",
+     "design_var_coupl_length_coupler_1to2_qubit_2": "15.889403931937785 um",
+     "design_var_coupl_length_qubit_1_resonator_1": "30um",
+     "design_var_coupl_length_qubit_2_resonator_2": "30um",
+     "design_var_coupl_length_resonator_1_tee": "400um",
+     "design_var_coupl_length_resonator_2_tee": "160um",
+     "design_var_length_coupler_1to2": "242.33376616057774 um",
+     "design_var_length_resonator_1": "4200um",
+     "design_var_length_resonator_1_capacitance": "15um",
+     "design_var_length_resonator_2": "4200um",
+     "design_var_length_resonator_2_capacitance": "15um",
+     "design_var_lj_coupler_1to2": "2.2747552150647903 nH",
+     "design_var_lj_qubit_1": "12.03582861882887 nH",
+     "design_var_lj_qubit_2": "11.993479266443464 nH",
+     "design_var_width_qubit_1": "155.72255559447893 um",
+     "design_var_width_qubit_2": "187.52690017677878 um"
+    },
+    "junctions": {
+     "jj_name_coupler_1to2_": {
+      "Cj_variable": "design_var_cj_coupler_1to2",
+      "Lj_variable": "design_var_lj_coupler_1to2",
+      "line": "JJ_Lj_name_coupler_1to2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_coupler_1to2__rect_jj"
+     },
+     "jj_name_qubit_1_": {
+      "Cj_variable": "design_var_cj_qubit_1",
+      "Lj_variable": "design_var_lj_qubit_1",
+      "line": "JJ_Lj_name_qubit_1__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_1__rect_jj"
+     },
+     "jj_name_qubit_2_": {
+      "Cj_variable": "design_var_cj_qubit_2",
+      "Lj_variable": "design_var_lj_qubit_2",
+      "line": "JJ_Lj_name_qubit_2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_2__rect_jj"
+     }
+    },
+    "n_modes": 3,
+    "passes": 12,
+    "renderer_options": {
+     "max_mesh_length_port": "3um",
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um",
+     "x_buffer_width_mm": 0.5,
+     "y_buffer_width_mm": 0.5
+    },
+    "setup_name": "Resonator_setup",
+    "sweep_variable": "dummy"
+   }
+  ],
+  [
+   "hfss.eigenmode.get_frequencies",
+   {}
+  ],
+  [
+   "epr.eig_solver.clear_data",
+   {}
+  ],
+  [
+   "epr.eig_solver.get_stored_energy",
+   {
+    "no_junctions": false
+   }
+  ],
+  [
+   "epr.do_EPR_analysis",
+   {
+    "junctions": {
+     "jj_name_coupler_1to2_": {
+      "Cj_variable": "design_var_cj_coupler_1to2",
+      "Lj_variable": "design_var_lj_coupler_1to2",
+      "line": "JJ_Lj_name_coupler_1to2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_coupler_1to2__rect_jj"
+     },
+     "jj_name_qubit_1_": {
+      "Cj_variable": "design_var_cj_qubit_1",
+      "Lj_variable": "design_var_lj_qubit_1",
+      "line": "JJ_Lj_name_qubit_1__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_1__rect_jj"
+     },
+     "jj_name_qubit_2_": {
+      "Cj_variable": "design_var_cj_qubit_2",
+      "Lj_variable": "design_var_lj_qubit_2",
+      "line": "JJ_Lj_name_qubit_2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_2__rect_jj"
+     }
+    }
+   }
+  ],
+  [
+   "epr.QuantumAnalysis",
+   {
+    "data_filename": "fake_epr_data.npz"
+   }
+  ],
+  [
+   "epr.analyze_all_variations",
+   {
+    "cos_trunc": 6,
+    "fock_trunc": 5
+   }
+  ],
+  [
+   "hfss.renderer.activate_ansys_design",
+   {
+    "design_name": "get_mini_study_2qb_coupler",
+    "solution_type": "eigenmode"
+   }
+  ],
+  [
+   "hfss.pinfo.validate_junction_info",
+   {}
+  ],
+  [
+   "hfss.oEditor.GetModelUnits",
+   {
+    "args": []
+   }
+  ],
+  [
+   "hfss.renderer.clean_active_design",
+   {}
+  ],
+  [
+   "render_qiskit_metal",
+   {
+    "kwargs": {}
+   }
+  ],
+  [
+   "hfss.renderer.render_design",
+   {
+    "design_variables": {
+     "cpw_gap": "6 um",
+     "cpw_width": "10 um",
+     "design_var_cj_coupler_1to2": "0fF",
+     "design_var_cj_qubit_1": "0fF",
+     "design_var_cj_qubit_2": "0fF",
+     "design_var_coupl_length_coupler_1to2_qubit_1": "11.555729023136632 um",
+     "design_var_coupl_length_coupler_1to2_qubit_2": "15.88940393591014 um",
+     "design_var_coupl_length_qubit_1_resonator_1": "30um",
+     "design_var_coupl_length_qubit_2_resonator_2": "30um",
+     "design_var_coupl_length_resonator_1_tee": "400um",
+     "design_var_coupl_length_resonator_2_tee": "160um",
+     "design_var_length_coupler_1to2": "242.33376616057774 um",
+     "design_var_length_resonator_1": "4200um",
+     "design_var_length_resonator_1_capacitance": "15um",
+     "design_var_length_resonator_2": "4200um",
+     "design_var_length_resonator_2_capacitance": "15um",
+     "design_var_lj_coupler_1to2": "2.2747552150647903 nH",
+     "design_var_lj_qubit_1": "12.03582861882887 nH",
+     "design_var_lj_qubit_2": "11.993479266443464 nH",
+     "design_var_width_qubit_1": "155.72255559447896 um",
+     "design_var_width_qubit_2": "187.52690017677878 um"
+    },
+    "open_pins": [],
+    "port_list": [],
+    "selection": [
+     "name_qubit_1_",
+     "name_tee_1_",
+     "name_qubit_2_",
+     "name_tee_2_",
+     "name_coupler_1to2_"
+    ],
+    "wire_bonds": {
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um"
+    }
+   }
+  ],
+  [
+   "hfss.eigenmode.analyze",
+   {
+    "delta_f": 0.001,
+    "dissipative": {},
+    "hfss_variables": {
+     "cpw_gap": "6 um",
+     "cpw_width": "10 um",
+     "design_var_cj_coupler_1to2": "0fF",
+     "design_var_cj_qubit_1": "0fF",
+     "design_var_cj_qubit_2": "0fF",
+     "design_var_coupl_length_coupler_1to2_qubit_1": "11.555729023136632 um",
+     "design_var_coupl_length_coupler_1to2_qubit_2": "15.88940393591014 um",
+     "design_var_coupl_length_qubit_1_resonator_1": "30um",
+     "design_var_coupl_length_qubit_2_resonator_2": "30um",
+     "design_var_coupl_length_resonator_1_tee": "400um",
+     "design_var_coupl_length_resonator_2_tee": "160um",
+     "design_var_length_coupler_1to2": "242.33376616057774 um",
+     "design_var_length_resonator_1": "4200um",
+     "design_var_length_resonator_1_capacitance": "15um",
+     "design_var_length_resonator_2": "4200um",
+     "design_var_length_resonator_2_capacitance": "15um",
+     "design_var_lj_coupler_1to2": "2.2747552150647903 nH",
+     "design_var_lj_qubit_1": "12.03582861882887 nH",
+     "design_var_lj_qubit_2": "11.993479266443464 nH",
+     "design_var_width_qubit_1": "155.72255559447896 um",
+     "design_var_width_qubit_2": "187.52690017677878 um"
+    },
+    "junctions": {
+     "jj_name_coupler_1to2_": {
+      "Cj_variable": "design_var_cj_coupler_1to2",
+      "Lj_variable": "design_var_lj_coupler_1to2",
+      "line": "JJ_Lj_name_coupler_1to2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_coupler_1to2__rect_jj"
+     },
+     "jj_name_qubit_1_": {
+      "Cj_variable": "design_var_cj_qubit_1",
+      "Lj_variable": "design_var_lj_qubit_1",
+      "line": "JJ_Lj_name_qubit_1__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_1__rect_jj"
+     },
+     "jj_name_qubit_2_": {
+      "Cj_variable": "design_var_cj_qubit_2",
+      "Lj_variable": "design_var_lj_qubit_2",
+      "line": "JJ_Lj_name_qubit_2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_2__rect_jj"
+     }
+    },
+    "n_modes": 3,
+    "passes": 12,
+    "renderer_options": {
+     "max_mesh_length_port": "3um",
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um",
+     "x_buffer_width_mm": 0.5,
+     "y_buffer_width_mm": 0.5
+    },
+    "setup_name": "Resonator_setup",
+    "sweep_variable": "dummy"
+   }
+  ],
+  [
+   "hfss.eigenmode.get_frequencies",
+   {}
+  ],
+  [
+   "epr.eig_solver.clear_data",
+   {}
+  ],
+  [
+   "epr.eig_solver.get_stored_energy",
+   {
+    "no_junctions": false
+   }
+  ],
+  [
+   "epr.do_EPR_analysis",
+   {
+    "junctions": {
+     "jj_name_coupler_1to2_": {
+      "Cj_variable": "design_var_cj_coupler_1to2",
+      "Lj_variable": "design_var_lj_coupler_1to2",
+      "line": "JJ_Lj_name_coupler_1to2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_coupler_1to2__rect_jj"
+     },
+     "jj_name_qubit_1_": {
+      "Cj_variable": "design_var_cj_qubit_1",
+      "Lj_variable": "design_var_lj_qubit_1",
+      "line": "JJ_Lj_name_qubit_1__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_1__rect_jj"
+     },
+     "jj_name_qubit_2_": {
+      "Cj_variable": "design_var_cj_qubit_2",
+      "Lj_variable": "design_var_lj_qubit_2",
+      "line": "JJ_Lj_name_qubit_2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_2__rect_jj"
+     }
+    }
+   }
+  ],
+  [
+   "epr.QuantumAnalysis",
+   {
+    "data_filename": "fake_epr_data.npz"
+   }
+  ],
+  [
+   "epr.analyze_all_variations",
+   {
+    "cos_trunc": 6,
+    "fock_trunc": 5
+   }
+  ],
+  [
+   "hfss.renderer.activate_ansys_design",
+   {
+    "design_name": "get_mini_study_2qb_coupler",
+    "solution_type": "eigenmode"
+   }
+  ],
+  [
+   "hfss.pinfo.validate_junction_info",
+   {}
+  ],
+  [
+   "hfss.oEditor.GetModelUnits",
+   {
+    "args": []
+   }
+  ],
+  [
+   "hfss.renderer.clean_active_design",
+   {}
+  ],
+  [
+   "render_qiskit_metal",
+   {
+    "kwargs": {}
+   }
+  ],
+  [
+   "hfss.renderer.render_design",
+   {
+    "design_variables": {
+     "cpw_gap": "6 um",
+     "cpw_width": "10 um",
+     "design_var_cj_coupler_1to2": "0fF",
+     "design_var_cj_qubit_1": "0fF",
+     "design_var_cj_qubit_2": "0fF",
+     "design_var_coupl_length_coupler_1to2_qubit_1": "11.555729023136632 um",
+     "design_var_coupl_length_coupler_1to2_qubit_2": "15.88940393591014 um",
+     "design_var_coupl_length_qubit_1_resonator_1": "30um",
+     "design_var_coupl_length_qubit_2_resonator_2": "30um",
+     "design_var_coupl_length_resonator_1_tee": "400um",
+     "design_var_coupl_length_resonator_2_tee": "160um",
+     "design_var_length_coupler_1to2": "242.33376616057774 um",
+     "design_var_length_resonator_1": "4200um",
+     "design_var_length_resonator_1_capacitance": "15um",
+     "design_var_length_resonator_2": "4200um",
+     "design_var_length_resonator_2_capacitance": "15um",
+     "design_var_lj_coupler_1to2": "2.2747552150647903 nH",
+     "design_var_lj_qubit_1": "12.03582861882887 nH",
+     "design_var_lj_qubit_2": "11.993479266443464 nH",
+     "design_var_width_qubit_1": "155.72255559447896 um",
+     "design_var_width_qubit_2": "187.52690017677878 um"
+    },
+    "open_pins": [],
+    "port_list": [],
+    "selection": [
+     "name_qubit_1_",
+     "name_tee_1_",
+     "name_qubit_2_",
+     "name_tee_2_",
+     "name_coupler_1to2_"
+    ],
+    "wire_bonds": {
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um"
+    }
+   }
+  ],
+  [
+   "hfss.eigenmode.analyze",
+   {
+    "delta_f": 0.001,
+    "dissipative": {},
+    "hfss_variables": {
+     "cpw_gap": "6 um",
+     "cpw_width": "10 um",
+     "design_var_cj_coupler_1to2": "0fF",
+     "design_var_cj_qubit_1": "0fF",
+     "design_var_cj_qubit_2": "0fF",
+     "design_var_coupl_length_coupler_1to2_qubit_1": "11.555729023136632 um",
+     "design_var_coupl_length_coupler_1to2_qubit_2": "15.88940393591014 um",
+     "design_var_coupl_length_qubit_1_resonator_1": "30um",
+     "design_var_coupl_length_qubit_2_resonator_2": "30um",
+     "design_var_coupl_length_resonator_1_tee": "400um",
+     "design_var_coupl_length_resonator_2_tee": "160um",
+     "design_var_length_coupler_1to2": "242.33376616057774 um",
+     "design_var_length_resonator_1": "4200um",
+     "design_var_length_resonator_1_capacitance": "15um",
+     "design_var_length_resonator_2": "4200um",
+     "design_var_length_resonator_2_capacitance": "15um",
+     "design_var_lj_coupler_1to2": "2.2747552150647903 nH",
+     "design_var_lj_qubit_1": "12.03582861882887 nH",
+     "design_var_lj_qubit_2": "11.993479266443464 nH",
+     "design_var_width_qubit_1": "155.72255559447896 um",
+     "design_var_width_qubit_2": "187.52690017677878 um"
+    },
+    "junctions": {
+     "jj_name_coupler_1to2_": {
+      "Cj_variable": "design_var_cj_coupler_1to2",
+      "Lj_variable": "design_var_lj_coupler_1to2",
+      "line": "JJ_Lj_name_coupler_1to2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_coupler_1to2__rect_jj"
+     },
+     "jj_name_qubit_1_": {
+      "Cj_variable": "design_var_cj_qubit_1",
+      "Lj_variable": "design_var_lj_qubit_1",
+      "line": "JJ_Lj_name_qubit_1__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_1__rect_jj"
+     },
+     "jj_name_qubit_2_": {
+      "Cj_variable": "design_var_cj_qubit_2",
+      "Lj_variable": "design_var_lj_qubit_2",
+      "line": "JJ_Lj_name_qubit_2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_2__rect_jj"
+     }
+    },
+    "n_modes": 3,
+    "passes": 12,
+    "renderer_options": {
+     "max_mesh_length_port": "3um",
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um",
+     "x_buffer_width_mm": 0.5,
+     "y_buffer_width_mm": 0.5
+    },
+    "setup_name": "Resonator_setup",
+    "sweep_variable": "dummy"
+   }
+  ],
+  [
+   "hfss.eigenmode.get_frequencies",
+   {}
+  ],
+  [
+   "epr.eig_solver.clear_data",
+   {}
+  ],
+  [
+   "epr.eig_solver.get_stored_energy",
+   {
+    "no_junctions": false
+   }
+  ],
+  [
+   "epr.do_EPR_analysis",
+   {
+    "junctions": {
+     "jj_name_coupler_1to2_": {
+      "Cj_variable": "design_var_cj_coupler_1to2",
+      "Lj_variable": "design_var_lj_coupler_1to2",
+      "line": "JJ_Lj_name_coupler_1to2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_coupler_1to2__rect_jj"
+     },
+     "jj_name_qubit_1_": {
+      "Cj_variable": "design_var_cj_qubit_1",
+      "Lj_variable": "design_var_lj_qubit_1",
+      "line": "JJ_Lj_name_qubit_1__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_1__rect_jj"
+     },
+     "jj_name_qubit_2_": {
+      "Cj_variable": "design_var_cj_qubit_2",
+      "Lj_variable": "design_var_lj_qubit_2",
+      "line": "JJ_Lj_name_qubit_2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_2__rect_jj"
+     }
+    }
+   }
+  ],
+  [
+   "epr.QuantumAnalysis",
+   {
+    "data_filename": "fake_epr_data.npz"
+   }
+  ],
+  [
+   "epr.analyze_all_variations",
+   {
+    "cos_trunc": 6,
+    "fock_trunc": 5
+   }
+  ],
+  [
+   "hfss.renderer.activate_ansys_design",
+   {
+    "design_name": "get_mini_study_2qb_coupler",
+    "solution_type": "eigenmode"
+   }
+  ],
+  [
+   "hfss.pinfo.validate_junction_info",
+   {}
+  ],
+  [
+   "hfss.oEditor.GetModelUnits",
+   {
+    "args": []
+   }
+  ],
+  [
+   "hfss.renderer.clean_active_design",
+   {}
+  ],
+  [
+   "render_qiskit_metal",
+   {
+    "kwargs": {}
+   }
+  ],
+  [
+   "hfss.renderer.render_design",
+   {
+    "design_variables": {
+     "cpw_gap": "6 um",
+     "cpw_width": "10 um",
+     "design_var_cj_coupler_1to2": "0fF",
+     "design_var_cj_qubit_1": "0fF",
+     "design_var_cj_qubit_2": "0fF",
+     "design_var_coupl_length_coupler_1to2_qubit_1": "11.555729023136632 um",
+     "design_var_coupl_length_coupler_1to2_qubit_2": "15.88940393591014 um",
+     "design_var_coupl_length_qubit_1_resonator_1": "30um",
+     "design_var_coupl_length_qubit_2_resonator_2": "30um",
+     "design_var_coupl_length_resonator_1_tee": "400um",
+     "design_var_coupl_length_resonator_2_tee": "160um",
+     "design_var_length_coupler_1to2": "242.33376616057774 um",
+     "design_var_length_resonator_1": "4200um",
+     "design_var_length_resonator_1_capacitance": "15um",
+     "design_var_length_resonator_2": "4200um",
+     "design_var_length_resonator_2_capacitance": "15um",
+     "design_var_lj_coupler_1to2": "2.2747552150647903 nH",
+     "design_var_lj_qubit_1": "12.03582861882887 nH",
+     "design_var_lj_qubit_2": "11.993479266443464 nH",
+     "design_var_width_qubit_1": "155.72255559447896 um",
+     "design_var_width_qubit_2": "187.52690017677878 um"
+    },
+    "open_pins": [],
+    "port_list": [],
+    "selection": [
+     "name_qubit_1_",
+     "name_tee_1_",
+     "name_qubit_2_",
+     "name_tee_2_",
+     "name_coupler_1to2_"
+    ],
+    "wire_bonds": {
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um"
+    }
+   }
+  ],
+  [
+   "hfss.eigenmode.analyze",
+   {
+    "delta_f": 0.001,
+    "dissipative": {},
+    "hfss_variables": {
+     "cpw_gap": "6 um",
+     "cpw_width": "10 um",
+     "design_var_cj_coupler_1to2": "0fF",
+     "design_var_cj_qubit_1": "0fF",
+     "design_var_cj_qubit_2": "0fF",
+     "design_var_coupl_length_coupler_1to2_qubit_1": "11.555729023136632 um",
+     "design_var_coupl_length_coupler_1to2_qubit_2": "15.88940393591014 um",
+     "design_var_coupl_length_qubit_1_resonator_1": "30um",
+     "design_var_coupl_length_qubit_2_resonator_2": "30um",
+     "design_var_coupl_length_resonator_1_tee": "400um",
+     "design_var_coupl_length_resonator_2_tee": "160um",
+     "design_var_length_coupler_1to2": "242.33376616057774 um",
+     "design_var_length_resonator_1": "4200um",
+     "design_var_length_resonator_1_capacitance": "15um",
+     "design_var_length_resonator_2": "4200um",
+     "design_var_length_resonator_2_capacitance": "15um",
+     "design_var_lj_coupler_1to2": "2.2747552150647903 nH",
+     "design_var_lj_qubit_1": "12.03582861882887 nH",
+     "design_var_lj_qubit_2": "11.993479266443464 nH",
+     "design_var_width_qubit_1": "155.72255559447896 um",
+     "design_var_width_qubit_2": "187.52690017677878 um"
+    },
+    "junctions": {
+     "jj_name_coupler_1to2_": {
+      "Cj_variable": "design_var_cj_coupler_1to2",
+      "Lj_variable": "design_var_lj_coupler_1to2",
+      "line": "JJ_Lj_name_coupler_1to2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_coupler_1to2__rect_jj"
+     },
+     "jj_name_qubit_1_": {
+      "Cj_variable": "design_var_cj_qubit_1",
+      "Lj_variable": "design_var_lj_qubit_1",
+      "line": "JJ_Lj_name_qubit_1__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_1__rect_jj"
+     },
+     "jj_name_qubit_2_": {
+      "Cj_variable": "design_var_cj_qubit_2",
+      "Lj_variable": "design_var_lj_qubit_2",
+      "line": "JJ_Lj_name_qubit_2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_2__rect_jj"
+     }
+    },
+    "n_modes": 3,
+    "passes": 12,
+    "renderer_options": {
+     "max_mesh_length_port": "3um",
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um",
+     "x_buffer_width_mm": 0.5,
+     "y_buffer_width_mm": 0.5
+    },
+    "setup_name": "Resonator_setup",
+    "sweep_variable": "dummy"
+   }
+  ],
+  [
+   "hfss.eigenmode.get_frequencies",
+   {}
+  ],
+  [
+   "epr.eig_solver.clear_data",
+   {}
+  ],
+  [
+   "epr.eig_solver.get_stored_energy",
+   {
+    "no_junctions": false
+   }
+  ],
+  [
+   "epr.do_EPR_analysis",
+   {
+    "junctions": {
+     "jj_name_coupler_1to2_": {
+      "Cj_variable": "design_var_cj_coupler_1to2",
+      "Lj_variable": "design_var_lj_coupler_1to2",
+      "line": "JJ_Lj_name_coupler_1to2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_coupler_1to2__rect_jj"
+     },
+     "jj_name_qubit_1_": {
+      "Cj_variable": "design_var_cj_qubit_1",
+      "Lj_variable": "design_var_lj_qubit_1",
+      "line": "JJ_Lj_name_qubit_1__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_1__rect_jj"
+     },
+     "jj_name_qubit_2_": {
+      "Cj_variable": "design_var_cj_qubit_2",
+      "Lj_variable": "design_var_lj_qubit_2",
+      "line": "JJ_Lj_name_qubit_2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_2__rect_jj"
+     }
+    }
+   }
+  ],
+  [
+   "epr.QuantumAnalysis",
+   {
+    "data_filename": "fake_epr_data.npz"
+   }
+  ],
+  [
+   "epr.analyze_all_variations",
+   {
+    "cos_trunc": 6,
+    "fock_trunc": 5
+   }
+  ],
+  [
+   "hfss.renderer.activate_ansys_design",
+   {
+    "design_name": "get_mini_study_2qb_coupler",
+    "solution_type": "eigenmode"
+   }
+  ],
+  [
+   "hfss.pinfo.validate_junction_info",
+   {}
+  ],
+  [
+   "hfss.oEditor.GetModelUnits",
+   {
+    "args": []
+   }
+  ],
+  [
+   "hfss.renderer.clean_active_design",
+   {}
+  ],
+  [
+   "render_qiskit_metal",
+   {
+    "kwargs": {}
+   }
+  ],
+  [
+   "hfss.renderer.render_design",
+   {
+    "design_variables": {
+     "cpw_gap": "6 um",
+     "cpw_width": "10 um",
+     "design_var_cj_coupler_1to2": "0fF",
+     "design_var_cj_qubit_1": "0fF",
+     "design_var_cj_qubit_2": "0fF",
+     "design_var_coupl_length_coupler_1to2_qubit_1": "11.555729023136632 um",
+     "design_var_coupl_length_coupler_1to2_qubit_2": "15.88940393591014 um",
+     "design_var_coupl_length_qubit_1_resonator_1": "30um",
+     "design_var_coupl_length_qubit_2_resonator_2": "30um",
+     "design_var_coupl_length_resonator_1_tee": "400um",
+     "design_var_coupl_length_resonator_2_tee": "160um",
+     "design_var_length_coupler_1to2": "242.33376616057774 um",
+     "design_var_length_resonator_1": "4200um",
+     "design_var_length_resonator_1_capacitance": "15um",
+     "design_var_length_resonator_2": "4200um",
+     "design_var_length_resonator_2_capacitance": "15um",
+     "design_var_lj_coupler_1to2": "2.2747552150647903 nH",
+     "design_var_lj_qubit_1": "12.03582861882887 nH",
+     "design_var_lj_qubit_2": "11.993479266443464 nH",
+     "design_var_width_qubit_1": "155.72255559447896 um",
+     "design_var_width_qubit_2": "187.52690017677878 um"
+    },
+    "open_pins": [],
+    "port_list": [],
+    "selection": [
+     "name_qubit_1_",
+     "name_tee_1_",
+     "name_qubit_2_",
+     "name_tee_2_",
+     "name_coupler_1to2_"
+    ],
+    "wire_bonds": {
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um"
+    }
+   }
+  ],
+  [
+   "hfss.eigenmode.analyze",
+   {
+    "delta_f": 0.001,
+    "dissipative": {},
+    "hfss_variables": {
+     "cpw_gap": "6 um",
+     "cpw_width": "10 um",
+     "design_var_cj_coupler_1to2": "0fF",
+     "design_var_cj_qubit_1": "0fF",
+     "design_var_cj_qubit_2": "0fF",
+     "design_var_coupl_length_coupler_1to2_qubit_1": "11.555729023136632 um",
+     "design_var_coupl_length_coupler_1to2_qubit_2": "15.88940393591014 um",
+     "design_var_coupl_length_qubit_1_resonator_1": "30um",
+     "design_var_coupl_length_qubit_2_resonator_2": "30um",
+     "design_var_coupl_length_resonator_1_tee": "400um",
+     "design_var_coupl_length_resonator_2_tee": "160um",
+     "design_var_length_coupler_1to2": "242.33376616057774 um",
+     "design_var_length_resonator_1": "4200um",
+     "design_var_length_resonator_1_capacitance": "15um",
+     "design_var_length_resonator_2": "4200um",
+     "design_var_length_resonator_2_capacitance": "15um",
+     "design_var_lj_coupler_1to2": "2.2747552150647903 nH",
+     "design_var_lj_qubit_1": "12.03582861882887 nH",
+     "design_var_lj_qubit_2": "11.993479266443464 nH",
+     "design_var_width_qubit_1": "155.72255559447896 um",
+     "design_var_width_qubit_2": "187.52690017677878 um"
+    },
+    "junctions": {
+     "jj_name_coupler_1to2_": {
+      "Cj_variable": "design_var_cj_coupler_1to2",
+      "Lj_variable": "design_var_lj_coupler_1to2",
+      "line": "JJ_Lj_name_coupler_1to2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_coupler_1to2__rect_jj"
+     },
+     "jj_name_qubit_1_": {
+      "Cj_variable": "design_var_cj_qubit_1",
+      "Lj_variable": "design_var_lj_qubit_1",
+      "line": "JJ_Lj_name_qubit_1__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_1__rect_jj"
+     },
+     "jj_name_qubit_2_": {
+      "Cj_variable": "design_var_cj_qubit_2",
+      "Lj_variable": "design_var_lj_qubit_2",
+      "line": "JJ_Lj_name_qubit_2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_2__rect_jj"
+     }
+    },
+    "n_modes": 3,
+    "passes": 12,
+    "renderer_options": {
+     "max_mesh_length_port": "3um",
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um",
+     "x_buffer_width_mm": 0.5,
+     "y_buffer_width_mm": 0.5
+    },
+    "setup_name": "Resonator_setup",
+    "sweep_variable": "dummy"
+   }
+  ],
+  [
+   "hfss.eigenmode.get_frequencies",
+   {}
+  ],
+  [
+   "epr.eig_solver.clear_data",
+   {}
+  ],
+  [
+   "epr.eig_solver.get_stored_energy",
+   {
+    "no_junctions": false
+   }
+  ],
+  [
+   "epr.do_EPR_analysis",
+   {
+    "junctions": {
+     "jj_name_coupler_1to2_": {
+      "Cj_variable": "design_var_cj_coupler_1to2",
+      "Lj_variable": "design_var_lj_coupler_1to2",
+      "line": "JJ_Lj_name_coupler_1to2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_coupler_1to2__rect_jj"
+     },
+     "jj_name_qubit_1_": {
+      "Cj_variable": "design_var_cj_qubit_1",
+      "Lj_variable": "design_var_lj_qubit_1",
+      "line": "JJ_Lj_name_qubit_1__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_1__rect_jj"
+     },
+     "jj_name_qubit_2_": {
+      "Cj_variable": "design_var_cj_qubit_2",
+      "Lj_variable": "design_var_lj_qubit_2",
+      "line": "JJ_Lj_name_qubit_2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_2__rect_jj"
+     }
+    }
+   }
+  ],
+  [
+   "epr.QuantumAnalysis",
+   {
+    "data_filename": "fake_epr_data.npz"
+   }
+  ],
+  [
+   "epr.analyze_all_variations",
+   {
+    "cos_trunc": 6,
+    "fock_trunc": 5
+   }
+  ],
+  [
+   "hfss.renderer.activate_ansys_design",
+   {
+    "design_name": "get_mini_study_2qb_coupler",
+    "solution_type": "eigenmode"
+   }
+  ],
+  [
+   "hfss.pinfo.validate_junction_info",
+   {}
+  ],
+  [
+   "hfss.oEditor.GetModelUnits",
+   {
+    "args": []
+   }
+  ],
+  [
+   "hfss.renderer.clean_active_design",
+   {}
+  ],
+  [
+   "render_qiskit_metal",
+   {
+    "kwargs": {}
+   }
+  ],
+  [
+   "hfss.renderer.render_design",
+   {
+    "design_variables": {
+     "cpw_gap": "6 um",
+     "cpw_width": "10 um",
+     "design_var_cj_coupler_1to2": "0fF",
+     "design_var_cj_qubit_1": "0fF",
+     "design_var_cj_qubit_2": "0fF",
+     "design_var_coupl_length_coupler_1to2_qubit_1": "11.555729023136632 um",
+     "design_var_coupl_length_coupler_1to2_qubit_2": "15.88940393591014 um",
+     "design_var_coupl_length_qubit_1_resonator_1": "30um",
+     "design_var_coupl_length_qubit_2_resonator_2": "30um",
+     "design_var_coupl_length_resonator_1_tee": "400um",
+     "design_var_coupl_length_resonator_2_tee": "160um",
+     "design_var_length_coupler_1to2": "242.33376616057774 um",
+     "design_var_length_resonator_1": "4200um",
+     "design_var_length_resonator_1_capacitance": "15um",
+     "design_var_length_resonator_2": "4200um",
+     "design_var_length_resonator_2_capacitance": "15um",
+     "design_var_lj_coupler_1to2": "2.2747552150647903 nH",
+     "design_var_lj_qubit_1": "12.03582861882887 nH",
+     "design_var_lj_qubit_2": "11.993479266443464 nH",
+     "design_var_width_qubit_1": "155.72255559447896 um",
+     "design_var_width_qubit_2": "187.52690017677878 um"
+    },
+    "open_pins": [],
+    "port_list": [],
+    "selection": [
+     "name_qubit_1_",
+     "name_tee_1_",
+     "name_qubit_2_",
+     "name_tee_2_",
+     "name_coupler_1to2_"
+    ],
+    "wire_bonds": {
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um"
+    }
+   }
+  ],
+  [
+   "hfss.eigenmode.analyze",
+   {
+    "delta_f": 0.001,
+    "dissipative": {},
+    "hfss_variables": {
+     "cpw_gap": "6 um",
+     "cpw_width": "10 um",
+     "design_var_cj_coupler_1to2": "0fF",
+     "design_var_cj_qubit_1": "0fF",
+     "design_var_cj_qubit_2": "0fF",
+     "design_var_coupl_length_coupler_1to2_qubit_1": "11.555729023136632 um",
+     "design_var_coupl_length_coupler_1to2_qubit_2": "15.88940393591014 um",
+     "design_var_coupl_length_qubit_1_resonator_1": "30um",
+     "design_var_coupl_length_qubit_2_resonator_2": "30um",
+     "design_var_coupl_length_resonator_1_tee": "400um",
+     "design_var_coupl_length_resonator_2_tee": "160um",
+     "design_var_length_coupler_1to2": "242.33376616057774 um",
+     "design_var_length_resonator_1": "4200um",
+     "design_var_length_resonator_1_capacitance": "15um",
+     "design_var_length_resonator_2": "4200um",
+     "design_var_length_resonator_2_capacitance": "15um",
+     "design_var_lj_coupler_1to2": "2.2747552150647903 nH",
+     "design_var_lj_qubit_1": "12.03582861882887 nH",
+     "design_var_lj_qubit_2": "11.993479266443464 nH",
+     "design_var_width_qubit_1": "155.72255559447896 um",
+     "design_var_width_qubit_2": "187.52690017677878 um"
+    },
+    "junctions": {
+     "jj_name_coupler_1to2_": {
+      "Cj_variable": "design_var_cj_coupler_1to2",
+      "Lj_variable": "design_var_lj_coupler_1to2",
+      "line": "JJ_Lj_name_coupler_1to2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_coupler_1to2__rect_jj"
+     },
+     "jj_name_qubit_1_": {
+      "Cj_variable": "design_var_cj_qubit_1",
+      "Lj_variable": "design_var_lj_qubit_1",
+      "line": "JJ_Lj_name_qubit_1__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_1__rect_jj"
+     },
+     "jj_name_qubit_2_": {
+      "Cj_variable": "design_var_cj_qubit_2",
+      "Lj_variable": "design_var_lj_qubit_2",
+      "line": "JJ_Lj_name_qubit_2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_2__rect_jj"
+     }
+    },
+    "n_modes": 3,
+    "passes": 12,
+    "renderer_options": {
+     "max_mesh_length_port": "3um",
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um",
+     "x_buffer_width_mm": 0.5,
+     "y_buffer_width_mm": 0.5
+    },
+    "setup_name": "Resonator_setup",
+    "sweep_variable": "dummy"
+   }
+  ],
+  [
+   "hfss.eigenmode.get_frequencies",
+   {}
+  ],
+  [
+   "epr.eig_solver.clear_data",
+   {}
+  ],
+  [
+   "epr.eig_solver.get_stored_energy",
+   {
+    "no_junctions": false
+   }
+  ],
+  [
+   "epr.do_EPR_analysis",
+   {
+    "junctions": {
+     "jj_name_coupler_1to2_": {
+      "Cj_variable": "design_var_cj_coupler_1to2",
+      "Lj_variable": "design_var_lj_coupler_1to2",
+      "line": "JJ_Lj_name_coupler_1to2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_coupler_1to2__rect_jj"
+     },
+     "jj_name_qubit_1_": {
+      "Cj_variable": "design_var_cj_qubit_1",
+      "Lj_variable": "design_var_lj_qubit_1",
+      "line": "JJ_Lj_name_qubit_1__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_1__rect_jj"
+     },
+     "jj_name_qubit_2_": {
+      "Cj_variable": "design_var_cj_qubit_2",
+      "Lj_variable": "design_var_lj_qubit_2",
+      "line": "JJ_Lj_name_qubit_2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_2__rect_jj"
+     }
+    }
+   }
+  ],
+  [
+   "epr.QuantumAnalysis",
+   {
+    "data_filename": "fake_epr_data.npz"
+   }
+  ],
+  [
+   "epr.analyze_all_variations",
+   {
+    "cos_trunc": 6,
+    "fock_trunc": 5
+   }
+  ],
+  [
+   "hfss.renderer.activate_ansys_design",
+   {
+    "design_name": "get_mini_study_2qb_coupler",
+    "solution_type": "eigenmode"
+   }
+  ],
+  [
+   "hfss.pinfo.validate_junction_info",
+   {}
+  ],
+  [
+   "hfss.oEditor.GetModelUnits",
+   {
+    "args": []
+   }
+  ],
+  [
+   "hfss.renderer.clean_active_design",
+   {}
+  ],
+  [
+   "render_qiskit_metal",
+   {
+    "kwargs": {}
+   }
+  ],
+  [
+   "hfss.renderer.render_design",
+   {
+    "design_variables": {
+     "cpw_gap": "6 um",
+     "cpw_width": "10 um",
+     "design_var_cj_coupler_1to2": "0fF",
+     "design_var_cj_qubit_1": "0fF",
+     "design_var_cj_qubit_2": "0fF",
+     "design_var_coupl_length_coupler_1to2_qubit_1": "11.555729023136632 um",
+     "design_var_coupl_length_coupler_1to2_qubit_2": "15.88940393591014 um",
+     "design_var_coupl_length_qubit_1_resonator_1": "30um",
+     "design_var_coupl_length_qubit_2_resonator_2": "30um",
+     "design_var_coupl_length_resonator_1_tee": "400um",
+     "design_var_coupl_length_resonator_2_tee": "160um",
+     "design_var_length_coupler_1to2": "242.33376616057774 um",
+     "design_var_length_resonator_1": "4200um",
+     "design_var_length_resonator_1_capacitance": "15um",
+     "design_var_length_resonator_2": "4200um",
+     "design_var_length_resonator_2_capacitance": "15um",
+     "design_var_lj_coupler_1to2": "2.2747552150647903 nH",
+     "design_var_lj_qubit_1": "12.03582861882887 nH",
+     "design_var_lj_qubit_2": "11.993479266443464 nH",
+     "design_var_width_qubit_1": "155.72255559447896 um",
+     "design_var_width_qubit_2": "187.52690017677878 um"
+    },
+    "open_pins": [],
+    "port_list": [],
+    "selection": [
+     "name_qubit_1_",
+     "name_tee_1_",
+     "name_qubit_2_",
+     "name_tee_2_",
+     "name_coupler_1to2_"
+    ],
+    "wire_bonds": {
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um"
+    }
+   }
+  ],
+  [
+   "hfss.eigenmode.analyze",
+   {
+    "delta_f": 0.001,
+    "dissipative": {},
+    "hfss_variables": {
+     "cpw_gap": "6 um",
+     "cpw_width": "10 um",
+     "design_var_cj_coupler_1to2": "0fF",
+     "design_var_cj_qubit_1": "0fF",
+     "design_var_cj_qubit_2": "0fF",
+     "design_var_coupl_length_coupler_1to2_qubit_1": "11.555729023136632 um",
+     "design_var_coupl_length_coupler_1to2_qubit_2": "15.88940393591014 um",
+     "design_var_coupl_length_qubit_1_resonator_1": "30um",
+     "design_var_coupl_length_qubit_2_resonator_2": "30um",
+     "design_var_coupl_length_resonator_1_tee": "400um",
+     "design_var_coupl_length_resonator_2_tee": "160um",
+     "design_var_length_coupler_1to2": "242.33376616057774 um",
+     "design_var_length_resonator_1": "4200um",
+     "design_var_length_resonator_1_capacitance": "15um",
+     "design_var_length_resonator_2": "4200um",
+     "design_var_length_resonator_2_capacitance": "15um",
+     "design_var_lj_coupler_1to2": "2.2747552150647903 nH",
+     "design_var_lj_qubit_1": "12.03582861882887 nH",
+     "design_var_lj_qubit_2": "11.993479266443464 nH",
+     "design_var_width_qubit_1": "155.72255559447896 um",
+     "design_var_width_qubit_2": "187.52690017677878 um"
+    },
+    "junctions": {
+     "jj_name_coupler_1to2_": {
+      "Cj_variable": "design_var_cj_coupler_1to2",
+      "Lj_variable": "design_var_lj_coupler_1to2",
+      "line": "JJ_Lj_name_coupler_1to2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_coupler_1to2__rect_jj"
+     },
+     "jj_name_qubit_1_": {
+      "Cj_variable": "design_var_cj_qubit_1",
+      "Lj_variable": "design_var_lj_qubit_1",
+      "line": "JJ_Lj_name_qubit_1__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_1__rect_jj"
+     },
+     "jj_name_qubit_2_": {
+      "Cj_variable": "design_var_cj_qubit_2",
+      "Lj_variable": "design_var_lj_qubit_2",
+      "line": "JJ_Lj_name_qubit_2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_2__rect_jj"
+     }
+    },
+    "n_modes": 3,
+    "passes": 12,
+    "renderer_options": {
+     "max_mesh_length_port": "3um",
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um",
+     "x_buffer_width_mm": 0.5,
+     "y_buffer_width_mm": 0.5
+    },
+    "setup_name": "Resonator_setup",
+    "sweep_variable": "dummy"
+   }
+  ],
+  [
+   "hfss.eigenmode.get_frequencies",
+   {}
+  ],
+  [
+   "epr.eig_solver.clear_data",
+   {}
+  ],
+  [
+   "epr.eig_solver.get_stored_energy",
+   {
+    "no_junctions": false
+   }
+  ],
+  [
+   "epr.do_EPR_analysis",
+   {
+    "junctions": {
+     "jj_name_coupler_1to2_": {
+      "Cj_variable": "design_var_cj_coupler_1to2",
+      "Lj_variable": "design_var_lj_coupler_1to2",
+      "line": "JJ_Lj_name_coupler_1to2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_coupler_1to2__rect_jj"
+     },
+     "jj_name_qubit_1_": {
+      "Cj_variable": "design_var_cj_qubit_1",
+      "Lj_variable": "design_var_lj_qubit_1",
+      "line": "JJ_Lj_name_qubit_1__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_1__rect_jj"
+     },
+     "jj_name_qubit_2_": {
+      "Cj_variable": "design_var_cj_qubit_2",
+      "Lj_variable": "design_var_lj_qubit_2",
+      "line": "JJ_Lj_name_qubit_2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_2__rect_jj"
+     }
+    }
+   }
+  ],
+  [
+   "epr.QuantumAnalysis",
+   {
+    "data_filename": "fake_epr_data.npz"
+   }
+  ],
+  [
+   "epr.analyze_all_variations",
+   {
+    "cos_trunc": 6,
+    "fock_trunc": 5
+   }
+  ],
+  [
+   "hfss.renderer.activate_ansys_design",
+   {
+    "design_name": "get_mini_study_2qb_coupler",
+    "solution_type": "eigenmode"
+   }
+  ],
+  [
+   "hfss.pinfo.validate_junction_info",
+   {}
+  ],
+  [
+   "hfss.oEditor.GetModelUnits",
+   {
+    "args": []
+   }
+  ],
+  [
+   "hfss.renderer.clean_active_design",
+   {}
+  ],
+  [
+   "render_qiskit_metal",
+   {
+    "kwargs": {}
+   }
+  ],
+  [
+   "hfss.renderer.render_design",
+   {
+    "design_variables": {
+     "cpw_gap": "6 um",
+     "cpw_width": "10 um",
+     "design_var_cj_coupler_1to2": "0fF",
+     "design_var_cj_qubit_1": "0fF",
+     "design_var_cj_qubit_2": "0fF",
+     "design_var_coupl_length_coupler_1to2_qubit_1": "11.555729023136632 um",
+     "design_var_coupl_length_coupler_1to2_qubit_2": "15.88940393591014 um",
+     "design_var_coupl_length_qubit_1_resonator_1": "30um",
+     "design_var_coupl_length_qubit_2_resonator_2": "30um",
+     "design_var_coupl_length_resonator_1_tee": "400um",
+     "design_var_coupl_length_resonator_2_tee": "160um",
+     "design_var_length_coupler_1to2": "242.33376616057774 um",
+     "design_var_length_resonator_1": "4200um",
+     "design_var_length_resonator_1_capacitance": "15um",
+     "design_var_length_resonator_2": "4200um",
+     "design_var_length_resonator_2_capacitance": "15um",
+     "design_var_lj_coupler_1to2": "2.2747552150647903 nH",
+     "design_var_lj_qubit_1": "12.03582861882887 nH",
+     "design_var_lj_qubit_2": "11.993479266443464 nH",
+     "design_var_width_qubit_1": "155.72255559447896 um",
+     "design_var_width_qubit_2": "187.52690017677878 um"
+    },
+    "open_pins": [],
+    "port_list": [],
+    "selection": [
+     "name_qubit_1_",
+     "name_tee_1_",
+     "name_qubit_2_",
+     "name_tee_2_",
+     "name_coupler_1to2_"
+    ],
+    "wire_bonds": {
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um"
+    }
+   }
+  ],
+  [
+   "hfss.eigenmode.analyze",
+   {
+    "delta_f": 0.001,
+    "dissipative": {},
+    "hfss_variables": {
+     "cpw_gap": "6 um",
+     "cpw_width": "10 um",
+     "design_var_cj_coupler_1to2": "0fF",
+     "design_var_cj_qubit_1": "0fF",
+     "design_var_cj_qubit_2": "0fF",
+     "design_var_coupl_length_coupler_1to2_qubit_1": "11.555729023136632 um",
+     "design_var_coupl_length_coupler_1to2_qubit_2": "15.88940393591014 um",
+     "design_var_coupl_length_qubit_1_resonator_1": "30um",
+     "design_var_coupl_length_qubit_2_resonator_2": "30um",
+     "design_var_coupl_length_resonator_1_tee": "400um",
+     "design_var_coupl_length_resonator_2_tee": "160um",
+     "design_var_length_coupler_1to2": "242.33376616057774 um",
+     "design_var_length_resonator_1": "4200um",
+     "design_var_length_resonator_1_capacitance": "15um",
+     "design_var_length_resonator_2": "4200um",
+     "design_var_length_resonator_2_capacitance": "15um",
+     "design_var_lj_coupler_1to2": "2.2747552150647903 nH",
+     "design_var_lj_qubit_1": "12.03582861882887 nH",
+     "design_var_lj_qubit_2": "11.993479266443464 nH",
+     "design_var_width_qubit_1": "155.72255559447896 um",
+     "design_var_width_qubit_2": "187.52690017677878 um"
+    },
+    "junctions": {
+     "jj_name_coupler_1to2_": {
+      "Cj_variable": "design_var_cj_coupler_1to2",
+      "Lj_variable": "design_var_lj_coupler_1to2",
+      "line": "JJ_Lj_name_coupler_1to2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_coupler_1to2__rect_jj"
+     },
+     "jj_name_qubit_1_": {
+      "Cj_variable": "design_var_cj_qubit_1",
+      "Lj_variable": "design_var_lj_qubit_1",
+      "line": "JJ_Lj_name_qubit_1__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_1__rect_jj"
+     },
+     "jj_name_qubit_2_": {
+      "Cj_variable": "design_var_cj_qubit_2",
+      "Lj_variable": "design_var_lj_qubit_2",
+      "line": "JJ_Lj_name_qubit_2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_2__rect_jj"
+     }
+    },
+    "n_modes": 3,
+    "passes": 12,
+    "renderer_options": {
+     "max_mesh_length_port": "3um",
+     "wb_offset": "0um",
+     "wb_size": 2,
+     "wb_threshold": "300um",
+     "x_buffer_width_mm": 0.5,
+     "y_buffer_width_mm": 0.5
+    },
+    "setup_name": "Resonator_setup",
+    "sweep_variable": "dummy"
+   }
+  ],
+  [
+   "hfss.eigenmode.get_frequencies",
+   {}
+  ],
+  [
+   "epr.eig_solver.clear_data",
+   {}
+  ],
+  [
+   "epr.eig_solver.get_stored_energy",
+   {
+    "no_junctions": false
+   }
+  ],
+  [
+   "epr.do_EPR_analysis",
+   {
+    "junctions": {
+     "jj_name_coupler_1to2_": {
+      "Cj_variable": "design_var_cj_coupler_1to2",
+      "Lj_variable": "design_var_lj_coupler_1to2",
+      "line": "JJ_Lj_name_coupler_1to2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_coupler_1to2__rect_jj"
+     },
+     "jj_name_qubit_1_": {
+      "Cj_variable": "design_var_cj_qubit_1",
+      "Lj_variable": "design_var_lj_qubit_1",
+      "line": "JJ_Lj_name_qubit_1__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_1__rect_jj"
+     },
+     "jj_name_qubit_2_": {
+      "Cj_variable": "design_var_cj_qubit_2",
+      "Lj_variable": "design_var_lj_qubit_2",
+      "line": "JJ_Lj_name_qubit_2__rect_jj_",
+      "rect": "JJ_rect_Lj_name_qubit_2__rect_jj"
+     }
+    }
+   }
+  ],
+  [
+   "epr.QuantumAnalysis",
+   {
+    "data_filename": "fake_epr_data.npz"
+   }
+  ],
+  [
+   "epr.analyze_all_variations",
+   {
+    "cos_trunc": 6,
+    "fock_trunc": 5
+   }
+  ]
+ ]
+}

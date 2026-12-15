@@ -1,6 +1,6 @@
 """Study class for driven-modal scattering parameter simulations."""
 
-from typing import Callable, List, Optional
+from typing import Any, Callable, List, Optional
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -10,6 +10,8 @@ from qiskit_metal.designs.design_base import QDesign
 from resonator_tools import circuit
 
 from qdesignoptimizer.logger import log
+from qdesignoptimizer.pass_convergence import save_passes, scattering_passes
+from qdesignoptimizer.sim_capacitance_matrix import save_ansys_picture
 from qdesignoptimizer.utils.names_parameters import Mode
 from qdesignoptimizer.utils.utils import draw_air_bridges, sort_ground_cutouts
 
@@ -19,6 +21,53 @@ MIN_FIT_R_SQUARED = 0.2
 A correct fit gives about 1, or about 0.5 when the sweep also contains a second,
 equally wide resonance. A fit to a band without a resonance gives 0 or less.
 """
+
+
+def fit_resonance(frequency, data, notch: bool, sweep: tuple) -> dict:
+    """The resonator fit QDO takes a kappa from, kappa = fr / Ql (fr in GHz).
+
+    The one fit of simulated S parameters: QDO's scattering study and the
+    orchestrator's drawing of it both call this, so they cannot differ.
+
+    Args:
+        frequency: The frequencies, in GHz.
+        data: The complex S parameter at each frequency.
+        notch (bool): True for S21 with two ports (a notch), False for S11
+            with one port (in reflection).
+        sweep (tuple): The lowest and highest frequency (GHz) a resonance
+            found is taken from.
+
+    Returns:
+        dict: resonator_tools' fit results, ``r_squared`` (how much of the
+        data's variation the fit explains, after the line delay and
+        background are removed) and ``model``, the fitted curve at
+        ``frequency``.
+
+    Raises:
+        Exception: Why the fit is not taken: the fit failed (a sweep without
+            a resonance makes resonator_tools raise several kinds of error),
+            it is unphysical, the resonance is outside ``sweep``, or R² is
+            below ``MIN_FIT_R_SQUARED``.
+    """
+    port = circuit.notch_port() if notch else circuit.reflection_port()
+    port.add_data(np.asarray(frequency, dtype=float), np.asarray(data, dtype=complex))
+    port.autofit()
+    fit_result = dict(port.fitresults)
+    fr, Ql = fit_result["fr"], fit_result["Ql"]
+    if not (np.isfinite(fr) and np.isfinite(Ql) and Ql > 0):
+        raise ValueError(f"the fit is unphysical: fr={fr} GHz, Ql={Ql}")
+    if not sweep[0] <= fr <= sweep[1]:
+        raise ValueError(f"the fitted resonance, {fr} GHz, is outside the sweep")
+    residual = np.sum(np.abs(port.z_data - port.z_data_sim_norm) ** 2)
+    variation = np.sum(np.abs(port.z_data - np.mean(port.z_data)) ** 2)
+    r_squared = float(1 - residual / variation)
+    if not r_squared >= MIN_FIT_R_SQUARED:  # also rejects nan
+        raise ValueError(f"the fit does not describe the data: R^2={r_squared:.3g}")
+    return {
+        **fit_result,
+        "r_squared": r_squared,
+        "model": np.asarray(port.z_data_sim, dtype=complex),
+    }
 
 
 class ScatteringParametersStudy:
@@ -143,6 +192,9 @@ class ScatteringParametersStudy:
         eigenmode_setup: Optional[HfssSetup] = None,
         hfss_design_name: str = "Scattering_Study",
         center_frequency: float = 5,
+        passes_plot: Optional[str] = None,
+        picture: Optional[str] = None,
+        passes_title: str = "",
     ):
         """Simulate scattering parameters using HFSS.
 
@@ -155,6 +207,13 @@ class ScatteringParametersStudy:
                 an entirely new mesh is generated.
             hfss_design_name (str): Name of the HFSS design. Defaults to "Scattering_Study".
             center_frequency (float): Center frequency for the simulation in GHz. Defaults to 5 GHz.
+            passes_plot (str, optional): A .svg file: how the driven-modal solve converged,
+                pass by pass, is saved there (and the numbers in a .json beside it). None
+                saves none.
+            picture (str, optional): A .png file: a picture of the model as rendered in
+                HFSS, ports and wire bonds included, saved before the solve. None saves none.
+            passes_title (str, optional): The title of the convergence plot; default the
+                HFSS design's name.
 
         Returns:
             tuple: Frequencies in Hz, list of S-parameter arrays, and a DataFrame of the
@@ -179,15 +238,39 @@ class ScatteringParametersStudy:
             scattering_analysis_renderer.pinfo.design.set_variable(key, value)
         # Replace the setup of an earlier run. Otherwise the new setup gets another name.
         scattering_analysis_renderer.pinfo.design.delete_setup("Setup_QDO")
+        # The scattering result says what it solved with (private: not a
+        # setting of the study, which its study.yaml records).
+        self._solver_setup: dict[str, Any] = {
+            "max_delta_s": 0.001,
+            "min_passes": self.passes,
+            "max_passes": self.passes,
+            "freq_ghz": float(center_frequency),
+            "min_converged": 5,
+            "pct_refinement": 20,
+            "basis_order": -1,
+            "mesh_linked_to_eigenmode_setup": eigenmode_setup is not None,
+            # min_passes is max_passes: every pass runs, max_delta_s does
+            # not stop it early.
+            "stops_at_max_delta_s": False,
+            "sweep": {
+                "type": "Fast",
+                "start_ghz": float(center_frequency - self.bandwidth / 2),
+                "stop_ghz": float(center_frequency + self.bandwidth / 2),
+                "count": self.counts,
+            },
+        }
         setup = scattering_analysis_renderer.add_drivenmodal_setup(
             name="Setup_QDO",
-            max_delta_s=0.001,
-            min_passes=self.passes,
-            max_passes=self.passes,
-            freq_ghz=center_frequency,
-            min_converged=5,
-            pct_refinement=20,
-            basis_order=-1,
+            **{
+                k: v
+                for k, v in self._solver_setup.items()
+                if k
+                not in (
+                    "mesh_linked_to_eigenmode_setup",
+                    "stops_at_max_delta_s",
+                    "sweep",
+                )
+            },
         )
         scattering_analysis_renderer.options["x_buffer_width_mm"] = (
             self.x_buffer_width_mm
@@ -220,6 +303,7 @@ class ScatteringParametersStudy:
                 MaxLength=self.max_mesh_length,
                 RefineInside=True,
             )
+        save_ansys_picture(scattering_analysis_renderer, picture)
         start_freq = center_frequency - self.bandwidth / 2
         stop_freq = center_frequency + self.bandwidth / 2
         scattering_analysis_renderer.pinfo.get_setup(name=setup.name)
@@ -236,6 +320,15 @@ class ScatteringParametersStudy:
 
         Sij = ["S11"] if len(self.port_list) == 1 else ["S11", "S21", "S12", "S22"]
         scattering_analysis_renderer.analyze_sweep("Sweep", setup.name)
+        save_passes(
+            lambda: scattering_passes(
+                scattering_analysis_renderer.pinfo.get_setup(name=setup.name),
+                self._solver_setup["max_delta_s"],
+                self._solver_setup["min_converged"],
+            ),
+            passes_plot,
+            passes_title or f"HFSS driven-modal solve ({hfss_design_name})",
+        )
         self.Sij = scattering_analysis_renderer.get_params(Sij)
         return self.Sij
 
@@ -248,49 +341,27 @@ class ScatteringParametersStudy:
             r_freq (float): Expected resonance frequency in GHz.
 
         Returns:
-            dict | None: Fit results from resonator_tools, where kappa = fr / Ql with fr in GHz.
-            None if the fit failed or does not describe a resonance within the sweep.
+            dict | None: Fit results from resonator_tools, where kappa = fr / Ql with fr in GHz,
+            and ``r_squared`` (see ``fit_resonance``). None if the fit failed or does not
+            describe a resonance within the sweep.
         """
-        if len(ports) == 1:
-            Sij = "S11"
-            port = circuit.reflection_port()
-        elif len(ports) == 2:
-            Sij = "S21"
-            port = circuit.notch_port()
-        else:
+        if len(ports) not in (1, 2):
             raise ValueError(
                 "Invalid number of ports. Only 1 or 2 ports are supported."
             )
-
-        frequency = self.Sij[-1].index.to_numpy()
-        data = self.Sij[-1][Sij].to_numpy()
-
-        port.add_data(frequency, data)
+        Sij = "S11" if len(ports) == 1 else "S21"
         try:
-            port.autofit()
+            fit = fit_resonance(
+                self.Sij[-1].index.to_numpy(),
+                self.Sij[-1][Sij].to_numpy(),
+                notch=len(ports) == 2,
+                sweep=(r_freq - self.bandwidth / 2, r_freq + self.bandwidth / 2),
+            )
         # A sweep without a resonance can make the fit raise several exception types
         except Exception as e:  # pylint: disable=broad-exception-caught
-            log.warning("Resonator fit failed: %s", e)
+            log.warning("Resonator fit rejected: %s", e)
             return None
-        fit_result = port.fitresults
-
-        fr, Ql = fit_result["fr"], fit_result["Ql"]
-        if not (np.isfinite(fr) and np.isfinite(Ql) and Ql > 0):
-            log.warning("Resonator fit is unphysical: fr=%s GHz, Ql=%s", fr, Ql)
-            return None
-
-        if np.abs(fr - r_freq) > self.bandwidth / 2:
-            log.warning("Fitted resonance at %s GHz is outside the sweep", fr)
-            return None
-
-        # Compare the fit with the data after the line delay and background are removed
-        residual = np.sum(np.abs(port.z_data - port.z_data_sim_norm) ** 2)
-        variation = np.sum(np.abs(port.z_data - np.mean(port.z_data)) ** 2)
-        r_squared = 1 - residual / variation
-        if not r_squared >= MIN_FIT_R_SQUARED:  # also rejects nan
-            log.warning("Resonator fit does not describe the data: R^2=%.3g", r_squared)
-            return None
-
+        fit_result = {k: v for k, v in fit.items() if k != "model"}
         log.info("Scattering analysis %s", fit_result)
         return fit_result
 

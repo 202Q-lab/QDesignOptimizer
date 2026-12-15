@@ -1,5 +1,6 @@
 """Tests for the scattering parameter studies. All Ansys calls are stubbed."""
 
+import json
 import warnings
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -232,6 +233,57 @@ class TestSimulate:
         # Any other metal in HFSS is lossy
         assert first["material"] == second["material"] == "pec"
 
+    def test_the_setup_ansys_is_given_and_the_one_kept(self, renderer, tmp_path):
+        """Ansys gets the driven-modal setup's eight settings and nothing
+        kept only to say what was solved; the convergence plot goes where
+        asked, with the passes in a row Ansys asks for."""
+        study = make_study()
+        study.simulate_scattering_parameters(
+            SimpleNamespace(variables={}),
+            eigenmode_setup=MagicMock(),
+            center_frequency=6.0,
+        )
+        (call,) = renderer.add_drivenmodal_setup.call_args_list
+        assert call.kwargs == {
+            "name": "Setup_QDO",
+            "max_delta_s": 0.001,
+            "min_passes": study.passes,
+            "max_passes": study.passes,
+            "freq_ghz": 6.0,
+            "min_converged": 5,
+            "pct_refinement": 20,
+            "basis_order": -1,
+        }
+        kept = study._solver_setup
+        assert kept["mesh_linked_to_eigenmode_setup"] is True
+        assert kept["stops_at_max_delta_s"] is False
+        sweep = renderer.add_sweep.call_args.kwargs
+        assert kept["sweep"] == {
+            "type": sweep["type"],
+            "start_ghz": sweep["start_ghz"],
+            "stop_ghz": sweep["stop_ghz"],
+            "count": sweep["count"],
+        }
+
+    def test_the_passes_plot_asks_for_min_converged(self, renderer, tmp_path):
+        study = make_study()
+        asked = []
+        with (
+            patch(
+                "qdesignoptimizer.sim_scattering_parameters.scattering_passes",
+                side_effect=lambda setup, limit, needed: asked.append((limit, needed))
+                or {},
+            ),
+            patch(
+                "qdesignoptimizer.sim_scattering_parameters.save_passes",
+                side_effect=lambda read, path, title: read(),
+            ),
+        ):
+            study.simulate_scattering_parameters(
+                SimpleNamespace(variables={}), passes_plot=str(tmp_path / "p.svg")
+            )
+        assert asked == [(0.001, 5)]
+
     def test_no_fine_mesh_by_default(self, renderer):
         make_study().simulate_scattering_parameters(SimpleNamespace(variables={}))
         renderer.modeler.mesh_length.assert_not_called()
@@ -325,6 +377,76 @@ class TestWorkflow:
             (param(RESONATOR, KAPPA), kappa)
         ]
         assert result["scattering_parameters_Sij"][0][0] == RESONATOR
+
+    def test_a_retried_iteration_gets_files_of_its_own(self, study, tmp_path):
+        """Ansys dropped in the eigenmode solve; the project calls the same
+        iteration again: its files are numbered past the first attempt's."""
+        analysis = make_design_analysis(make_mini_study(study))
+        analysis.output_folder = str(tmp_path)
+        analysis.run_eigenmodes = MagicMock(side_effect=RuntimeError("Ansys dropped"))
+        with pytest.raises(RuntimeError):
+            analysis.optimize_target({}, {})
+        analysis.run_eigenmodes = MagicMock(side_effect=eigenmode_results)
+        analysis.optimize_target({}, {})
+        assert analysis.optimization_results[-1]["output_iteration"] == 2
+        notes = (tmp_path / "eigenmode" / "notes.txt").read_text().splitlines()
+        assert notes[0] == "iteration 1: started"
+        assert notes[1].startswith(
+            "iteration 1: abandoned, not in the results (RuntimeError: Ansys dropped"
+        )
+        assert "iteration 2: started" in notes and "iteration 2: done" in notes
+        assert (tmp_path / "scattering" / "1" / "result_2.json").is_file()
+
+    def test_each_scattering_study_keeps_its_own_folder_and_kappa(
+        self, study, tmp_path
+    ):
+        from qdesignoptimizer.orchestrator.backends import qdo_record
+
+        other = make_study(component_of_interest=QUBIT)
+
+        def simulate(center_frequency, **_):
+            freq = sweep(center_frequency)
+            other.Sij = s_parameters(freq, notch(freq, fr=QUBIT_FREQ))
+            return other.Sij
+
+        other.simulate_scattering_parameters = MagicMock(side_effect=simulate)
+        mini_study = make_mini_study(study)
+        mini_study.scattering_parameters_studies = [study, other]
+        analysis = make_design_analysis(mini_study)
+        analysis.output_folder = str(tmp_path)
+        analysis.optimize_target({}, {})
+        used = dict(analysis.optimization_results[-1]["scattering_parameters_kappa"])
+        qdo_record.save_scattering(tmp_path, analysis)
+        for number, mode in ((1, RESONATOR), (2, QUBIT)):
+            folder = tmp_path / "scattering" / str(number)
+            result = json.loads((folder / "result_1.json").read_text())
+            drawn = json.loads((folder / f"S_{mode}_1_fit.json").read_text())
+            assert result["mode"] == mode
+            assert result["kappa_Hz"] == pytest.approx(used[param(mode, KAPPA)])
+            assert drawn["kappa_used_Hz"] == used[param(mode, KAPPA)]
+            assert drawn["fr_GHz"] == result["fit"]["fr"]
+
+    def test_a_mode_name_with_a_dot_keeps_each_iterations_curve(self, tmp_path):
+        from qdesignoptimizer.orchestrator.backends import qdo_record
+
+        freq = sweep()
+        table = pd.DataFrame({"S21": notch(freq)}, index=freq)
+        analysis = SimpleNamespace(
+            optimization_results=[
+                {"scattering_parameters_Sij": [("res.1", (freq, [], table))]},
+                {"scattering_parameters_Sij": [("res.1", (freq, [], table))]},
+            ]
+        )
+        qdo_record.save_scattering(tmp_path, analysis)
+        names = sorted(p.name for p in (tmp_path / "scattering" / "1").iterdir())
+        assert names == [
+            "S_res_1_1.csv",
+            "S_res_1_1.png",
+            "S_res_1_1_fit.json",
+            "S_res_1_2.csv",
+            "S_res_1_2.png",
+            "S_res_1_2_fit.json",
+        ]
 
     @pytest.mark.parametrize("modes", [(QUBIT, RESONATOR), (RESONATOR, QUBIT)])
     def test_failed_fit_falls_back_to_eigenmode_kappa(self, study, modes):
@@ -503,3 +625,92 @@ class TestSwappedModes:
     )
     def test_junction_of_unknown_mode_is_not_checked(self, setup):
         assert self.update_epr([[0.09], [0.87]], setup) == []
+
+
+class TestFitResonance:
+    """The one fit QDO's study and the orchestrator's S curve share."""
+
+    def test_a_notch_fit_gives_kappa_r_squared_and_the_curve(self):
+        from qdesignoptimizer.sim_scattering_parameters import fit_resonance
+
+        freq = sweep()
+        data = notch(freq) * delay(freq) + noise(freq, 1)
+        fit = fit_resonance(freq, data, notch=True, sweep=(freq[0], freq[-1]))
+        assert fit["fr"] * 1e9 / fit["Ql"] == pytest.approx(SCATTERING_KAPPA, rel=0.02)
+        assert 0.99 < fit["r_squared"] <= 1
+        assert len(fit["model"]) == len(freq)
+
+    def test_a_resonance_outside_the_sweep_is_not_taken(self):
+        from qdesignoptimizer.sim_scattering_parameters import fit_resonance
+
+        freq = sweep()
+        with pytest.raises(ValueError, match="outside the sweep"):
+            fit_resonance(
+                freq, notch(freq), notch=True, sweep=(freq[0], RESONATOR_FREQ - 0.01)
+            )
+
+    def test_noise_without_a_resonance_is_not_taken(self):
+        from qdesignoptimizer.sim_scattering_parameters import fit_resonance
+
+        freq = sweep()
+        with pytest.raises(Exception):
+            fit_resonance(
+                freq, 1 + noise(freq, 2, 1e-2), notch=True, sweep=(freq[0], freq[-1])
+            )
+
+
+class TestScatteringResultSays:
+    """What scattering/<k>/result_<n>.json and the log say of a fit."""
+
+    def _analysis(self, tmp_path, study):
+        analysis = make_design_analysis(make_mini_study(study))
+        analysis.output_folder = str(tmp_path)
+        analysis._output_numbers = {}
+        analysis.optimization_results = []
+        return analysis
+
+    def _saved(self, tmp_path, counts, kappa_hz):
+        study = make_study(counts=counts)
+        analysis = self._analysis(tmp_path, study)
+        fr = RESONATOR_FREQ
+        analysis._save_scattering_result(
+            1, RESONATOR, study, fr, {"fr": fr, "Ql": fr * 1e9 / kappa_hz}
+        )
+        folder = tmp_path / "scattering" / "1"
+        return json.loads(next(folder.glob("result_*.json")).read_text()), folder
+
+    def test_a_coarse_sweep_is_warned_of(self, tmp_path):
+        # 0.1 GHz in 1001 points: 100 kHz steps, against a 200 kHz linewidth.
+        result, folder = self._saved(tmp_path, 1001, 200e3)
+        assert result["step_kHz"] == pytest.approx(100)
+        assert "more than a third" in result["warning"]
+        assert "more than a third" in (folder / "notes.txt").read_text()
+
+    def test_a_fine_sweep_is_not(self, tmp_path):
+        # 0.1 GHz in 10001 points: 10 kHz steps.
+        result, folder = self._saved(tmp_path, 10001, 200e3)
+        assert result["step_kHz"] == pytest.approx(10)
+        assert "warning" not in result
+
+    def test_the_kappa_a_fit_replaces_is_logged(self, caplog):
+        import logging
+
+        study = make_study()
+        analysis = make_design_analysis(make_mini_study(study))
+        analysis.system_optimized_params[param(RESONATOR, KAPPA)] = 1.0e6
+        freq = sweep()
+        with (
+            patch.object(
+                ScatteringParametersStudy,
+                "simulate_scattering_parameters",
+                lambda self, **_: setattr(
+                    self, "Sij", s_parameters(freq, notch(freq) * delay(freq))
+                )
+                or self.Sij,
+            ),
+            caplog.at_level(logging.INFO),
+        ):
+            analysis.optimize_target({}, {})
+        assert (
+            "Kappa of resonator" in caplog.text and "replaces 1e+06 Hz" in caplog.text
+        )

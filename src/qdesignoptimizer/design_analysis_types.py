@@ -317,7 +317,8 @@ class MiniStudy:
         jj_setup (dict): Junction setup configuration for energy participation analysis.
             Example: ``{'Lj_variable': 'Lj', 'rect': 'JJ_rect_Lj_Q1', 'line': 'JJ_Lj_Q1'}``
         design_name (str): Name of the design.
-        project_name (str): Name of the HFSS/simulation project (default: dummy_project).
+        project_name (str): Kept for backward compatibility; QDO does not use it (the
+            Ansys project is the one the renderer opens). Default: dummy_project.
         x_buffer_width_mm (float): x buffer width in driven modal simulation.
         y_buffer_width_mm (float): y buffer width in driven modal simulation.
         max_mesh_length_port (str): Maximum mesh element size at ports (with unit).
