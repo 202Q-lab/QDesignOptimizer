@@ -3134,6 +3134,7 @@ class Bridge:
         with open(out / "launch.log", "a", encoding="utf-8") as log:
             log.write(f"--- {st.now()} {' '.join(args)}\n")
             log.flush()
+            begun = log.tell()  # what this launch writes comes after
 
             def launch(creationflags):
                 return subprocess.Popen(
@@ -3167,7 +3168,7 @@ class Bridge:
                 break
             time.sleep(0.1)
         if code:
-            said = _last_lines(out / "launch.log", 6)
+            said = _last_lines(out / "launch.log", 6, since=begun)
             raise GuiError(
                 f"the runner ended at once (exit code {code})"
                 + (f": {said}" if said else "")
@@ -3692,11 +3693,14 @@ _LOG_TAIL_BYTES = 256 * 1024
 _LAUNCH_WAIT_S = 1.5
 
 
-def _last_lines(path: Path, count: int) -> str:
-    """The last non-empty lines of a text file on one line, "" when it
-    does not read."""
+def _last_lines(path: Path, count: int, since: int = 0) -> str:
+    """The last non-empty lines of a text file on one line, of what is
+    after byte ``since`` only (what one launch wrote: the file keeps
+    every launch's); "" when it does not read."""
     try:
-        text = Path(path).read_text(encoding="utf-8", errors="replace")
+        with open(path, "rb") as handle:
+            handle.seek(since)
+            text = handle.read().decode("utf-8", errors="replace")
     except OSError:
         return ""
     rows = [row.strip() for row in text.splitlines() if row.strip()]

@@ -93,7 +93,7 @@ class RemoteBackend:
     def _start(self) -> None:
         key = secrets.token_bytes(16)
         listener = Listener(("127.0.0.1", 0), authkey=key)
-        env = {**os.environ, _AUTH_ENV: key.hex(), _PARENT_ENV: str(os.getpid())}
+        env = {**os.environ, _AUTH_ENV: key.hex(), _PARENT_ENV: _parent_mark()}
         port = listener.address[1]
         flags = 0
         if os.name == "nt":
@@ -395,30 +395,88 @@ def _portable(exc: BaseException) -> BaseException:
         return RuntimeError(f"{type(exc).__name__}: {exc}")
 
 
-def _wait_for(pid: int) -> None:
+def _kernel32():
+    """Windows' kernel32, with the types of the calls used here."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel32.WaitForSingleObject.restype = wintypes.DWORD
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    filetime = ctypes.POINTER(wintypes.FILETIME)
+    kernel32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [filetime] * 4
+    kernel32.GetProcessTimes.restype = wintypes.BOOL
+    return kernel32
+
+
+def _started(kernel32, handle) -> int | None:
+    """When the process of ``handle`` started (Windows' FILETIME as a
+    number); None when Windows does not say."""
+    import ctypes
+    from ctypes import wintypes
+
+    times = [wintypes.FILETIME() for _ in range(4)]
+    if not kernel32.GetProcessTimes(handle, *(ctypes.byref(t) for t in times)):
+        return None
+    return (times[0].dwHighDateTime << 32) | times[0].dwLowDateTime
+
+
+def _parent_mark() -> str:
+    """This process as a worker it starts is told it: its id and, on
+    Windows, when it started -- Windows gives an id again once its
+    process has ended, and a worker must not take the next one with that
+    id for the process that started it."""
+    pid = os.getpid()
+    if os.name != "nt":
+        return str(pid)
+    try:
+        kernel32 = _kernel32()
+        handle = kernel32.OpenProcess(_QUERY, False, pid)
+    except (OSError, AttributeError):
+        return str(pid)
+    if not handle:
+        return str(pid)
+    try:
+        started = _started(kernel32, handle)
+    finally:
+        kernel32.CloseHandle(handle)
+    return str(pid) if started is None else f"{pid}:{started}"
+
+
+#: Windows' access rights to wait for a process and to read its times.
+_SYNCHRONIZE, _QUERY = 0x00100000, 0x1000
+
+
+def _wait_for(pid: int, started: int | None = None) -> None:
     """Return when process ``pid`` has ended (at once when there is no
-    such process). Raise OSError when it cannot be watched for another
+    such process, or, with ``started``, when the process with that id
+    started at another time: the one meant ended, and Windows gave its id
+    to another). Raise OSError when it cannot be watched for another
     reason (access denied, say): the caller must not read that as gone."""
     if os.name == "nt":
         import ctypes
-        from ctypes import wintypes
 
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-        kernel32.OpenProcess.restype = wintypes.HANDLE
-        kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-        kernel32.WaitForSingleObject.restype = wintypes.DWORD
-        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-        kernel32.CloseHandle.restype = wintypes.BOOL
-        synchronize, infinite = 0x00100000, 0xFFFFFFFF
+        kernel32 = _kernel32()
+        infinite = 0xFFFFFFFF
         error_invalid_parameter, wait_object_0 = 87, 0
-        handle = kernel32.OpenProcess(synchronize, False, pid)
+        access = _SYNCHRONIZE | (_QUERY if started is not None else 0)
+        handle = kernel32.OpenProcess(access, False, pid)
         if not handle:
             error = ctypes.get_last_error()  # type: ignore[attr-defined]
             if error == error_invalid_parameter:
                 return  # no such process: gone already
             raise ctypes.WinError(error)  # type: ignore[attr-defined]
         try:
+            if started is not None:
+                now = _started(kernel32, handle)
+                if now is None:
+                    raise OSError(f"when process {pid} started is not known")
+                if now != started:
+                    return  # another process, with the id of the one gone
             result = kernel32.WaitForSingleObject(handle, infinite)
             if result != wait_object_0:
                 raise OSError(
@@ -429,6 +487,8 @@ def _wait_for(pid: int) -> None:
             kernel32.CloseHandle(handle)
         return
     while True:
+        if pid == _START_PARENT and os.getppid() != pid:
+            return  # the parent ended: this worker was handed to another
         try:
             os.kill(pid, 0)
         except ProcessLookupError:
@@ -438,12 +498,19 @@ def _wait_for(pid: int) -> None:
         time.sleep(1.0)
 
 
+#: The process that started this one, as it was at start-up (an id
+#: given again later is another process's).
+_START_PARENT = os.getppid()
+
+
 def _end_with_parent() -> None:
     """End this worker when the process that started it ends, whatever
     the worker is doing. Only the worker: a solver it started (Ansys) is
     left alone, as when the runner stops a study at once."""
+    pid, _, started = str(os.environ.get(_PARENT_ENV) or "").partition(":")
     try:
-        parent = int(os.environ.get(_PARENT_ENV) or 0)
+        parent = int(pid or 0)
+        since = int(started) if started else None
     except ValueError:
         parent = 0
     if not parent:
@@ -451,7 +518,7 @@ def _end_with_parent() -> None:
 
     def watch():
         try:
-            _wait_for(parent)
+            _wait_for(parent, since)
         except Exception:  # noqa: BLE001 -- not watched: ends between calls
             return
         log.error("the process that started this worker (%s) is gone: ending", parent)

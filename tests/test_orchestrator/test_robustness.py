@@ -468,3 +468,67 @@ def test_the_report_table_gets_plain_data_for_a_worker(tmp_path):
     rp.table([run], {"p": {}})
     ((runs, _),) = asked
     assert runs == [{"project": "p", "campaign": "", "folder": str(tmp_path)}]
+
+
+def test_a_runner_that_ends_at_once_says_its_own_reason_only(tmp_path, monkeypatch):
+    """launch.log keeps every launch: an earlier launch's error is not
+    given as the reason a later one ended."""
+    folder = tmp_path / "p"
+    folder.mkdir()
+    (folder / "orchestrator.py").write_text(
+        "from pathlib import Path\n"
+        "from qdesignoptimizer.orchestrator.backends.fake import FakeBackend\n"
+        "def make_backend():\n"
+        "    return FakeBackend(Path(__file__).parent)\n",
+        "utf-8",
+    )
+    bridge = Bridge(str(folder / "orchestrator.py"))
+    try:
+        project = next(iter(bridge.workspace.projects.values()))
+        project.add("A.calibrate")
+        out = bridge.workspace.state_dir
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "launch.log").write_text(
+            "--- earlier\nModuleNotFoundError: No module named 'dash'\n", "utf-8"
+        )
+
+        class _Runner:
+            def poll(self):
+                return 1
+
+        monkeypatch.setattr(subprocess, "Popen", lambda args, **kwargs: _Runner())
+        with pytest.raises(GuiError) as raised:
+            bridge.start()
+        assert "exit code 1" in str(raised.value)
+        assert "dash" not in str(raised.value)
+    finally:
+        bridge.close()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows gives process ids again")
+def test_a_process_with_the_parent_s_id_but_another_start_is_not_the_parent():
+    mark = worker._parent_mark()
+    pid, _, started = mark.partition(":")
+    assert int(pid) == os.getpid() and started
+    # This process, said to have started at another time: another
+    # process with a reused id, so the parent it stands for is gone.
+    result: list = []
+    watcher = threading.Thread(
+        target=lambda: result.append(worker._wait_for(os.getpid(), int(started) + 1))
+    )
+    watcher.start()
+    watcher.join(10)
+    assert not watcher.is_alive() and result == [None]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows gives process ids again")
+def test_a_worker_waits_for_its_parent_when_the_start_time_matches():
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(0.5)"])
+    kernel32 = worker._kernel32()
+    handle = kernel32.OpenProcess(worker._QUERY, False, child.pid)
+    try:
+        started = worker._started(kernel32, handle)
+    finally:
+        kernel32.CloseHandle(handle)
+    worker._wait_for(child.pid, started)
+    assert child.poll() is not None
