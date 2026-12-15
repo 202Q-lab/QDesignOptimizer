@@ -190,3 +190,13 @@ def test_the_editor_keeps_a_role(tmp_path):
     rows = qdo_modes.editor(tmp_path, {})["rows"]
     qdo_modes.save(tmp_path, rows)
     assert qdo_modes.load(tmp_path)["resonator_RF1"]["role"] == "filter"
+
+
+def test_a_cavity_is_a_kind_of_its_own(tmp_path):
+    """Drawn as a fixed line, like a resonator, and named as a cavity."""
+    (tmp_path / qdo_modes.MODES_FILE).write_text("storage: {kind: cavity}\n", "utf-8")
+    assert qdo_modes.load(tmp_path)["storage"]["kind"] == "cavity"
+    assert "cavity" in qdo_modes.editor(tmp_path, {})["kinds"]
+    rows = [{"mode": "storage", "kind": "cavity", "default_kind": "transmon"}]
+    qdo_modes.save(tmp_path, rows)
+    assert qdo_modes.load(tmp_path)["storage"]["kind"] == "cavity"

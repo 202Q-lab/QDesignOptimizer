@@ -595,7 +595,7 @@ optional `modes.yaml`, beside `design_variables.json`
 
 ```yaml
 coupler_1to2:
-  kind: squid          # transmon, squid, ats, linc or resonator
+  kind: squid          # transmon, squid, ats, linc, resonator or cavity
   asymmetry: 0         # squid: |Ej1 - Ej2| / (Ej1 + Ej2)
 qubit_1:
   range: [3.9, 4.4]    # GHz, any kind

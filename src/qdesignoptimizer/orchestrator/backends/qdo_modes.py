@@ -6,7 +6,7 @@ mode's target sits.
 
     coupler_1to2:
       kind: squid      # transmon (the default for a mode with a junction),
-                       # squid, ats, linc or resonator
+                       # squid, ats, linc, resonator or cavity
       asymmetry: 0     # squid: |Ej1 - Ej2| / (Ej1 + Ej2), 0 if not given
     qubit_1:
       range: [3.9, 4.4]  # GHz, any kind: the band as given
@@ -55,6 +55,7 @@ KINDS: dict[str, tuple[str, Callable[..., Band | None]]] = {
     "ats": ("asymmetrically threaded SQUID: its range as given", _fixed),
     "linc": ("LINC coupler: its range as given", _fixed),
     "resonator": ("linear resonator", _fixed),
+    "cavity": ("3D cavity", _fixed),
 }
 
 
@@ -280,7 +281,7 @@ _HEADER = """\
 # What kind of element each mode is, and the frequencies it can take:
 # drawn as a band in the report's frequency picture.
 #   kind:      transmon (the default for a mode with a junction), squid,
-#              ats, linc or resonator
+#              ats, linc, resonator or cavity
 #   asymmetry: a squid's |Ej1 - Ej2| / (Ej1 + Ej2); its band runs from
 #              half a flux quantum up to zero flux (0: down to 0 Hz)
 #   range:     [low, high] in GHz, any kind: the band as given (an ATS's
